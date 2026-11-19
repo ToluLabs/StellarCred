@@ -14,9 +14,15 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { IconSearch, IconX, IconChevronDown, IconSortAscending, IconSortDescending } from "@tabler/icons-react";
+import {
+  IconSearch,
+  IconX,
+  IconChevronDown,
+  IconSortAscending,
+  IconSortDescending,
+} from "@tabler/icons-react";
 import type { Credential } from "@/lib/credential";
-import { proofStatus, isExpiringSoon, daysRemaining } from "@/lib/proof-helpers";
+import { proofStatus, daysRemaining } from "@/lib/proof-helpers";
 
 export type CredentialType = "kyc" | "age" | "income" | "jurisdiction" | "funds";
 export type ProofStatus = "unproved" | "proved" | "expired";
@@ -80,15 +86,18 @@ function savePersistedState(state: SearchFilterState): void {
   }
 }
 
-export function CredentialSearchFilter({ credentials, onFilteredChange }: CredentialSearchFilterProps) {
+export function CredentialSearchFilter({
+  credentials,
+  onFilteredChange,
+}: CredentialSearchFilterProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
 
   // Initialize state from URL params, then localStorage, then defaults
   const [state, setState] = useState<SearchFilterState>(() => {
     const urlQuery = searchParams.get("q") || "";
-    const urlTypes = searchParams.get("types")?.split(",") as CredentialType[] || [];
-    const urlStatuses = searchParams.get("statuses")?.split(",") as ProofStatus[] || [];
+    const urlTypes = (searchParams.get("types")?.split(",") as CredentialType[]) || [];
+    const urlStatuses = (searchParams.get("statuses")?.split(",") as ProofStatus[]) || [];
     const urlSort = (searchParams.get("sort") as SearchFilterState["sortBy"]) || "date-desc";
 
     const persisted = loadPersistedState();
@@ -341,7 +350,12 @@ export function CredentialSearchFilter({ credentials, onFilteredChange }: Creden
                 <label
                   key={type}
                   className="row"
-                  style={{ gap: "0.5rem", fontSize: "0.875rem", cursor: "pointer", alignItems: "center" }}
+                  style={{
+                    gap: "0.5rem",
+                    fontSize: "0.875rem",
+                    cursor: "pointer",
+                    alignItems: "center",
+                  }}
                 >
                   <input
                     type="checkbox"
@@ -365,7 +379,12 @@ export function CredentialSearchFilter({ credentials, onFilteredChange }: Creden
                 <label
                   key={status}
                   className="row"
-                  style={{ gap: "0.5rem", fontSize: "0.875rem", cursor: "pointer", alignItems: "center" }}
+                  style={{
+                    gap: "0.5rem",
+                    fontSize: "0.875rem",
+                    cursor: "pointer",
+                    alignItems: "center",
+                  }}
                 >
                   <input
                     type="checkbox"
