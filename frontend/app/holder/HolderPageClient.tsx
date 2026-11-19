@@ -39,6 +39,7 @@ import { CredentialExportPanel } from "@/components/holder/CredentialExportPanel
 import { EmptyCredentialsState } from "@/components/holder/EmptyCredentialsState";
 import { PreviewWalletBanner } from "@/components/holder/PreviewWalletBanner";
 import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
+import { CredentialSearchFilter } from "@/components/holder/CredentialSearchFilter";
 import { ExpiryWarningBanner } from "@/components/holder/ExpiryWarningBanner";
 import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSwitcher";
 import { ExpiryBanner } from "@/components/holder/ExpiryBanner";
@@ -103,12 +104,15 @@ function HolderInner() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [confirmBulkAction, setConfirmBulkAction] = useState<BulkAction | null>(null);
+  const [filteredCreds, setFilteredCreds] = useState<Credential[] | null>(null);
 
   // Prompt for passphrase if transfer payload is in URL
   useTransferImportParam(setImportPayload);
 
   const portfolio = usePortfolioFilter(creds, isPreview, address);
   const displayCreds = portfolio.displayCreds;
+  // The search filter's result (possibly empty); all credentials until it reports or when there are none.
+  const workingCreds = displayCreds.length > 0 && filteredCreds ? filteredCreds : displayCreds;
   const anyModalOpen = Boolean(
     detailCred ||
     transferCred ||
@@ -119,7 +123,7 @@ function HolderInner() {
     confirmBulkAction,
   );
   const triage = useCredentialTriage({
-    creds: displayCreds,
+    creds: workingCreds,
     address: address || "",
     isEnabled: view.kind === "list" && !anyModalOpen,
     onBatchError: toast.error,
@@ -220,6 +224,8 @@ function HolderInner() {
       </div>
 
       <OnboardingNudge />
+      {/* Search and filter for credential inventory (Issue #902) */}
+      {displayCreds.length > 0 && <CredentialSearchFilter credentials={displayCreds} onFilteredChange={setFilteredCreds} />}
 
       <ConfigBanner />
 
