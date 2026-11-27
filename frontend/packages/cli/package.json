@@ -28,7 +28,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node18 --outfile=dist/cli.mjs --external:@stellar/stellar-sdk --alias:@stellarcred/sdk=../sdk/src/index.ts --banner:js=\"#!/usr/bin/env node\"",
+    "build": "node init && esbuild src/cli.ts --bundle --platform=node --format=esm --target=node18 --outfile=dist/cli.mjs --external:@stellar/stellar-sdk --alias:@stellarcred/sdk=../sdk/src/index.ts --banner:js=\"#!/usr/bin/env node\"",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build"
