@@ -42,6 +42,7 @@ import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
 import { ExpiryWarningBanner } from "@/components/holder/ExpiryWarningBanner";
 import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSwitcher";
 import { ExpiryBanner } from "@/components/holder/ExpiryBanner";
+import { OfflineBanner } from "@/components/holder/OfflineBanner";
 import {
   getPortfolioAccounts,
   recordConnectedAccount,
@@ -220,6 +221,8 @@ function HolderInner() {
       </div>
 
       <OnboardingNudge />
+
+      <OfflineBanner />
 
       <ConfigBanner />
 
