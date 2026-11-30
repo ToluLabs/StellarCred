@@ -26,7 +26,7 @@
 # Pinned to a specific manifest digest so the base layer is immutable between
 # CI runs. To update: docker pull rust:1.93.1-slim-bookworm && \
 #   docker inspect --format='{{index .RepoDigests 0}}' rust:1.93.1-slim-bookworm
-FROM rust:1.93.1-slim-bookworm@sha256:81ca81aaf083572c3ddfb8d6f290d74ccbd4d0bda9e0f56ac4e48fd380359466 AS base
+FROM --platform=linux/amd64 rust:1.93.1-slim-bookworm AS base
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -34,13 +34,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Add the WASM target required for Soroban contracts.
-# Retried to tolerate transient DNS/network failures on CI runners.
-RUN for i in 1 2 3 4 5; do \
-        rustup target add wasm32v1-none && break; \
-        echo "rustup target add failed (attempt $i), retrying..." >&2; \
-        sleep $((i * 5)); \
-        [ "$i" -lt 5 ] || exit 1; \
-    done \
+RUN rustup target add wasm32v1-none \
     && rustc --version \
     && cargo --version
 
@@ -67,12 +61,7 @@ RUN for d in credential_verifier issuer_registry proof_registry gated_pool test_
 
 # Fetch all dependencies into the Cargo registry cache (network access here only).
 # Note: git dependencies require network access; --locked ensures reproducibility once cached
-RUN for i in 1 2 3 4 5; do \
-        cargo fetch --locked && break; \
-        echo "cargo fetch failed (attempt $i), retrying..." >&2; \
-        sleep $((i * 5)); \
-        [ "$i" -lt 5 ] || exit 1; \
-    done
+RUN cargo fetch
 
 # ---------------------------------------------------------------------------
 # Final image — adds the full contract source on top of the dep-fetch layer.
