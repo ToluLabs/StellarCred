@@ -141,7 +141,7 @@ describe("SlidingWindowRateLimiter.cleanup", () => {
       entries: () => store.entries(),
       clear: () => store.clear(),
     };
-    const rl = new SlidingWindowRateLimiter({ windowMs: 1000, max: 5, store });
+    const rl = new SlidingWindowRateLimiter({ windowMs: 1000, max: 5, store: pluggable });
     rl.check("ip:a", "ip", 0);
     expect(store.size).toBe(1);
     rl.cleanup(5000); // >= 2 windows later
