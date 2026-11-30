@@ -16,18 +16,19 @@ export const dynamic = "force-dynamic";
 
 const STATUSES: QueueStatusFilter[] = ["all", "pending", "failed", "resolved"];
 
-export default async function AdminIssuancePage(props: {
+export default async function AdminIssuancePage({
+  searchParams,
+}: {
   searchParams: Promise<{ status?: string; provider?: string; q?: string }>;
 }) {
-  const searchParams = await props.searchParams;
-  if (!(await isAdminPageAuthorized())) {
+  const authorized = await isAdminPageAuthorized();
+  if (!authorized) {
     return (
       <section aria-labelledby="issuance-login">
         <h2 id="issuance-login">Admin sign-in required</h2>
         <form action={loginAction} style={{ display: "flex", gap: "0.5rem" }}>
           <label>
-            Admin key{" "}
-            <input name="key" type="password" autoComplete="off" required />
+            Admin key <input name="key" type="password" autoComplete="off" required />
           </label>
           <button type="submit">Sign in</button>
         </form>
@@ -35,13 +36,14 @@ export default async function AdminIssuancePage(props: {
     );
   }
 
-  const status = STATUSES.includes(searchParams.status as QueueStatusFilter)
-    ? (searchParams.status as QueueStatusFilter)
+  const sp = await searchParams;
+  const status = STATUSES.includes(sp?.status as QueueStatusFilter)
+    ? (sp?.status as QueueStatusFilter)
     : "all";
   const records = listIssuanceQueue({
     status,
-    provider: searchParams.provider || undefined,
-    search: searchParams.q || undefined,
+    provider: sp?.provider || undefined,
+    search: sp?.q || undefined,
   });
 
   return (
@@ -57,8 +59,8 @@ export default async function AdminIssuancePage(props: {
             </option>
           ))}
         </select>
-        <input name="provider" placeholder="Provider" defaultValue={searchParams.provider ?? ""} />
-        <input name="q" placeholder="Event ID / type" defaultValue={searchParams.q ?? ""} />
+        <input name="provider" placeholder="Provider" defaultValue={sp?.provider ?? ""} />
+        <input name="q" placeholder="Event ID / type" defaultValue={sp?.q ?? ""} />
         <button type="submit">Filter</button>
       </form>
       <QueueTable initialRecords={records} />
