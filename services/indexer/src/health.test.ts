@@ -259,6 +259,7 @@ describe("HTTP probe endpoints (/livez, /readyz, /healthz)", () => {
     return {
       tick: async () => 0,
       reconcile: async () => 0,
+      flushWebhooks: async () => {},
       start: () => {},
       stop: () => {},
       shutdown: async () => {},
