@@ -182,8 +182,9 @@ subscribers.
 | `START_LEDGER` | Ledger sequence to start indexing from | `0` |
 | `PORT` | HTTP API port | `3001` |
 | `CORS_ORIGIN` | Allowed CORS origins (comma-separated or `*`) | `http://localhost:3000` (dev) / Deny (prod) |
-| `RATE_LIMIT_WINDOW_SECONDS` | Rate limit window duration | `60` |
-| `RATE_LIMIT_MAX` | Max requests per IP per window | `120` |
+| `RATE_LIMIT_WINDOW_SECONDS` | Sliding-window duration | `60` |
+| `RATE_LIMIT_MAX` | Max requests per window for anonymous client IPs | `120` |
+| `RATE_LIMIT_MAX_API_KEY` | Max requests per window for authenticated API keys (defaults to `RATE_LIMIT_MAX`) | `RATE_LIMIT_MAX` |
 | `RATE_LIMIT_ENABLED` | Enable or disable rate limiting (`true`/`false`) | `true` |
 | `WEBHOOK_SIGNING_SECRET` | HMAC-SHA256 secret for lifecycle webhook delivery (minimum 32 characters) | — |
 | `API_KEY` | Required to manage webhook subscriptions; also gates protected read endpoints | — |

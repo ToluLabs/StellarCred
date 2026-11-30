@@ -104,7 +104,7 @@ import type { Ingester } from "./ingester";
 import type { Config } from "./config";
 import { parseCorsOrigins } from "./config";
 import { createCorsMiddleware } from "./cors";
-import { RateLimiter } from "./rate-limit";
+import { SlidingWindowRateLimiter } from "./sliding-rate-limit";
 import type { RecentCursor } from "./db";
 import { requireAuth } from "./auth";
 import { claimState, isExpired } from "./integrity";
@@ -302,7 +302,12 @@ export function buildApp(
     config?.rateLimitEnabled ??
     (process.env["RATE_LIMIT_ENABLED"]?.toLowerCase() !== "false");
 
-  const rateLimiter = new RateLimiter({ windowMs, max, enabled });
+  // Authenticated API keys may carry a higher per-window quota than anonymous
+  // IP traffic; RATE_LIMIT_MAX_API_KEY overrides it, otherwise it matches `max`.
+  const apiKeyMaxEnv = Number(process.env["RATE_LIMIT_MAX_API_KEY"]);
+  const maxApiKey = Number.isFinite(apiKeyMaxEnv) && apiKeyMaxEnv > 0 ? apiKeyMaxEnv : max;
+
+  const rateLimiter = new SlidingWindowRateLimiter({ windowMs, max, maxApiKey, enabled });
   app.locals["rateLimiter"] = rateLimiter;
   app.use(rateLimiter.middleware());
 
