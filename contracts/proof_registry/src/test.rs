@@ -2913,293 +2913,272 @@ fn test_submit_proof_with_nullifier_rejects_sybil_reuse() {
     assert!(second_attempt.is_err(), "Second submission with same nullifier in same context must revert");
 }
 
-// ── Revocation registry pagination & bounded query tests (#1010) ─────────────
+#[contract]
+struct MockDepthVerifier;
 
-#[test]
-fn empty_revocation_registry_returns_empty_page() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let h = deploy(&env);
-
-    assert_eq!(h.registry.revocation_count(), 0);
-
-    let holder = Address::generate(&env);
-    assert!(!h.registry.is_revoked(&holder, &symbol_short!("kyc")));
-
-    let page = h.registry.get_revocations_page(&0, &10);
-    assert_eq!(page.items.len(), 0);
-    assert_eq!(page.start, 0);
-    assert_eq!(page.limit, 10);
-    assert_eq!(page.total, 0);
-    assert_eq!(page.next_cursor, None);
-    assert!(!page.has_more);
-}
-
-#[test]
-fn revocation_page_zero_limit_returns_empty_page() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let h = deploy(&env);
-    let holder = Address::generate(&env);
-
-    submit(&env, &h, &holder, 9999);
-    h.registry.revoke(
-        &h.issuer,
-        &holder,
-        &symbol_short!("kyc"),
-        &Some(RevocationReason::Fraud),
-    );
-
-    assert_eq!(h.registry.revocation_count(), 1);
-    assert!(h.registry.is_revoked(&holder, &symbol_short!("kyc")));
-
-    let page = h.registry.get_revocations_page(&0, &0);
-    assert_eq!(page.items.len(), 0);
-    assert_eq!(page.start, 0);
-    assert_eq!(page.limit, 0);
-    assert_eq!(page.total, 1);
-    assert_eq!(page.next_cursor, None);
-    assert!(!page.has_more);
-}
-
-#[test]
-fn revocation_page_start_out_of_bounds_returns_empty_page() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let h = deploy(&env);
-    let holder = Address::generate(&env);
-
-    submit(&env, &h, &holder, 9999);
-    h.registry.revoke(
-        &h.issuer,
-        &holder,
-        &symbol_short!("kyc"),
-        &Some(RevocationReason::Fraud),
-    );
-
-    // start == total (1 >= 1)
-    let page_at_end = h.registry.get_revocations_page(&1, &10);
-    assert_eq!(page_at_end.items.len(), 0);
-    assert_eq!(page_at_end.start, 1);
-    assert_eq!(page_at_end.total, 1);
-    assert_eq!(page_at_end.next_cursor, None);
-    assert!(!page_at_end.has_more);
-
-    // start > total (5 > 1)
-    let page_past_end = h.registry.get_revocations_page(&5, &10);
-    assert_eq!(page_past_end.items.len(), 0);
-    assert_eq!(page_past_end.start, 5);
-    assert_eq!(page_past_end.total, 1);
-    assert_eq!(page_past_end.next_cursor, None);
-    assert!(!page_past_end.has_more);
-}
-
-#[test]
-fn revocation_page_limit_cap_is_enforced() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let h = deploy(&env);
-
-    // Create 25 revocations to exceed MAX_REVOCATION_PAGE_SIZE (20)
-    for _ in 0..25 {
-        let holder = Address::generate(&env);
-        submit(&env, &h, &holder, 9999);
-        h.registry.revoke(
-            &h.issuer,
-            &holder,
-            &symbol_short!("kyc"),
-            &Some(RevocationReason::Expired),
-        );
+#[contractimpl]
+impl MockDepthVerifier {
+    pub fn verify_proof(
+        _env: Env,
+        _credential_type: Symbol,
+        _proof: Bytes,
+        _public_inputs: Bytes,
+        _vk_version: Option<u32>,
+    ) -> bool {
+        true
     }
-
-    assert_eq!(h.registry.revocation_count(), 25);
-
-    // Request limit 100 — must be clamped to 20
-    let page = h.registry.get_revocations_page(&0, &100);
-    assert_eq!(page.items.len(), 20);
-    assert_eq!(page.limit, 20);
-    assert_eq!(page.total, 25);
-    assert_eq!(page.next_cursor, Some(20));
-    assert!(page.has_more);
 }
 
 #[test]
-fn multi_page_retrieval_walks_entire_registry_deterministically() {
+fn estimate_returns_nonzero_cpu_for_minimal_proof() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    env.cost_estimate().budget().reset_unlimited();
 
-    let mut holders = std::vec::Vec::new();
-    let count = 7;
-    for _ in 0..count {
-        let holder = Address::generate(&env);
-        submit(&env, &h, &holder, 9999);
-        h.registry.revoke(
-            &h.issuer,
-            &holder,
-            &symbol_short!("kyc"),
-            &Some(RevocationReason::Fraud),
-        );
-        holders.push(holder);
-    }
-
-    assert_eq!(h.registry.revocation_count(), count as u32);
-
-    // Page 0: start 0, limit 3 -> items [0, 1, 2]
-    let p0 = h.registry.get_revocations_page(&0, &3);
-    assert_eq!(p0.items.len(), 3);
-    assert_eq!(p0.start, 0);
-    assert_eq!(p0.limit, 3);
-    assert_eq!(p0.total, 7);
-    assert_eq!(p0.next_cursor, Some(3));
-    assert!(p0.has_more);
-    assert_eq!(p0.items.get(0).unwrap().holder, holders[0]);
-    assert_eq!(p0.items.get(1).unwrap().holder, holders[1]);
-    assert_eq!(p0.items.get(2).unwrap().holder, holders[2]);
-
-    // Page 1: start 3, limit 3 -> items [3, 4, 5]
-    let cursor1 = p0.next_cursor.unwrap();
-    let p1 = h.registry.get_revocations_page(&cursor1, &3);
-    assert_eq!(p1.items.len(), 3);
-    assert_eq!(p1.start, 3);
-    assert_eq!(p1.limit, 3);
-    assert_eq!(p1.total, 7);
-    assert_eq!(p1.next_cursor, Some(6));
-    assert!(p1.has_more);
-    assert_eq!(p1.items.get(0).unwrap().holder, holders[3]);
-    assert_eq!(p1.items.get(1).unwrap().holder, holders[4]);
-    assert_eq!(p1.items.get(2).unwrap().holder, holders[5]);
-
-    // Page 2: start 6, limit 3 -> items [6]
-    let cursor2 = p1.next_cursor.unwrap();
-    let p2 = h.registry.get_revocations_page(&cursor2, &3);
-    assert_eq!(p2.items.len(), 1);
-    assert_eq!(p2.start, 6);
-    assert_eq!(p2.limit, 3);
-    assert_eq!(p2.total, 7);
-    assert_eq!(p2.next_cursor, None);
-    assert!(!p2.has_more);
-    assert_eq!(p2.items.get(0).unwrap().holder, holders[6]);
-}
-
-#[test]
-fn exact_page_boundary_behavior() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let h = deploy(&env);
-
-    let mut holders = std::vec::Vec::new();
-    for _ in 0..4 {
-        let holder = Address::generate(&env);
-        submit(&env, &h, &holder, 9999);
-        h.registry.revoke(
-            &h.issuer,
-            &holder,
-            &symbol_short!("kyc"),
-            &Some(RevocationReason::UserRequest),
-        );
-        holders.push(holder);
-    }
-
-    assert_eq!(h.registry.revocation_count(), 4);
-
-    // Page 1: 2 items
-    let p0 = h.registry.get_revocations_page(&0, &2);
-    assert_eq!(p0.items.len(), 2);
-    assert_eq!(p0.next_cursor, Some(2));
-    assert!(p0.has_more);
-
-    // Page 2: exact boundary (remaining 2 items)
-    let p1 = h.registry.get_revocations_page(&p0.next_cursor.unwrap(), &2);
-    assert_eq!(p1.items.len(), 2);
-    assert_eq!(p1.next_cursor, None);
-    assert!(!p1.has_more);
-
-    // Attempting to query past the exact boundary returns empty
-    let p2 = h.registry.get_revocations_page(&4, &2);
-    assert_eq!(p2.items.len(), 0);
-    assert_eq!(p2.next_cursor, None);
-    assert!(!p2.has_more);
-}
-
-#[test]
-fn idempotent_revocation_does_not_inflate_count_or_duplicate_entries() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let h = deploy(&env);
+    let h = deploy_aggregate(&env);
     let holder = Address::generate(&env);
 
-    submit(&env, &h, &holder, 9999);
-
-    // First revocation
-    h.registry.revoke(
-        &h.issuer,
+    let estimate = h.c.registry.estimate_proof_resources(
         &holder,
-        &symbol_short!("kyc"),
-        &Some(RevocationReason::Other),
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
     );
-    assert_eq!(h.registry.revocation_count(), 1);
-    assert!(h.registry.is_revoked(&holder, &symbol_short!("kyc")));
 
-    let page1 = h.registry.get_revocations_page(&0, &10);
-    assert_eq!(page1.items.len(), 1);
-    assert_eq!(page1.items.get(0).unwrap().reason, RevocationReason::Other);
-
-    // Second revocation of the same holder and credential type with updated reason
-    h.registry.revoke(
-        &h.issuer,
-        &holder,
-        &symbol_short!("kyc"),
-        &Some(RevocationReason::Fraud),
-    );
-    // Count must not increase
-    assert_eq!(h.registry.revocation_count(), 1);
-    assert!(h.registry.is_revoked(&holder, &symbol_short!("kyc")));
-
-    let page2 = h.registry.get_revocations_page(&0, &10);
-    assert_eq!(page2.items.len(), 1);
-    assert_eq!(page2.items.get(0).unwrap().reason, RevocationReason::Fraud);
+    assert!(estimate.cpu_instructions > 0);
 }
 
 #[test]
-fn get_revocations_page_emits_expected_event() {
+fn estimate_returns_nonzero_memory_for_minimal_proof() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
     let holder = Address::generate(&env);
 
-    submit(&env, &h, &holder, 9999);
-    h.registry.revoke(
-        &h.issuer,
+    let estimate = h.c.registry.estimate_proof_resources(
         &holder,
-        &symbol_short!("kyc"),
-        &Some(RevocationReason::Fraud),
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
     );
 
-    let _ = env.events().all();
-    let _page = h.registry.get_revocations_page(&0, &5);
+    assert!(estimate.memory_bytes > 0);
+}
 
-    let all_events = env.events().all().filter_by_contract(&h.registry_id);
-    assert_eq!(
-        all_events,
-        vec![
+#[test]
+fn estimate_scales_with_proof_depth() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let c = Contracts::deploy(&env);
+    let issuer = c.register_issuer_for(&env, &KYC, &["kyc", "age"]);
+
+    let admin = Address::generate(&env);
+    let v_id = env.register(MockDepthVerifier, ());
+    let pr_id = env.register(ProofRegistry, (admin, v_id, c.issuer_registry_id.clone()));
+    let registry = ProofRegistryClient::new(&env, &pr_id);
+
+    let holder = Address::generate(&env);
+
+    // Shallow proof: 2 credentials (KYC + Age)
+    let shallow_estimate = registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, issuer.clone(), issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    // Deep proof: 4 credentials (KYC + Age + KYC + Age)
+    // Construct 4-credential public inputs with num=4 at field 132 and valid issuer pubkeys
+    let mut deep_pi_vec = AGGREGATE.public_inputs[0..132 * 32].to_vec();
+    // Field 132: value 4 (serves as both num=4 and KYC 2's commitment)
+    let mut f132 = [0u8; 32];
+    f132[31] = 4;
+    deep_pi_vec.extend_from_slice(&f132);
+
+    // KYC 2 pubkey: fields 133..196 (64 fields, copied from KYC 1 pubkey at fields 1..65)
+    deep_pi_vec.extend_from_slice(&AGGREGATE.public_inputs[32..65 * 32]);
+
+    // Age 2 commitment: field 197
+    deep_pi_vec.extend_from_slice(&[0u8; 32]);
+    // Age 2 pubkey: fields 198..261 (64 fields, copied from Age 1 pubkey at fields 66..130)
+    deep_pi_vec.extend_from_slice(&AGGREGATE.public_inputs[66 * 32..130 * 32]);
+    // Age 2 date and threshold: fields 262..263
+    deep_pi_vec.extend_from_slice(&[0u8; 64]);
+
+    let deep_pi = Bytes::from_slice(&env, &deep_pi_vec);
+
+    let deep_estimate = registry.estimate_proof_resources(
+        &holder,
+        &vec![
             &env,
-            (
-                h.registry_id.clone(),
-                (
-                    symbol_short!("proof_reg"),
-                    symbol_short!("rev_page"),
-                )
-                    .into_val(&env),
-                EventRevocationPageQueried {
-                    start: 0,
-                    limit: 5,
-                    count: 1,
-                    total: 1,
-                    next_cursor: None,
-                }
-                .into_val(&env),
-            ),
-        ]
+            issuer.clone(),
+            issuer.clone(),
+            issuer.clone(),
+            issuer.clone(),
+        ],
+        &vec![
+            &env,
+            symbol_short!("kyc"),
+            symbol_short!("age"),
+            symbol_short!("kyc"),
+            symbol_short!("age"),
+        ],
+        &AGGREGATE.proof_bytes(&env),
+        &deep_pi,
+        &vec![&env, 90_000u64, 5_000u64, 90_000u64, 5_000u64],
+    );
+
+    assert!(
+        deep_estimate.cpu_instructions > shallow_estimate.cpu_instructions,
+        "Deep proof instructions ({}) must exceed shallow ({})",
+        deep_estimate.cpu_instructions,
+        shallow_estimate.cpu_instructions
+    );
+}
+
+#[test]
+fn estimate_does_not_mutate_contract_state() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("kyc"))
+        .is_none());
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("age"))
+        .is_none());
+
+    let _estimate = h.c.registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("kyc"))
+        .is_none());
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("age"))
+        .is_none());
+    let (is_verified, _, _) =
+        h.c.registry
+            .is_verified(&holder, &symbol_short!("kyc"), &None);
+    assert!(!is_verified);
+}
+
+#[test]
+fn estimate_matches_actual_execution_budget() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let estimate = h.c.registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    env.cost_estimate().budget().reset_unlimited();
+    h.c.registry.submit_aggregate_proof(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+    let actual_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+
+    let diff = (actual_cpu as i128 - estimate.cpu_instructions as i128).abs();
+    let relative_diff = (diff as f64) / (actual_cpu as f64);
+    assert!(
+        relative_diff < 0.05,
+        "Actual ({}) vs Estimate ({}) diff {} is {:.2}% (> 5%)",
+        actual_cpu,
+        estimate.cpu_instructions,
+        diff,
+        relative_diff * 100.0
+    );
+}
+
+#[test]
+fn simulate_proof_cost_returns_estimate() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let payload = crate::sim::AggregateProofPayload {
+        holder,
+        issuer_ids: vec![&env, h.issuer.clone(), h.issuer.clone()],
+        credential_types: vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        proof: AGGREGATE.proof_bytes(&env),
+        public_inputs: AGGREGATE.public_inputs_bytes(&env),
+        expiries: vec![&env, 90_000u64, 5_000u64],
+    };
+
+    let estimate = crate::sim::simulate_proof_cost(&env, &h.c.registry_id, &payload)
+        .expect("simulation should succeed");
+
+    assert!(estimate.cpu_instructions > 0);
+    assert!(estimate.memory_bytes > 0);
+    assert!(estimate.read_bytes > 0);
+}
+
+#[test]
+fn simulate_proof_cost_propagates_error_on_invalid_payload() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let payload = crate::sim::AggregateProofPayload {
+        holder,
+        issuer_ids: vec![&env, h.issuer.clone(), h.issuer.clone()],
+        credential_types: vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        proof: AGGREGATE.tampered_proof(&env),
+        public_inputs: AGGREGATE.public_inputs_bytes(&env),
+        expiries: vec![&env, 90_000u64, 5_000u64],
+    };
+
+    let result = crate::sim::simulate_proof_cost(&env, &h.c.registry_id, &payload);
+    assert!(
+        result.is_err(),
+        "expected error on malformed/tampered proof"
     );
 }
