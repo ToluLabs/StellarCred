@@ -321,35 +321,10 @@ export async function POST(req: NextRequest) {
     const { Noir } = await import("@noir-lang/noir_js");
     const circuit = circuitFor(type);
     const inputs = await buildInputs(type, credential, currentDate);
-
-    // Pre-flight ABI validation and sanitation before invoking ACVM.
-    const prepared = prepareAcvmInputs(circuit.abi as CircuitAbi, inputs);
-    if (!prepared.ok) {
-      const first = prepared.errors[0];
-      logger.warn(
-        stripSensitiveFields({
-          event: "witness_request_rejected",
-          credentialType: type,
-          outcome: "invalid_witness_input",
-          requestId,
-        }),
-      );
-      return sendResponse(
-        NextResponse.json(
-          {
-            error: `${first.field} ${first.message}`,
-            code: "invalid_witness_input",
-            field: first.field,
-          },
-          { status: 400 },
-        ),
-      );
-    }
-
-    const noir = new Noir(circuit as never);
-    const { witness } = await noir.execute(prepared.inputs as InputMap);
-    // Serialize Uint8Array —→ hex string for JSON transport.
-    const hex = Buffer.from(witness).toString("hex");
+    const { witness } = await noir.execute(inputs);
+    // Binary transport avoids a 2x hex JSON string and an additional browser
+    // decoding copy. The byte array remains private in the app response.
+    const bytes = Uint8Array.from(witness);
     logger.info(
       stripSensitiveFields({
         event: "witness_response_sent",
@@ -358,7 +333,15 @@ export async function POST(req: NextRequest) {
         requestId,
       }),
     );
-    return sendResponse(NextResponse.json({ witness: hex }));
+    const response = new NextResponse(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Cache-Control": "no-store",
+        "Content-Length": String(bytes.byteLength),
+      },
+    });
+    return sendResponse(response);
   } catch (e) {
     const err = e as Error;
 
