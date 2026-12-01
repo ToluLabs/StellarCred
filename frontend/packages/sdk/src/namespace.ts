@@ -86,15 +86,10 @@ import {
 } from "./wasm";
 import { telemetry } from "./telemetry";
 import {
-  clearWasmCache,
-  compileWasm,
-  detectWasmRuntime,
-  getWasmCacheSize,
-  initWasm,
-  isStreamingSupported,
-  isWasmSupported,
-  WasmLoadError,
-} from "./wasm";
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
+} from "./uniqueness";
 
 export const StellarCred = {
   configure,
@@ -147,6 +142,9 @@ export const StellarCred = {
   verifyWalletClaim,
   createPresentationToken,
   verifyPresentationToken,
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
   CLAIM_TYPES,
   deriveNullifier,
   isNullifierUsed,
@@ -177,15 +175,6 @@ export const StellarCred = {
   getWasmCacheSize,
   WasmLoadError,
   telemetry,
-  // Universal WASM helpers
-  initWasm,
-  compileWasm,
-  detectWasmRuntime,
-  isWasmSupported,
-  isStreamingSupported,
-  clearWasmCache,
-  getWasmCacheSize,
-  WasmLoadError,
 };
 
 export default StellarCred;
