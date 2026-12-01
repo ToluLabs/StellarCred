@@ -232,6 +232,26 @@ fn submit_aggregate_proof(env, holder: Address, issuer_ids: Vec<Address>,
   the `"aggregate"` credential type; per-credential thresholds are extracted
   from the packed public inputs (age and income/funds layouts differ).
 
+### `estimate_proof_resources`
+
+```rust
+fn estimate_proof_resources(env, holder: Address, issuer_ids: Vec<Address>,
+                            credential_types: Vec<Symbol>, proof: Bytes,
+                            public_inputs: Bytes, expiries: Vec<u64>) -> ProofResourceEstimate
+```
+
+- **Audience:** Holder / Integrator (preflight simulation)
+- **Auth:** none (view-only simulation; no state writes, token transfers, or events).
+- **Stability:** Experimental
+- **Parameters:** identical to `submit_aggregate_proof`.
+- **Returns:** `ProofResourceEstimate { cpu_instructions: u64, memory_bytes: u64, read_bytes: u64 }`.
+  In on-chain WASM execution, returns zeroed fields while the Soroban host measures actual
+  resource consumption in the RPC `simulateTransaction` response envelope; in native test
+  environments, returns measured budget values via `env.cost_estimate()`.
+- **Panics:** same validation errors as `submit_aggregate_proof` (`VerificationFailed (2)`,
+  `AggregateLayoutInvalid (10)`, `InvalidExpiry (12)`, `IssuerNotTrusted (4)`, `IssuerKeyMismatch (5)`).
+- **Events:** none.
+
 ## 3. Reads (Integrator operations)
 
 All reads are permissionless view calls — no auth, no fees beyond the RPC call.
