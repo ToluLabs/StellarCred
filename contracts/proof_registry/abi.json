@@ -1058,6 +1058,30 @@
     }
   },
   {
+    "udt_struct_v0": {
+      "doc": "Resource consumption bounds estimated for recursive / aggregate proof verification.",
+      "lib": "",
+      "name": "ProofResourceEstimate",
+      "fields": [
+        {
+          "doc": "",
+          "name": "cpu_instructions",
+          "type_": "u64"
+        },
+        {
+          "doc": "",
+          "name": "memory_bytes",
+          "type_": "u64"
+        },
+        {
+          "doc": "",
+          "name": "read_bytes",
+          "type_": "u64"
+        }
+      ]
+    }
+  },
+  {
     "function_v0": {
       "doc": "Records a nullifier for a specific application context to enforce one-per-person / Sybil resistance.\\nRejects a second submission/recording with the same nullifier for that context (#395).",
       "name": "record_nullifier",
@@ -1285,6 +1309,63 @@
       "inputs": [],
       "outputs": [
         "address"
+      ]
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Dry-run simulation entry point for estimating resource consumption of recursive/aggregate proof verification.\\n\\nRuns the complete read and verification path \\xe2\\x80\\x94 validating credential layout, verifying\\nthe cryptographic UltraHonk proof against the registered verification key, and checking\\nissuer trust and public keys \\xe2\\x80\\x94 without performing any state writes or emitting events.\\n\\nIn on-chain WASM execution, contracts cannot query host resource meters from within the guest runtime;\\nthis function intentionally returns a zeroed `ProofResourceEstimate` as the on-chain return value.\\nThe actual resource consumption (CPU instructions, memory bytes, read bytes) is measured externally\\nby the Soroban host and returned in the RPC `simulateTransaction` response envelope.\\n\\nIn the native test environment (`#[cfg(any(test, feature = \"testutils\"))]`), the struct is\\npopulated using `env.cost_estimate()` so unit and integration tests can inspect simulated bounds directly.",
+      "name": "estimate_proof_resources",
+      "inputs": [
+        {
+          "doc": "",
+          "name": "holder",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "issuer_ids",
+          "type_": {
+            "vec": {
+              "element_type": "address"
+            }
+          }
+        },
+        {
+          "doc": "",
+          "name": "credential_types",
+          "type_": {
+            "vec": {
+              "element_type": "symbol"
+            }
+          }
+        },
+        {
+          "doc": "",
+          "name": "proof",
+          "type_": "bytes"
+        },
+        {
+          "doc": "",
+          "name": "public_inputs",
+          "type_": "bytes"
+        },
+        {
+          "doc": "",
+          "name": "expiries",
+          "type_": {
+            "vec": {
+              "element_type": "u64"
+            }
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "udt": {
+            "name": "ProofResourceEstimate"
+          }
+        }
       ]
     }
   },

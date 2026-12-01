@@ -49,6 +49,46 @@
           "doc": "`accept_admin` was called with no pending proposal (#342).",
           "name": "NoPendingAdmin",
           "value": 9
+        },
+        {
+          "doc": "VK timelock/multisig is enforced; direct set_vk calls are rejected (#1011).",
+          "name": "TimelockEnforced",
+          "value": 10
+        },
+        {
+          "doc": "Caller is not an authorized VK multisig signer (#1011).",
+          "name": "NotAuthorizedSigner",
+          "value": 11
+        },
+        {
+          "doc": "Invalid multisig config (e.g. threshold = 0 or threshold > signers count) (#1011).",
+          "name": "InvalidMultisigConfig",
+          "value": 12
+        },
+        {
+          "doc": "No proposal exists for the requested (credential_type, version) (#1011).",
+          "name": "ProposalNotFound",
+          "value": 13
+        },
+        {
+          "doc": "Proposal has already been approved by this signer (#1011).",
+          "name": "AlreadyApproved",
+          "value": 14
+        },
+        {
+          "doc": "Proposal has not reached the required multi-signature approval threshold (#1011).",
+          "name": "ThresholdNotMet",
+          "value": 15
+        },
+        {
+          "doc": "Mandatory timelock delay has not yet elapsed (#1011).",
+          "name": "TimelockNotExpired",
+          "value": 16
+        },
+        {
+          "doc": "Proposal already exists for this (credential_type, version) (#1011).",
+          "name": "ProposalAlreadyExists",
+          "value": 17
         }
       ]
     }
@@ -121,6 +161,22 @@
             "doc": "Timestamp of the last upgrade (for audit trail).",
             "name": "LastUpgradeTimestamp"
           }
+        },
+        {
+          "void_v0": {
+            "doc": "Multisig configuration for verification key updates (#1011).",
+            "name": "VkTimelockConfig"
+          }
+        },
+        {
+          "tuple_v0": {
+            "doc": "Pending proposal for a (credential_type, version) VK update (#1011).",
+            "name": "VkProposal",
+            "type_": [
+              "symbol",
+              "u32"
+            ]
+          }
         }
       ]
     }
@@ -151,6 +207,54 @@
   },
   {
     "udt_struct_v0": {
+      "doc": "A pending verification key update proposal (#1011).",
+      "lib": "",
+      "name": "VkProposal",
+      "fields": [
+        {
+          "doc": "",
+          "name": "approvals",
+          "type_": {
+            "vec": {
+              "element_type": "address"
+            }
+          }
+        },
+        {
+          "doc": "",
+          "name": "approved_at",
+          "type_": "u64"
+        },
+        {
+          "doc": "",
+          "name": "credential_type",
+          "type_": "symbol"
+        },
+        {
+          "doc": "",
+          "name": "proposed_at",
+          "type_": "u64"
+        },
+        {
+          "doc": "",
+          "name": "proposed_by",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        },
+        {
+          "doc": "",
+          "name": "vk",
+          "type_": "bytes"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
       "doc": "Payload emitted when an obsolete verification key is removed.\\nTopics: (\"cred_ver\", \"vk_pruned\", credential_type)",
       "lib": "",
       "name": "EventVkPruned",
@@ -168,6 +272,106 @@
         {
           "doc": "",
           "name": "version",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
+      "doc": "Payload emitted when a verification key update proposal receives an approval (#1011).\\nTopics: (\"cred_ver\", \"vk_appr\", credential_type)",
+      "lib": "",
+      "name": "EventVkApproved",
+      "fields": [
+        {
+          "doc": "",
+          "name": "approvals_count",
+          "type_": "u32"
+        },
+        {
+          "doc": "",
+          "name": "approver",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "threshold",
+          "type_": "u32"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
+      "doc": "Payload emitted when a verification key update is proposed (#1011).\\nTopics: (\"cred_ver\", \"vk_prop\", credential_type)",
+      "lib": "",
+      "name": "EventVkProposed",
+      "fields": [
+        {
+          "doc": "",
+          "name": "proposed_at",
+          "type_": "u64"
+        },
+        {
+          "doc": "",
+          "name": "proposer",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
+      "doc": "Payload emitted when a pending verification key update proposal is cancelled (#1011).\\nTopics: (\"cred_ver\", \"vk_canc\", credential_type)",
+      "lib": "",
+      "name": "EventVkCancelled",
+      "fields": [
+        {
+          "doc": "",
+          "name": "caller",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
+      "doc": "Multi-signature and timelock configuration for verification key updates (#1011).",
+      "lib": "",
+      "name": "VkTimelockConfig",
+      "fields": [
+        {
+          "doc": "",
+          "name": "delay_seconds",
+          "type_": "u64"
+        },
+        {
+          "doc": "",
+          "name": "signers",
+          "type_": {
+            "vec": {
+              "element_type": "address"
+            }
+          }
+        },
+        {
+          "doc": "",
+          "name": "threshold",
           "type_": "u32"
         }
       ]
@@ -418,10 +622,159 @@
     }
   },
   {
+    "udt_struct_v0": {
+      "doc": "Payload emitted when the verification key timelock/multisig configuration is updated (#1011).\\nTopics: (\"cred_ver\", \"tl_cfg\")",
+      "lib": "",
+      "name": "EventVkTimelockConfigured",
+      "fields": [
+        {
+          "doc": "",
+          "name": "admin",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "delay_seconds",
+          "type_": "u64"
+        },
+        {
+          "doc": "",
+          "name": "threshold",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Read a pending VK proposal, if any (#1011).",
+      "name": "get_vk_proposal",
+      "inputs": [
+        {
+          "doc": "",
+          "name": "credential_type",
+          "type_": "symbol"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        }
+      ],
+      "outputs": [
+        {
+          "option": {
+            "value_type": {
+              "udt": {
+                "name": "VkProposal"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Approve an existing VK update proposal (#1011).\\nCallable by an authorized signer who has not yet approved.",
+      "name": "approve_vk_update",
+      "inputs": [
+        {
+          "doc": "",
+          "name": "approver",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "credential_type",
+          "type_": "symbol"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        }
+      ],
+      "outputs": []
+    }
+  },
+  {
     "function_v0": {
       "doc": "Admin-role only. Marks a specific `(credential_type, version)` VK as\\ndeprecated. New submissions against a deprecated version are rejected\\nby `verify_proof` (panics with `VersionDeprecated`), but the VK is not\\ndeleted, so existing cached proofs that were verified against that\\nversion remain readable in ProofRegistry.",
       "name": "deprecate_version",
       "inputs": [
+        {
+          "doc": "",
+          "name": "credential_type",
+          "type_": "symbol"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        }
+      ],
+      "outputs": []
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Execute an approved VK update whose timelock delay has expired (#1011).\\nRequires that the approval threshold was reached and the mandatory delay has passed.",
+      "name": "execute_vk_update",
+      "inputs": [
+        {
+          "doc": "",
+          "name": "credential_type",
+          "type_": "symbol"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        }
+      ],
+      "outputs": []
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Propose a new or updated verification key under multi-signature and timelock governance (#1011).\\nCallable by an authorized signer or root admin.\\nThe proposer's signature automatically counts as the first approval.",
+      "name": "propose_vk_update",
+      "inputs": [
+        {
+          "doc": "",
+          "name": "proposer",
+          "type_": "address"
+        },
+        {
+          "doc": "",
+          "name": "credential_type",
+          "type_": "symbol"
+        },
+        {
+          "doc": "",
+          "name": "version",
+          "type_": "u32"
+        },
+        {
+          "doc": "",
+          "name": "vk",
+          "type_": "bytes"
+        }
+      ],
+      "outputs": []
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Cancel an active VK update proposal (#1011).\\nCallable by an authorized signer or root admin.",
+      "name": "cancel_vk_proposal",
+      "inputs": [
+        {
+          "doc": "",
+          "name": "caller",
+          "type_": "address"
+        },
         {
           "doc": "",
           "name": "credential_type",
@@ -458,6 +811,52 @@
       "name": "cancel_admin_proposal",
       "inputs": [],
       "outputs": []
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Configure the multi-signature and timelock requirements for verification key updates (#1011).\\nRoot-admin only.\\n\\n- `signers`: Authorized addresses eligible to propose, approve, and cancel VK updates.\\n- `threshold`: Minimum number of unique signer approvals required before a proposal can be executed.\\n- `delay_seconds`: Mandatory delay (in seconds) between reaching the threshold and executing the update.",
+      "name": "configure_vk_timelock",
+      "inputs": [
+        {
+          "doc": "",
+          "name": "signers",
+          "type_": {
+            "vec": {
+              "element_type": "address"
+            }
+          }
+        },
+        {
+          "doc": "",
+          "name": "threshold",
+          "type_": "u32"
+        },
+        {
+          "doc": "",
+          "name": "delay_seconds",
+          "type_": "u64"
+        }
+      ],
+      "outputs": []
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Read the current VK timelock/multisig configuration, if configured (#1011).",
+      "name": "get_vk_timelock_config",
+      "inputs": [],
+      "outputs": [
+        {
+          "option": {
+            "value_type": {
+              "udt": {
+                "name": "VkTimelockConfig"
+              }
+            }
+          }
+        }
+      ]
     }
   },
   {
