@@ -1843,7 +1843,13 @@ export async function getClaim(
   claimType: string,
   opts?: Pick<
     ClaimOptions,
-    "trustedIssuers" | "requestTimeoutMs" | "throwOnError" | "retryOptions" | "dryRun"
+    | "trustedIssuers"
+    | "requestTimeoutMs"
+    | "throwOnError"
+    | "retryOptions"
+    | "source"
+    | "fresh"
+    | "dryRun"
   >,
 ): Promise<{ valid: boolean; verifiedAt: number; expiry: number } | null> {
   if (opts && "dryRun" in opts && opts.dryRun?.enabled) {
@@ -2429,7 +2435,10 @@ export async function verifyPreset(
  */
 export async function getClaims(
   wallet: string,
-  opts?: Pick<ClaimOptions, "throwOnError" | "requestTimeoutMs" | "retryOptions" | "dryRun">,
+  opts?: Pick<
+    ClaimOptions,
+    "throwOnError" | "requestTimeoutMs" | "retryOptions" | "source" | "dryRun"
+  >,
 ): Promise<Claim[]> {
   const throwOnError = opts?.throwOnError === true;
 

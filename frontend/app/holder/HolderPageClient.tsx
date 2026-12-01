@@ -3,7 +3,7 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { IconDownload, IconFileExport, IconPlus } from "@tabler/icons-react";
+import { IconDownload, IconFileExport, IconKeyboard, IconPlus } from "@tabler/icons-react";
 
 import { WalletButton } from "@/components/WalletButton";
 import { WalletOnboarding } from "@/components/WalletOnboarding";
@@ -39,17 +39,8 @@ import { CredentialExportPanel } from "@/components/holder/CredentialExportPanel
 import { EmptyCredentialsState } from "@/components/holder/EmptyCredentialsState";
 import { PreviewWalletBanner } from "@/components/holder/PreviewWalletBanner";
 import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
-import { ExpiryWarningBanner } from "@/components/holder/ExpiryWarningBanner";
 import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSwitcher";
 import { ExpiryBanner } from "@/components/holder/ExpiryBanner";
-import {
-  getPortfolioAccounts,
-  recordConnectedAccount,
-  getActivePortfolioAccount,
-  setActivePortfolioAccount,
-  filterCredentialsByAccount,
-  type PortfolioAccount,
-} from "@/lib/account-portfolio";
 
 import type { PageView, BulkAction } from "./types";
 
