@@ -34,6 +34,7 @@ import { ProofFlowView } from "@/components/holder/ProofFlowView";
 import { BatchProofFlowView } from "@/components/holder/BatchProofFlowView";
 import { HolderDataControls } from "@/components/holder/HolderDataControls";
 import { CredentialExportPanel } from "@/components/holder/CredentialExportPanel";
+import { CredentialErasurePanel } from "@/components/holder/CredentialErasurePanel";
 import { EmptyCredentialsState } from "@/components/holder/EmptyCredentialsState";
 import { PreviewWalletBanner } from "@/components/holder/PreviewWalletBanner";
 import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
@@ -384,6 +385,8 @@ function HolderInner() {
           )}
         </div>
       )}
+
+      <CredentialErasurePanel onErased={reload} />
 
       <CredentialExportPanel />
 
