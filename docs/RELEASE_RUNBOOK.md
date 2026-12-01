@@ -32,15 +32,15 @@ repeat component procedures — the authoritative documents are:
 
 ## 1. What a release covers
 
-| Artifact                                                                             | Version source                                                                    | How it ships                                                                         | Verify with                                   |
-| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------- |
-| Contracts (`issuer_registry`, `credential_verifier`, `proof_registry`, `gated_pool`) | `CONTRACT_VERSION` in each `contracts/*/src/lib.rs` and `contracts/*/Cargo.toml`  | `scripts/deploy.sh` (testnet) or `scripts/deploy-mainnet.sh` (mainnet)               | `make verify-deployment`                      |
-| Circuits and VKs                                                                     | `circuits/circuit-versions.json`; VK versions on-chain                            | `circuits/scripts/build.sh`, then `set_vk` during deployment                         | `scripts/verify-vks.sh check`                 |
-| Frontend app                                                                         | `NEXT_PUBLIC_APP_VERSION`; `frontend/package.json`                                | Hosting provider (Vercel; this repo only has PR previews, not a production workflow) | `GET /api/health`, `GET /api/ready`           |
-| `@stellarcred/sdk`                                                                   | `frontend/packages/sdk/package.json`                                              | `release.yml` on a `v*` tag                                                          | `npm view @stellarcred/sdk@<version> version` |
-| `@stellarcred/issuer`                                                                | `frontend/packages/issuer/package.json`                                           | **Not automated** — see §10                                                          | package test + registry check                 |
-| Indexer                                                                              | `INDEXER_VERSION`; `services/indexer/package.json`                                | Deployed by the operator alongside the app                                           | `GET /health`                                 |
-| Records                                                                              | `DEPLOYMENTS.md`, `VERSION_COMPATIBILITY.md`, `SUPPORT_POLICY.md`, `CHANGELOG.md` | PR (except `CHANGELOG.md`, written by `release.yml`)                                 | §8                                            |
+| Artifact                                                                             | Version source                                                                    | How it ships                                                                         | Verify with                                      |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| Contracts (`issuer_registry`, `credential_verifier`, `proof_registry`, `gated_pool`) | `CONTRACT_VERSION` in each `contracts/*/src/lib.rs` and `contracts/*/Cargo.toml`  | `scripts/deploy.sh` (testnet) or `scripts/deploy-mainnet.sh` (mainnet)               | `make verify-deployment`                         |
+| Circuits and VKs                                                                     | `circuits/circuit-versions.json`; VK versions on-chain                            | `circuits/scripts/build.sh`, then `set_vk` during deployment                         | `scripts/verify-vks.sh check`                    |
+| Frontend app                                                                         | `NEXT_PUBLIC_APP_VERSION`; `frontend/package.json`                                | Hosting provider (Vercel; this repo only has PR previews, not a production workflow) | `GET /api/health`, `GET /api/ready`              |
+| `@stellarcred/sdk`                                                                   | `frontend/packages/sdk/package.json`                                              | `release.yml` on a `v*` tag (lockstep with `@stellarcred/issuer`)                    | `npm view @stellarcred/sdk@<version> version`    |
+| `@stellarcred/issuer`                                                                | `frontend/packages/issuer/package.json`                                           | `release.yml` on a `v*` tag (lockstep with `@stellarcred/sdk`)                       | `npm view @stellarcred/issuer@<version> version` |
+| Indexer                                                                              | `INDEXER_VERSION`; `services/indexer/package.json`                                | Deployed by the operator alongside the app                                           | `GET /health`                                    |
+| Records                                                                              | `DEPLOYMENTS.md`, `VERSION_COMPATIBILITY.md`, `SUPPORT_POLICY.md`, `CHANGELOG.md` | PR (except `CHANGELOG.md`, written by `release.yml`)                                 | §8                                               |
 
 A release that changes a contract or a circuit must ship the matching app, SDK
 and documentation versions. A package-only release must state which deployed
@@ -153,15 +153,15 @@ run it with testnet credentials before the tag is approved.
 Confirm these workflows are green on the release SHA (open the run and copy its
 URL into the release issue):
 
-| Workflow                        | File                                       | Why it gates a release                                |
-| ------------------------------- | ------------------------------------------ | ----------------------------------------------------- |
-| CI                              | `.github/workflows/ci.yml`                 | Contracts, circuits, frontend, indexer, SDK, coverage |
-| Contracts CI                    | `.github/workflows/contracts-ci.yml`       | Dedicated contract build/test gate                    |
-| Lint                            | `.github/workflows/lint.yml`               | ESLint for every TypeScript workspace                 |
-| Environment Variable Check      | `.github/workflows/env-check.yml`          | `.env.example` stays in sync with code                |
-| Reproducible Build              | `.github/workflows/reproducible-build.yml` | Publishes `wasm-hashes-<sha>` for the commit          |
-| First-load budget               | `.github/workflows/first-load.yml`         | Frontend bundle regression (frontend changes)         |
-| Nightly Deployment Verification | `.github/workflows/nightly.yml`            | Baseline testnet deployment has not drifted           |
+| Workflow                        | File                                          | Why it gates a release                                             |
+| ------------------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
+| CI                              | `.github/workflows/ci.yml`                    | Contracts, circuits, frontend, indexer, SDK, `env-check`, coverage |
+| Contracts CI                    | `.github/workflows/contracts-ci.yml`          | Dedicated contract build/test gate                                 |
+| Lint                            | `.github/workflows/lint.yml`                  | ESLint for every TypeScript workspace                              |
+| Package Release Check           | `.github/workflows/package-release-check.yml` | Lockstep package metadata, tarballs and dry-run publish on PRs     |
+| Reproducible Build              | `.github/workflows/reproducible-build.yml`    | Publishes `wasm-hashes-<sha>` for the commit                       |
+| First-load budget               | `.github/workflows/first-load.yml`            | Frontend bundle regression (frontend changes)                      |
+| Nightly Deployment Verification | `.github/workflows/nightly.yml`               | Baseline testnet deployment has not drifted                        |
 
 `StellarCred E2E` (`.github/workflows/e2e.yml`) is scheduled/manual, not a PR
 gate; run it explicitly for a contract release (§4.4). A red or missing run on
@@ -236,13 +236,13 @@ grep -H '^version = ' contracts/*/Cargo.toml
 node -p "require('./circuits/circuit-versions.json')"
 ```
 
-- [ ] The tag to be pushed equals `frontend/packages/sdk/package.json` exactly
-      (`release.yml` fails otherwise).
+- [ ] The tag to be pushed equals both `frontend/packages/sdk/package.json` and
+      `frontend/packages/issuer/package.json` (`release.yml` validates lockstep
+      alignment via `.github/scripts/validate-release-packages.mjs` and fails
+      otherwise).
 - [ ] `Cargo.toml` version and `CONTRACT_VERSION` agree for every contract, and
       both agree with the version recorded in `DEPLOYMENTS.md` and
       `VERSION_COMPATIBILITY.md`.
-- [ ] `frontend/packages/issuer/package.json` is bumped if the issuer package
-      changed.
 - [ ] `circuits/circuit-versions.json` matches the staged circuit artifacts and
       the VK versions about to be registered.
 - [ ] No dependency bump lands in the release commit unless it is part of the
@@ -293,14 +293,14 @@ curl -fsS https://<indexer-host>/health
 The following actions require an approval recorded by someone other than the
 person who executes them.
 
-| Action                                            | Executes         | Independent approval evidence                                                                                                           | Block if                                                                              |
-| ------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Deploy or upgrade a contract (testnet or mainnet) | Release Operator | Commit SHA, green CI runs, `wasm-hashes-<sha>` artifact, constructor/wiring review, testnet rehearsal log for mainnet                   | Any hash, commit or constructor argument differs from the approved bundle             |
-| Register, deprecate or prune a VK                 | Release Operator | Circuit version, VK hash, `scripts/verify-vks.sh check` output, target credential types                                                 | VK hash differs from the artifact or a prune is inside the 90-day delay               |
-| Change production configuration or secrets        | Release Operator | Env-var diff with secret values redacted, `scripts/validate-deploy-env.sh --target=production` output                                   | A secret would be exposed, or a `NEXT_PUBLIC_` prefix is added to a server-only value |
-| Publish a package (push a `v*` tag)               | Release Manager  | Tag equals package version, CI green on the tag commit, `npm view` shows the version does not already exist, SDK integration tests pass | Version already published, or the tag is not on the approved commit                   |
-| Delete or move a tag / GitHub Release             | Release Manager  | Proof that no package or release was published from it                                                                                  | A published version depends on it                                                     |
-| Record a deployment in `DEPLOYMENTS.md`           | Release Manager  | Manifest, verification output, source commit                                                                                            | Verification has not passed                                                           |
+| Action                                            | Executes         | Independent approval evidence                                                                                                                                                 | Block if                                                                                 |
+| ------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Deploy or upgrade a contract (testnet or mainnet) | Release Operator | Commit SHA, green CI runs, `wasm-hashes-<sha>` artifact, constructor/wiring review, testnet rehearsal log for mainnet                                                         | Any hash, commit or constructor argument differs from the approved bundle                |
+| Register, deprecate or prune a VK                 | Release Operator | Circuit version, VK hash, `scripts/verify-vks.sh check` output, target credential types                                                                                       | VK hash differs from the artifact or a prune is inside the 90-day delay                  |
+| Change production configuration or secrets        | Release Operator | Env-var diff with secret values redacted, `scripts/validate-deploy-env.sh --target=production` output                                                                         | A secret would be exposed, or a `NEXT_PUBLIC_` prefix is added to a server-only value    |
+| Publish packages (push a `v*` tag)                | Release Manager  | Tag equals `@stellarcred/sdk` and `@stellarcred/issuer` versions, CI green on the tag commit, `npm view` shows the version does not already exist, SDK integration tests pass | Version already published, package versions differ, or tag is not on the approved commit |
+| Delete or move a tag / GitHub Release             | Release Manager  | Proof that no package or release was published from it                                                                                                                        | A published version depends on it                                                        |
+| Record a deployment in `DEPLOYMENTS.md`           | Release Manager  | Manifest, verification output, source commit                                                                                                                                  | Verification has not passed                                                              |
 
 ### Evidence bundle
 
@@ -308,8 +308,9 @@ The Release Operator hands the Independent Approver one bundle (linked from the
 release issue):
 
 1. Release commit SHA and the PR that produced it.
-2. URLs of the green CI, Contracts CI, Lint, Environment Variable Check and
-   Reproducible Build runs for that SHA.
+2. URLs of the green CI (including `env-check`), Contracts CI, Lint and
+   Reproducible Build runs for that SHA (plus Package Release Check when
+   packages changed).
 3. `wasm-hashes-<sha>` artifact contents.
 4. `make verify-deployment NETWORK=<network>` output from the testnet rehearsal.
 5. The deployment manifest produced by the script
@@ -341,7 +342,8 @@ Block the release if any of the following is true:
 - CI is red, has not run on the release SHA, or a required workflow was skipped.
 - The local reproducible rebuild does not match the recorded hashes or the
   `wasm-hashes-<sha>` artifact.
-- The tag does not equal the SDK version, or the version already exists on npm.
+- The tag does not equal both `@stellarcred/sdk` and `@stellarcred/issuer`
+  versions, or the version already exists on npm.
 - The deploy scripts do not match the current contract constructors.
 - A required secret is missing, or a secret would be printed, committed or
   exposed to the client.
@@ -427,11 +429,12 @@ git push origin v<version>
 ```
 
 The tag must be pushed to `ToluLabs/StellarCred`; a tag pushed to a fork does not
-run `.github/workflows/release.yml`. The workflow verifies tag == SDK version,
-regenerates `CHANGELOG.md` and commits it to `main` with `[skip ci]`, creates the
-GitHub Release, builds the SDK and publishes `@stellarcred/sdk`. Watch the run
-to completion and verify the npm result (§8). Publish `@stellarcred/issuer`
-separately if that package changed (§10).
+run `.github/workflows/release.yml`. The workflow verifies that the tag,
+`@stellarcred/sdk` and `@stellarcred/issuer` share the same version, builds both
+packages and runs a publish dry run, regenerates `CHANGELOG.md` and commits it
+to `main` with `[skip ci]`, creates the GitHub Release, and publishes
+`@stellarcred/sdk` and `@stellarcred/issuer` to npm with provenance. Watch the
+run to completion and verify both npm results (§8).
 
 **9 — Roll out the app and indexer.** Update production environment variables to
 the new contract IDs (from the verified deployment record, not from a shell
@@ -524,21 +527,24 @@ them rather than improvising a repair.
 ### 7.3 Failed package publication
 
 - **Identify:** the `Release` run fails at "Publish to npm", or
-  `npm view @stellarcred/sdk@<version> version` returns nothing/404 after the run.
-  Remember that `release.yml` creates the GitHub Release and commits `CHANGELOG.md`
-  **before** publishing, so the repository may show a successful-looking release
-  while npm is empty.
+  `npm view @stellarcred/sdk@<version> version` or
+  `npm view @stellarcred/issuer@<version> version` returns nothing/404 after the
+  run. Remember that `release.yml` creates the GitHub Release and commits
+  `CHANGELOG.md` **before** publishing, so the repository may show a
+  successful-looking release while npm is empty (or only one of the two packages
+  published).
 - **Owner:** Release Manager; Independent Approver confirms the retry or new
   version.
 - **Stop?** Yes. Do not announce completion or point integrators at the version.
 - **Recovery:** if the version is not on npm, fix the cause (`NPM_TOKEN`,
-  authentication, build) and re-run the failed job. If the version was published
-  with bad content, do **not** reuse or move the tag: deprecate it with
-  `npm deprecate @stellarcred/sdk@<version> "<reason>"`, bump the patch, and cut
-  a new release. Edit the GitHub Release body to state the publication status.
-- **Resume when:** the expected version resolves from the registry, a fresh
-  `npm install @stellarcred/sdk@<version>` succeeds, and the release notes match
-  what is published.
+  authentication, build) and re-run the failed job. If a package was published
+  with bad content, do **not** reuse or move the tag: deprecate the affected
+  package(s) with `npm deprecate @stellarcred/<pkg>@<version> "<reason>"`, bump
+  the patch for both packages in lockstep, and cut a new release. Edit the
+  GitHub Release body to state the publication status.
+- **Resume when:** the expected version resolves from the registry for both
+  `@stellarcred/sdk` and `@stellarcred/issuer`, fresh `npm install` checks
+  succeed, and the release notes match what is published.
 - **Record:** the failed run URL, npm state, retry/new version, and the exact
   commands used.
 
@@ -658,12 +664,13 @@ builds, and the Independent Approver signs the result.
 
 **Packages**
 
-- [ ] `npm view @stellarcred/sdk@<version> version` prints the version.
-- [ ] `npm view @stellarcred/sdk dist-tags` shows the intended tag.
-- [ ] A fresh `npm install @stellarcred/sdk@<version>` in a clean directory
-      succeeds and its types resolve.
-- [ ] `@stellarcred/issuer` is published if it changed, or the release notes say
-      it was intentionally not published.
+- [ ] `npm view @stellarcred/sdk@<version> version` and
+      `npm view @stellarcred/issuer@<version> version` print the version.
+- [ ] `npm view @stellarcred/sdk dist-tags` and
+      `npm view @stellarcred/issuer dist-tags` show the intended tag.
+- [ ] A fresh `npm install @stellarcred/sdk@<version>` (and
+      `@stellarcred/issuer@<version>`) in a clean directory succeeds and types
+      resolve.
 
 **App and indexer**
 
@@ -712,7 +719,7 @@ record.
 
 ---
 
-## 10. Known automation gaps (as of 2026-11-23)
+## 10. Known automation gaps (as of 2026-12-01)
 
 These are facts about the current repository, not policy. Re-check them before
 each release and fix them in separate, reviewed changes rather than working
@@ -720,10 +727,6 @@ around them during a deployment.
 
 - **No enforced approval gate.** `release.yml` has no protected `environment` or
   required reviewer; a `v*` tag push publishes. The §5 approval is manual.
-- **Only the SDK is published.** `release.yml` publishes `@stellarcred/sdk`.
-  `@stellarcred/issuer` has no publish step, although
-  [ROADMAP.md § 3](../ROADMAP.md) expects both on npm; publish it separately with
-  the same review and record it in the release issue.
 - **The release is created before npm publish.** A failed publish leaves a
   GitHub Release and a `CHANGELOG.md` commit behind (§7.3).
 - **Deploy scripts and constructors have drifted.** `scripts/deploy-mainnet.sh`
