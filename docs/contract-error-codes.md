@@ -83,6 +83,14 @@ Contract ID Env: `NEXT_PUBLIC_VERIFIER_ID`
 | 7 | RoleNotHeld | authorization | No | Caller does not hold the required role for this verifier function. | Invoke with an address granted the required role. |
 | 8 | RoleHolderMismatch | authorization | No | revoke_role target address is not the current holder. | Verify current role holder before attempting revocation. |
 | 9 | NoPendingAdmin | lifecycle | No | accept_admin called without an active proposal. | Admin must call propose_admin prior to accept_admin. |
+| 10 | TimelockEnforced | lifecycle | No | VK timelock/multisig is enforced; direct set_vk calls are rejected. | Use propose_vk_update, approve_vk_update, and execute_vk_update instead. |
+| 11 | NotAuthorizedSigner | authorization | No | Caller is not an authorized VK multisig signer. | Invoke with an address listed in the VK timelock signer set. |
+| 12 | InvalidMultisigConfig | configuration | No | Invalid multisig configuration (e.g. threshold is zero, exceeds signer count, or duplicate signers). | Provide unique signers and a threshold between 1 and signers.len(). |
+| 13 | ProposalNotFound | lifecycle | No | No VK update proposal exists for the requested credential type and version. | Create a proposal with propose_vk_update before approving or executing. |
+| 14 | AlreadyApproved | lifecycle | No | The VK update proposal has already been approved by this signer. | Collect approvals from other authorized signers to reach threshold. |
+| 15 | ThresholdNotMet | authorization | No | The VK update proposal has not reached the required multi-signature approval threshold. | Wait for additional authorized signers to call approve_vk_update. |
+| 16 | TimelockNotExpired | lifecycle | Yes | The mandatory timelock delay has not yet elapsed for this VK update proposal. | Retry execute_vk_update after the timelock delay timestamp has passed. |
+| 17 | ProposalAlreadyExists | lifecycle | No | A VK update proposal already exists for this credential type and version. | Approve/execute or cancel the existing proposal, or target a new version. |
 
 ---
 

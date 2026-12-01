@@ -50,6 +50,11 @@ import { createWalletChallenge, verifyWalletSignature, verifyWalletClaim } from 
 import { subscribeClaims } from "./subscriptions";
 import { createPresentationToken, verifyPresentationToken } from "./presentation-token";
 import {
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
+} from "./uniqueness";
+import {
   createOfflineVerifier,
   verifyOfflinePresentation,
   createBbJsProofVerifier,
@@ -85,16 +90,6 @@ import {
   WasmLoadError,
 } from "./wasm";
 import { telemetry } from "./telemetry";
-import {
-  clearWasmCache,
-  compileWasm,
-  detectWasmRuntime,
-  getWasmCacheSize,
-  initWasm,
-  isStreamingSupported,
-  isWasmSupported,
-  WasmLoadError,
-} from "./wasm";
 
 export const StellarCred = {
   configure,
@@ -177,15 +172,9 @@ export const StellarCred = {
   getWasmCacheSize,
   WasmLoadError,
   telemetry,
-  // Universal WASM helpers
-  initWasm,
-  compileWasm,
-  detectWasmRuntime,
-  isWasmSupported,
-  isStreamingSupported,
-  clearWasmCache,
-  getWasmCacheSize,
-  WasmLoadError,
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
 };
 
 export default StellarCred;

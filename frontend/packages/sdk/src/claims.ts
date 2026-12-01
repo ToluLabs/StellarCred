@@ -596,6 +596,29 @@ export interface ClaimOptions {
   requestTimeoutMs?: number;
   throwOnError?: boolean;
   retryOptions?: RetryOptions;
+  /**
+   * Where to read from. Defaults to `"chain"`.
+   *
+   * ⚠️ `"indexer"` reads come from an operator-run off-chain cache, not from
+   * ProofRegistry. They are faster but can be stale or wrong, and **must not be
+   * the sole basis for a security decision** — gate-critical checks should use
+   * `"chain"`, or `"indexer-verified"` to keep the chain as the authority.
+   * Requires `indexerUrl` to be configured. See {@link ClaimSource}.
+   */
+  source?: ClaimSource;
+  /**
+   * Application context identifier for unique-personhood / Sybil resistance (#395).
+   * Protocols pass `appContext` to enforce one-per-person verification per app
+   * without linking identities across apps.
+   */
+  appContext?: string;
+  /** Optional pre-derived nullifier. When omitted with appContext, derived from witness if available. */
+  nullifier?: string;
+  /**
+   * Skip the opt-in claim cache for this read and go to the source. The fresh
+   * result still refreshes the cache. No effect when `claimCache` is off.
+   */
+  fresh?: boolean;
   dryRun?: DryRunOptions;
 }
 
@@ -611,6 +634,10 @@ export interface BatchClaimOptions {
   requestTimeoutMs?: number;
   throwOnError?: boolean;
   retryOptions?: RetryOptions;
+  /** See the warning on {@link ClaimOptions.source}. */
+  source?: ClaimSource;
+  /** See {@link ClaimOptions.fresh}. */
+  fresh?: boolean;
   dryRun?: DryRunOptions;
 }
 
@@ -630,7 +657,15 @@ export type CredentialFailureReason =
   | "revoked"
   | "wrong_issuer"
   | "untrusted_issuer"
-  | "unmet_threshold";
+  | "unmet_threshold"
+  | "unsupported"
+  | "unavailable";
+
+/**
+ * All typed outcomes for credential claim inspection (#1007).
+ */
+export type ClaimOutcomeState = "verified" | "rpc_failure" | CredentialFailureReason;
+export type ClaimOutcomeStatus = ClaimOutcomeState;
 
 export interface ProofRecordDetails {
   verifiedAt: number;
@@ -644,11 +679,13 @@ export interface ProofRecordDetails {
 
 export interface CredentialStatusResult {
   valid: boolean;
-  status: "verified" | "rpc_failure" | CredentialFailureReason;
+  status: ClaimOutcomeState;
   record?: ProofRecordDetails | null;
   error?: string;
   cause?: unknown;
 }
+
+export type ClaimOutcomeResult = CredentialStatusResult;
 
 export type DryRunClaimState = CredentialStatusResult["status"];
 
@@ -667,7 +704,7 @@ export interface DryRunClaimFixture {
 
 export interface DryRunOptions {
   enabled: true;
-  claims: DryRunClaimFixture[];
+  claims: readonly DryRunClaimFixture[];
   nowSeconds?: number;
 }
 
@@ -1806,7 +1843,13 @@ export async function getClaim(
   claimType: string,
   opts?: Pick<
     ClaimOptions,
-    "trustedIssuers" | "requestTimeoutMs" | "throwOnError" | "retryOptions" | "dryRun"
+    | "trustedIssuers"
+    | "requestTimeoutMs"
+    | "throwOnError"
+    | "retryOptions"
+    | "source"
+    | "fresh"
+    | "dryRun"
   >,
 ): Promise<{ valid: boolean; verifiedAt: number; expiry: number } | null> {
   if (opts && "dryRun" in opts && opts.dryRun?.enabled) {
@@ -2392,7 +2435,10 @@ export async function verifyPreset(
  */
 export async function getClaims(
   wallet: string,
-  opts?: Pick<ClaimOptions, "throwOnError" | "requestTimeoutMs" | "retryOptions" | "dryRun">,
+  opts?: Pick<
+    ClaimOptions,
+    "throwOnError" | "requestTimeoutMs" | "retryOptions" | "source" | "dryRun"
+  >,
 ): Promise<Claim[]> {
   const throwOnError = opts?.throwOnError === true;
 

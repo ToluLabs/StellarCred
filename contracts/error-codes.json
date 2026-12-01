@@ -326,6 +326,70 @@
           "retryable": false,
           "description": "accept_admin called without an active proposal.",
           "retryGuidance": "Admin must call propose_admin prior to accept_admin."
+        },
+        "10": {
+          "code": 10,
+          "name": "TimelockEnforced",
+          "category": "lifecycle",
+          "retryable": false,
+          "description": "VK timelock/multisig is enforced; direct set_vk calls are rejected.",
+          "retryGuidance": "Use propose_vk_update, approve_vk_update, and execute_vk_update instead."
+        },
+        "11": {
+          "code": 11,
+          "name": "NotAuthorizedSigner",
+          "category": "authorization",
+          "retryable": false,
+          "description": "Caller is not an authorized VK multisig signer.",
+          "retryGuidance": "Invoke with an address listed in the VK timelock signer set."
+        },
+        "12": {
+          "code": 12,
+          "name": "InvalidMultisigConfig",
+          "category": "configuration",
+          "retryable": false,
+          "description": "Invalid multisig configuration (e.g. threshold is zero, exceeds signer count, or duplicate signers).",
+          "retryGuidance": "Provide unique signers and a threshold between 1 and signers.len()."
+        },
+        "13": {
+          "code": 13,
+          "name": "ProposalNotFound",
+          "category": "lifecycle",
+          "retryable": false,
+          "description": "No VK update proposal exists for the requested credential type and version.",
+          "retryGuidance": "Create a proposal with propose_vk_update before approving or executing."
+        },
+        "14": {
+          "code": 14,
+          "name": "AlreadyApproved",
+          "category": "lifecycle",
+          "retryable": false,
+          "description": "The VK update proposal has already been approved by this signer.",
+          "retryGuidance": "Collect approvals from other authorized signers to reach threshold."
+        },
+        "15": {
+          "code": 15,
+          "name": "ThresholdNotMet",
+          "category": "authorization",
+          "retryable": false,
+          "description": "The VK update proposal has not reached the required multi-signature approval threshold.",
+          "retryGuidance": "Wait for additional authorized signers to call approve_vk_update."
+        },
+        "16": {
+          "code": 16,
+          "name": "TimelockNotExpired",
+          "category": "lifecycle",
+          "retryable": true,
+          "description": "The mandatory timelock delay has not yet elapsed for this VK update proposal.",
+          "retryGuidance": "Retry execute_vk_update after the timelock delay timestamp has passed."
+        },
+        "17": {
+          "code": 17,
+          "name": "ProposalAlreadyExists",
+          "category": "lifecycle",
+          "retryable": false,
+          "description": "A VK update proposal already exists for this credential type and version.",
+          "retryGuidance": "Approve/execute or cancel the existing proposal, or target a new version."
         }
       }
     },

@@ -24,8 +24,12 @@ import { parseContractError, PROOF_REGISTRY_ERRORS } from "../contracts";
 //   AggregateLayoutInvalid  = 10
 //   SubmissionsPaused       = 11
 //   InvalidExpiry           = 12
+//   RoleNotHeld             = 13
+//   RoleHolderMismatch      = 14
+//   NoPendingAdmin          = 15
+//   NullifierAlreadyUsed    = 16
 
-const KNOWN_CODES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+const KNOWN_CODES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] as const;
 
 describe("PROOF_REGISTRY_ERRORS", () => {
   it("has a non-empty message for every known contract error code", () => {
