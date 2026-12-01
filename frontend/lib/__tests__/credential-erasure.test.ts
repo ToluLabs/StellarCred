@@ -167,13 +167,15 @@ describe("credential-erasure", () => {
     localStorage.setItem(STORAGE_KEYS.CREDENTIALS, "encrypted");
     sessionStorage.setItem("stellarcred:credential-cache", "cached");
 
-    const proto = Object.getPrototypeOf(sessionStorage);
-    const originalRemove = proto.removeItem;
-    vi.spyOn(proto, "removeItem").mockImplementation(function (this: Storage, key: string) {
+    const originalRemove = Storage.prototype.removeItem;
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
       if (key === "stellarcred:credential-cache") {
         throw new DOMException("SecurityError");
       }
-      return originalRemove.call(this, key);
+      originalRemove.call(this, key);
     });
 
     const result = await eraseCredentials();
