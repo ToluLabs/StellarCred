@@ -704,7 +704,7 @@ export interface DryRunClaimFixture {
 
 export interface DryRunOptions {
   enabled: true;
-  claims: DryRunClaimFixture[];
+  claims: readonly DryRunClaimFixture[];
   nowSeconds?: number;
 }
 

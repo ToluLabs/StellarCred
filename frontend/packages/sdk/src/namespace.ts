@@ -50,6 +50,11 @@ import { createWalletChallenge, verifyWalletSignature, verifyWalletClaim } from 
 import { subscribeClaims } from "./subscriptions";
 import { createPresentationToken, verifyPresentationToken } from "./presentation-token";
 import {
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
+} from "./uniqueness";
+import {
   createOfflineVerifier,
   verifyOfflinePresentation,
   createBbJsProofVerifier,
@@ -167,6 +172,9 @@ export const StellarCred = {
   getWasmCacheSize,
   WasmLoadError,
   telemetry,
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
 };
 
 export default StellarCred;
