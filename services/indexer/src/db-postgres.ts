@@ -44,7 +44,32 @@ export interface PostgresConnection {
   query(text: string, values: SqlParam[]): Promise<{ rows: unknown[] }>;
   query(config: PostgresQueryConfig): Promise<{ rows: unknown[] }>;
   end(): Promise<void>;
+  /** Present on a Pool: check out a dedicated client for a transaction. */
+  connect?(): Promise<PostgresTxClient>;
 }
+
+/**
+ * A single connection checked out from a pool for the span of one transaction.
+ * It runs queries like any connection but is returned to the pool with
+ * `release()` rather than closed with `end()`.
+ */
+export interface PostgresTxClient {
+  query(text: string): Promise<{ rows: unknown[] }>;
+  query(text: string, values: SqlParam[]): Promise<{ rows: unknown[] }>;
+  query(config: PostgresQueryConfig): Promise<{ rows: unknown[] }>;
+  release(): void;
+}
+
+/**
+ * What `createPostgresDialect` actually needs. A full {@link PostgresConnection}
+ * (pool or standalone client) satisfies it, and so does a {@link PostgresTxClient}
+ * checked out for a transaction — the latter has no `end()`, which is why it is
+ * optional here and why `close()` calls it defensively.
+ */
+export type PostgresDialectConn = Pick<PostgresConnection, "query"> & {
+  end?(): Promise<void>;
+  connect?(): Promise<PostgresTxClient>;
+};
 
 /**
  * How parameterised queries reach the server.
@@ -104,7 +129,7 @@ export interface PostgresDialectOptions {
 }
 
 export function createPostgresDialect(
-  conn: PostgresConnection,
+  conn: PostgresDialectConn,
   options: PostgresDialectOptions = {},
 ): SqlDialect {
   const mode: PgStatementMode = options.statements ?? "simple";
@@ -118,8 +143,29 @@ export function createPostgresDialect(
     return params.length > 0 ? conn.query(text, params) : conn.query(text);
   };
 
-  return {
+  const dialect: SqlDialect = {
     name: "postgres",
+
+    async transaction<T>(fn: (tx: SqlDialect) => Promise<T>): Promise<T> {
+      const client = conn.connect ? await conn.connect() : null;
+      const target = client ?? conn;
+      const tx = client ? createPostgresDialect(client) : dialect;
+      await target.query("BEGIN");
+      try {
+        const result = await fn(tx);
+        await target.query("COMMIT");
+        return result;
+      } catch (err) {
+        try {
+          await target.query("ROLLBACK");
+        } catch {
+          // Connection already broken; surface the original error.
+        }
+        throw err;
+      } finally {
+        client?.release();
+      }
+    },
 
     async exec(sql) {
       // No values ⇒ simple query protocol, which allows a multi-statement batch.
@@ -149,7 +195,9 @@ export function createPostgresDialect(
     },
 
     async close() {
-      await conn.end();
+      // A pooled client checked out for a transaction exposes `release()`, not
+      // `end()`; closing the owning pool/client is what actually tears down.
+      await conn.end?.();
     },
 
     placeholder(index) {
@@ -198,6 +246,7 @@ export function createPostgresDialect(
       `);
     },
   };
+  return dialect;
 }
 
 /** The `pg` Pool options derived from {@link DbPoolConfig}. */
