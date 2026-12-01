@@ -39,6 +39,7 @@ import { CredentialExportPanel } from "@/components/holder/CredentialExportPanel
 import { EmptyCredentialsState } from "@/components/holder/EmptyCredentialsState";
 import { PreviewWalletBanner } from "@/components/holder/PreviewWalletBanner";
 import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
+import { CredentialSearchFilter } from "@/components/holder/CredentialSearchFilter";
 import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSwitcher";
 import { ExpiryBanner } from "@/components/holder/ExpiryBanner";
 
