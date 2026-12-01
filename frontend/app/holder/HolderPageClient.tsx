@@ -40,6 +40,7 @@ import { GuardianRecoveryControl } from "@/components/holder/GuardianRecoveryCon
 import { ProofFlowView } from "@/components/holder/ProofFlowView";
 import { BatchProofFlowView } from "@/components/holder/BatchProofFlowView";
 import { CredentialExportPanel } from "@/components/holder/CredentialExportPanel";
+import { CredentialErasurePanel } from "@/components/holder/CredentialErasurePanel";
  fix/issue-996-benchmark-provenance
 
 import { EmptyCredentialsState } from "@/components/holder/EmptyCredentialsState";
@@ -664,6 +665,8 @@ function HolderInner() {
           )}
         </div>
       )}
+
+      <CredentialErasurePanel onErased={reload} />
 
       <CredentialExportPanel />
 
