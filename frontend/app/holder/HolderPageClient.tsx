@@ -49,6 +49,7 @@ import { CredentialSearchFilter } from "@/components/holder/CredentialSearchFilt
 import { ExpiryWarningBanner } from "@/components/holder/ExpiryWarningBanner";
 import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSwitcher";
 import { ExpiryBanner } from "@/components/holder/ExpiryBanner";
+import { OfflineBanner } from "@/components/holder/OfflineBanner";
 import {
   getPortfolioAccounts,
   recordConnectedAccount,
@@ -275,6 +276,8 @@ function HolderInner() {
       <OnboardingNudge />
       {/* Search and filter for credential inventory (Issue #902) */}
       {displayCreds.length > 0 && <CredentialSearchFilter credentials={displayCreds} onFilteredChange={setFilteredCreds} />}
+
+      <OfflineBanner />
 
       <ConfigBanner />
 
