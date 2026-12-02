@@ -1,44 +1,45 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import Link from "next/link";
 import dynamic from "next/dynamic";
-import { IconAlertTriangle, IconDownload, IconFileExport, IconPlus } from "@tabler/icons-react";
+
+import { IconFileExport, IconKeyboard } from "@tabler/icons-react";
 
 import { WalletButton } from "@/components/WalletButton";
 import { WalletOnboarding } from "@/components/WalletOnboarding";
 import { LedgerGuide } from "@/components/LedgerGuide";
 import { OnboardingNudge } from "@/components/OnboardingNudge";
 import { ConfigBanner } from "@/components/ConfigBanner";
-import { ExportVisibilitySettings } from "@/components/ExportVisibilitySettings";
 import CredentialDetailModal from "@/components/CredentialDetailModal";
 import { useToast } from "@/components/Toast";
 import { useWallet, usePreviewMode } from "@/lib/wallet-context";
-import { PREVIEW_CREDENTIALS } from "@/lib/preview-fixtures";
 import { removeCredential, type Credential } from "@/lib/credential";
 import { useWarmProver } from "@/lib/use-warm-prover";
 import { useCredentialStore } from "@/lib/hooks/useCredentialStore";
-import { useBatchSelection } from "@/lib/hooks/useBatchSelection";
 import { useImportExport } from "@/lib/hooks/useImportExport";
 import { useProofApproval } from "@/lib/hooks/useProofApproval";
 import { useTransferImportParam } from "@/lib/hooks/useTransferImportParam";
 import { useTransferQuery } from "@/lib/hooks/holder/useTransferQuery";
-import { useCredentialBuckets } from "@/lib/hooks/useCredentialBuckets";
+import { useCredentialTriage } from "@/lib/hooks/holder/useCredentialTriage";
+import { usePortfolioFilter } from "@/lib/hooks/holder/usePortfolioFilter";
 
 // ── Components ────────────────────────────────────────────────────────────────
 import { CredCard, type BatchSelection } from "@/components/holder/CredCard";
 import { CredListSkeleton } from "@/components/holder/CredListSkeleton";
 import { SectionLabel } from "@/components/holder/SectionLabel";
-import { ImportPanel } from "@/components/holder/ImportPanel";
 import { BatchBar } from "@/components/holder/BatchBar";
 import { ConfirmRemoveModal } from "@/components/holder/ConfirmRemoveModal";
 import { SponsorBanner } from "@/components/holder/SponsorBanner";
-import { GuardianRecoveryControl } from "@/components/holder/GuardianRecoveryControl";
 import { ProofFlowView } from "@/components/holder/ProofFlowView";
 import { BatchProofFlowView } from "@/components/holder/BatchProofFlowView";
+import { HolderDataControls } from "@/components/holder/HolderDataControls";
 import { CredentialExportPanel } from "@/components/holder/CredentialExportPanel";
 import { EmptyCredentialsState } from "@/components/holder/EmptyCredentialsState";
 import { PreviewWalletBanner } from "@/components/holder/PreviewWalletBanner";
+import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
+import { CredentialSearchFilter } from "@/components/holder/CredentialSearchFilter";
+import { ExpiryBanner } from "@/components/holder/ExpiryBanner";
+import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSwitcher";
 
 import type { PageView, BulkAction } from "./types";
 
@@ -59,6 +60,10 @@ const ExportDataModal = dynamic(
 );
 const DisclosurePreviewModal = dynamic(
   () => import("@/components/holder/DisclosurePreviewModal").then((m) => m.DisclosurePreviewModal),
+  { ssr: false },
+);
+const ShortcutCheatSheetModal = dynamic(
+  () => import("@/components/ShortcutCheatSheetModal").then((m) => m.ShortcutCheatSheetModal),
   { ssr: false },
 );
 
@@ -86,27 +91,37 @@ function HolderInner() {
   const [transferCred, setTransferCred] = useState<Credential | null>(null);
   const { importPayload, setImportPayload } = useTransferQuery();
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [confirmBulkAction, setConfirmBulkAction] = useState<BulkAction | null>(null);
+  const [filteredCreds, setFilteredCreds] = useState<Credential[] | null>(null);
 
-  // A transfer QR opened directly (native camera app -> /holder?import=...)
-  // lands here with the payload already in the URL — prompt for the
-  // passphrase immediately, and strip it from the URL so a refresh or the
-  // back button doesn't re-trigger the prompt or leave ciphertext in history.
+  // Prompt for passphrase if transfer payload is in URL
   useTransferImportParam(setImportPayload);
 
-  const displayCreds = isPreview ? PREVIEW_CREDENTIALS : creds;
-  const { unproved, expiringSoon, activeProved, expired } = useCredentialBuckets(displayCreds);
-
-  // Warm the UltraHonk backend for whatever credential types the user still
-  // needs to prove, in the background, once the wallet is actually connected
-  // (never in preview mode — there's nothing real to prove yet). Only the
-  // types actually present in `unproved` are warmed, not all seven circuits,
-  // to avoid paying wasm-init cost for types the user has no credential for.
-  const unprovedTypes = Array.from(new Set(unproved.map((c) => c.type)));
-  useWarmProver(unprovedTypes, Boolean(address));
-
-  // Batch selection enforces both on-chain limits (size + one per type) before
-  // anything is proved — see useBatchSelection.
+  const portfolio = usePortfolioFilter(creds, isPreview, address);
+  const displayCreds = portfolio.displayCreds;
+  // The search filter's result (possibly empty); all credentials until it reports or when there are none.
+  const workingCreds = displayCreds.length > 0 && filteredCreds ? filteredCreds : displayCreds;
+  const anyModalOpen = Boolean(
+    detailCred ||
+    transferCred ||
+    importPayload ||
+    showExportModal ||
+    showShortcutsModal ||
+    proofApproval.creds ||
+    confirmBulkAction,
+  );
+  const triage = useCredentialTriage({
+    creds: workingCreds,
+    address: address || "",
+    isEnabled: view.kind === "list" && !anyModalOpen,
+    onBatchError: toast.error,
+    onInspect: setDetailCred,
+    onProve: (c) => proofApproval.request({ kind: "single", cred: c }),
+    onExport: () => setShowExportModal(true),
+    onOpenHelp: () => setShowShortcutsModal(true),
+  });
+  const { unproved, expiringSoon, activeProved, expired, batch } = triage;
   const {
     selectedCommitments,
     selectedCreds,
@@ -117,7 +132,11 @@ function HolderInner() {
     toggleSelected,
     selectEligible,
     clearSelection,
-  } = useBatchSelection(unproved, address, toast.error);
+  } = batch;
+
+  // Warm UltraHonk backend for unproved credential types
+  const unprovedTypes = Array.from(new Set(unproved.map((c) => c.type)));
+  useWarmProver(unprovedTypes, Boolean(address));
 
   // Bulk removal is sequential on purpose: removeCredential is a
   // read-modify-write of the whole list, so concurrent calls would race.
@@ -142,6 +161,8 @@ function HolderInner() {
         onInspect={() => setDetailCred(c)}
         isPreview={isPreview}
         selection={selection}
+        isActive={triage.activeCommitment === c.commitment}
+        cardRef={(el) => triage.setCardRef(c.commitment, el)}
       />
     );
   }
@@ -153,7 +174,14 @@ function HolderInner() {
           <span className="eyebrow">Holder</span>
           <h1 style={{ fontSize: "2rem", marginTop: "0.35rem" }}>Your credentials</h1>
         </div>
-        <div className="row" style={{ gap: "0.75rem" }}>
+        <div className="row" style={{ gap: "0.75rem", alignItems: "center" }}>
+          {portfolio.accounts.length > 0 && (
+            <AccountPortfolioSwitcher
+              accounts={portfolio.accounts}
+              activeAddress={portfolio.activeAddress}
+              onSelectAccount={portfolio.selectAccount}
+            />
+          )}
           {/* Selective disclosure presets (#386): a named, shareable bundle
               of several claim types — defined and shared from its own page
               rather than crowding this one, but linked from here since the
@@ -170,11 +198,25 @@ function HolderInner() {
             <IconFileExport size={15} style={{ marginRight: "0.3rem" }} />
             Export Data
           </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowShortcutsModal(true)}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            id="btn-keyboard-shortcuts"
+          >
+            <IconKeyboard size={16} aria-hidden="true" />
+          </button>
           <WalletButton />
         </div>
       </div>
 
       <OnboardingNudge />
+      {/* Search and filter for credential inventory (Issue #902) */}
+      {displayCreds.length > 0 && (
+        <CredentialSearchFilter credentials={displayCreds} onFilteredChange={setFilteredCreds} />
+      )}
 
       <ConfigBanner />
 
@@ -209,45 +251,24 @@ function HolderInner() {
             <>
               {/* ── Expiry warning banner ── */}
               {(expiringSoon.length > 0 || expired.length > 0) && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="card"
-                  style={{
-                    padding: "0.85rem 1.15rem",
-                    backgroundColor:
-                      expired.length > 0 ? "rgba(239, 68, 68, 0.08)" : "rgba(234, 179, 8, 0.08)",
-                    borderColor:
-                      expired.length > 0 ? "rgba(239, 68, 68, 0.3)" : "rgba(234, 179, 8, 0.3)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "1rem",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div className="row" style={{ gap: "0.6rem", alignItems: "center" }}>
-                    <IconAlertTriangle
-                      size={18}
-                      style={{
-                        color: expired.length > 0 ? "var(--danger)" : "var(--warn)",
-                        flexShrink: 0,
-                      }}
-                    />
-                    <span style={{ fontSize: "0.85rem", fontWeight: 500 }}>
-                      {expired.length > 0
-                        ? `${expired.length} proof${expired.length > 1 ? "s have" : " has"} expired and ${expired.length > 1 ? "need" : "needs"} re-proving.`
-                        : `${expiringSoon.length} proof${expiringSoon.length > 1 ? "s are" : " is"} expiring within 7 days.`}
-                    </span>
-                  </div>
-                  <span className="mono faint" style={{ fontSize: "0.75rem" }}>
-                    One-click re-prove available below
-                  </span>
-                </div>
+                <ExpiryBanner
+                  expiredCount={expired.length}
+                  expiringSoonCount={expiringSoon.length}
+                />
               )}
 
               {/* ── Empty state ── */}
               {creds.length === 0 && !importing && <EmptyCredentialsState />}
+
+              {/* ── Credential search / filter ── */}
+              {displayCreds.length > 0 && (
+                <CredentialSearchBar
+                  inputRef={triage.searchInputRef}
+                  query={triage.searchQuery}
+                  onChange={triage.setSearchQuery}
+                  hasResults={triage.filteredCreds.length > 0}
+                />
+              )}
 
               {/* ── Expiring soon (action recommended) ── */}
               {expiringSoon.length > 0 && (
@@ -310,9 +331,6 @@ function HolderInner() {
                   )}
                   {/* Select up to MAX_BATCH_SIZE credentials of distinct types
                       and prove them in one transaction. */}
-
-                  {/* Select up to MAX_BATCH_SIZE credentials of distinct types and
-                  prove them in one transaction. */}
                   {canBatch && (
                     <BatchBar
                       selectedCount={selectedCreds.length}
@@ -349,65 +367,19 @@ function HolderInner() {
               )}
 
               {/* ── Import / export ── */}
-              {importing ? (
-                <ImportPanel
-                  onImport={(c) => {
-                    save(c);
-                    setImporting(false);
-                  }}
-                  onCancel={() => setImporting(false)}
-                />
-              ) : (
-                <div className="stack" style={{ gap: "0.55rem" }}>
-                  <div className="row" style={{ gap: "0.6rem", flexWrap: "wrap" }}>
-                    <button className="btn btn-ghost btn-sm" onClick={() => setImporting(true)}>
-                      <IconPlus size={14} />
-                      Import credential JSON
-                    </button>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      onClick={downloadBackup}
-                      disabled={creds.length === 0}
-                      title={
-                        creds.length === 0
-                          ? "No credentials to back up yet"
-                          : "Download a JSON backup of all credentials"
-                      }
-                    >
-                      <IconDownload size={14} />
-                      Export backup
-                    </button>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setShowExportModal(true)}
-                      id="btn-export-data-action"
-                      title="Request scoped exports with secure expiring download links"
-                    >
-                      <IconFileExport size={14} />
-                      Export data
-                    </button>
-                    <GuardianRecoveryControl
-                      hasCredentials={creds.length > 0}
-                      onRestored={reload}
-                    />
-                  </div>
-                  <p
-                    className="faint"
-                    style={{ fontSize: "0.75rem", maxWidth: 560, lineHeight: 1.6, margin: 0 }}
-                  >
-                    Credentials live only in this browser (localStorage) — export a backup before
-                    clearing site data or switching devices, and restore it here with “Import
-                    credential JSON”.{" "}
-                    <Link
-                      href="/docs#storage"
-                      style={{ color: "var(--accent)", textDecoration: "underline" }}
-                    >
-                      Where your credentials live
-                    </Link>
-                  </p>
-                  <ExportVisibilitySettings />
-                </div>
-              )}
+              <HolderDataControls
+                credentialCount={creds.length}
+                importing={importing}
+                onStartImport={() => setImporting(true)}
+                onCancelImport={() => setImporting(false)}
+                onImport={(c) => {
+                  save(c);
+                  setImporting(false);
+                }}
+                onExportBackup={downloadBackup}
+                onExportData={() => setShowExportModal(true)}
+                onRestored={reload}
+              />
             </>
           )}
         </div>
@@ -471,6 +443,10 @@ function HolderInner() {
           onConfirm={() => executeBulkRemove(confirmBulkAction.commitments)}
           onCancel={() => setConfirmBulkAction(null)}
         />
+      )}
+
+      {showShortcutsModal && (
+        <ShortcutCheatSheetModal onClose={() => setShowShortcutsModal(false)} />
       )}
     </>
   );

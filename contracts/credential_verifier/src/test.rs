@@ -545,6 +545,45 @@ fn refresh_latest_version_ttl_restores_pointer_ttl() {
     );
 }
 
+/// `verify_proof` automatically extends the TTL of the VK blob and the
+/// latest-version pointer once they decay inside the bump threshold.
+#[test]
+fn verify_proof_auto_extends_schema_ttl() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, c) = deploy_credential_verifier(&env);
+    let latest_key = DataKey::LatestVersion(symbol_short!("kyc"));
+    let vk_key = DataKey::Vk(symbol_short!("kyc"), 1u32);
+    c.set_vk(&symbol_short!("kyc"), &1u32, &KYC.vk_bytes(&env));
+
+    env.ledger()
+        .with_mut(|li| li.sequence_number += VK_TTL - 1000);
+    assert_eq!(
+        env.as_contract(&c.address, || env.storage().persistent().get_ttl(&vk_key)),
+        1000,
+    );
+
+    // The proof is garbage, so verification returns false, but the access
+    // still bumps the schema entries.
+    let proof = Bytes::from_slice(&env, &[0u8; PROOF_BYTES]);
+    let inputs = Bytes::new(&env);
+    let _ = c.verify_proof(&symbol_short!("kyc"), &proof, &inputs, &None);
+
+    assert_eq!(
+        env.as_contract(&c.address, || env.storage().persistent().get_ttl(&vk_key)),
+        VK_TTL,
+        "verification extends the VK blob TTL",
+    );
+    assert_eq!(
+        env.as_contract(&c.address, || env
+            .storage()
+            .persistent()
+            .get_ttl(&latest_key)),
+        VK_TTL,
+        "verification extends the latest pointer TTL",
+    );
+}
+
 /// `refresh_latest_version_ttl` panics if no VK has been registered for the
 /// credential type yet.
 #[test]
@@ -1233,7 +1272,17 @@ fn propose_admin_emits_expected_event() {
             (
                 c.address.clone(),
                 (symbol_short!("cred_ver"), symbol_short!("adm_prop")).into_val(&env),
-                new_admin.into_val(&env),
+                new_admin.clone().into_val(&env),
+            ),
+            (
+                c.address.clone(),
+                (symbol_short!("cred_ver"), symbol_short!("rot_prop"), 1u64).into_val(&env),
+                EventVerifierRotationProposed {
+                    proposer: admin,
+                    proposed_admin: new_admin,
+                    proposed_at: env.ledger().timestamp(),
+                }
+                .into_val(&env),
             ),
         ],
     );
@@ -1262,7 +1311,75 @@ fn accept_admin_emits_expected_event() {
             (
                 c.address.clone(),
                 (symbol_short!("cred_ver"), symbol_short!("adm_acc")).into_val(&env),
-                new_admin.into_val(&env),
+                new_admin.clone().into_val(&env),
+            ),
+            (
+                c.address.clone(),
+                (symbol_short!("cred_ver"), symbol_short!("rot_appr"), 1u64).into_val(&env),
+                EventVerifierRotationApproved {
+                    approver: new_admin.clone(),
+                    approved_at: env.ledger().timestamp(),
+                }
+                .into_val(&env),
+            ),
+            (
+                c.address.clone(),
+                (symbol_short!("cred_ver"), symbol_short!("rot_enac"), 1u64).into_val(&env),
+                EventVerifierRotationEnacted {
+                    previous_admin: admin,
+                    new_admin,
+                    enacted_at: env.ledger().timestamp(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rotation_ids_increment_across_proposals() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+
+    c.propose_admin(&first);
+    let _ = env.events().all();
+    // Overwriting the proposal starts a new rotation with a new id.
+    c.propose_admin(&second);
+    let _ = env.events().all();
+    c.accept_admin();
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&c.address),
+        vec![
+            &env,
+            (
+                c.address.clone(),
+                (symbol_short!("cred_ver"), symbol_short!("adm_acc")).into_val(&env),
+                second.clone().into_val(&env),
+            ),
+            (
+                c.address.clone(),
+                (symbol_short!("cred_ver"), symbol_short!("rot_appr"), 2u64).into_val(&env),
+                EventVerifierRotationApproved {
+                    approver: second.clone(),
+                    approved_at: env.ledger().timestamp(),
+                }
+                .into_val(&env),
+            ),
+            (
+                c.address.clone(),
+                (symbol_short!("cred_ver"), symbol_short!("rot_enac"), 2u64).into_val(&env),
+                EventVerifierRotationEnacted {
+                    previous_admin: admin,
+                    new_admin: second,
+                    enacted_at: env.ledger().timestamp(),
+                }
+                .into_val(&env),
             ),
         ],
     );
@@ -1294,5 +1411,320 @@ fn cancel_admin_proposal_emits_expected_event() {
                 ().into_val(&env),
             ),
         ],
+    );
+}
+
+// ── Timelock & Multi-signature VK updates (#1011) ───────────────────────────
+
+#[test]
+fn configure_vk_timelock_success_and_query() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let s3 = Address::generate(&env);
+    let signers = vec![&env, s1.clone(), s2.clone(), s3.clone()];
+    let delay = 86_400u64; // 1 day
+
+    c.configure_vk_timelock(&signers, &2u32, &delay);
+
+    let config = c.get_vk_timelock_config().unwrap();
+    assert_eq!(config.threshold, 2);
+    assert_eq!(config.delay_seconds, delay);
+    assert_eq!(config.signers.len(), 3);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #12)")]
+fn configure_vk_timelock_rejects_zero_threshold() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let signers = vec![&env, s1];
+    c.configure_vk_timelock(&signers, &0u32, &100);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #12)")]
+fn configure_vk_timelock_rejects_threshold_greater_than_signers() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let signers = vec![&env, s1];
+    c.configure_vk_timelock(&signers, &2u32, &100);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #12)")]
+fn configure_vk_timelock_rejects_duplicate_signers() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let signers = vec![&env, s1.clone(), s1];
+    c.configure_vk_timelock(&signers, &2u32, &100);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #10)")]
+fn direct_set_vk_rejected_when_timelock_configured() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    c.configure_vk_timelock(&vec![&env, s1], &1u32, &100);
+
+    c.set_vk(
+        &Symbol::new(&env, "kyc"),
+        &1u32,
+        &KYC.vk_bytes(&env),
+    );
+}
+
+#[test]
+fn full_timelock_multisig_vk_lifecycle() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let s3 = Address::generate(&env);
+    let signers = vec![&env, s1.clone(), s2.clone(), s3.clone()];
+    let delay = 1000u64;
+
+    // Configure 2-of-3 multi-sig with 1000s delay
+    c.configure_vk_timelock(&signers, &2u32, &delay);
+
+    let ct = Symbol::new(&env, "kyc");
+    let version = 1u32;
+    let vk = KYC.vk_bytes(&env);
+
+    // 1. Signer 1 proposes the VK update
+    c.propose_vk_update(&s1, &ct, &version, &vk);
+
+    let prop = c.get_vk_proposal(&ct, &version).unwrap();
+    assert_eq!(prop.version, 1);
+    assert_eq!(prop.approvals.len(), 1);
+    assert_eq!(prop.approved_at, 0); // threshold (2) not yet met
+
+    // 2. Signer 2 approves the proposal -> threshold (2) reached
+    env.ledger().set_timestamp(500);
+    c.approve_vk_update(&s2, &ct, &version);
+
+    let prop = c.get_vk_proposal(&ct, &version).unwrap();
+    assert_eq!(prop.approvals.len(), 2);
+    assert_eq!(prop.approved_at, 500);
+
+    // 3. Execution before delay expires fails
+    env.ledger().set_timestamp(1499);
+    // At timestamp 1499, delay has not expired (approved_at 500 + delay 1000 = 1500)
+    let res = c.try_execute_vk_update(&ct, &version);
+    assert!(res.is_err());
+
+    // 4. Execution at or after delay succeeds
+    env.ledger().set_timestamp(1500);
+    c.execute_vk_update(&ct, &version);
+
+    // Proposal should be removed
+    assert!(c.get_vk_proposal(&ct, &version).is_none());
+
+    // VK is now active! Verify proof with the new VK succeeds
+    assert_eq!(c.get_latest_version(&ct), 1);
+    assert!(c.verify_proof(
+        &ct,
+        &KYC.proof_bytes(&env),
+        &KYC.public_inputs_bytes(&env),
+        &None,
+    ));
+}
+
+#[test]
+fn cancel_vk_proposal_works() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let signers = vec![&env, s1.clone(), s2.clone()];
+    c.configure_vk_timelock(&signers, &2u32, &1000);
+
+    let ct = Symbol::new(&env, "kyc");
+    let version = 1u32;
+    c.propose_vk_update(&s1, &ct, &version, &KYC.vk_bytes(&env));
+    assert!(c.get_vk_proposal(&ct, &version).is_some());
+
+    c.cancel_vk_proposal(&s2, &ct, &version);
+    assert!(c.get_vk_proposal(&ct, &version).is_none());
+}
+
+#[test]
+fn rejects_duplicate_approval() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let signers = vec![&env, s1.clone(), s2.clone()];
+    c.configure_vk_timelock(&signers, &2u32, &1000);
+
+    let ct = Symbol::new(&env, "kyc");
+    let version = 1u32;
+    c.propose_vk_update(&s1, &ct, &version, &KYC.vk_bytes(&env));
+
+    // s1 already approved by proposing; approving again should fail
+    let res = c.try_approve_vk_update(&s1, &ct, &version);
+    assert!(res.is_err());
+}
+
+#[test]
+fn rejects_unauthorized_proposer_and_approver() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    let s1 = Address::generate(&env);
+    let unauthorized = Address::generate(&env);
+    c.configure_vk_timelock(&vec![&env, s1.clone()], &1u32, &1000);
+
+    let ct = Symbol::new(&env, "kyc");
+    let version = 1u32;
+    let res = c.try_propose_vk_update(&unauthorized, &ct, &version, &KYC.vk_bytes(&env));
+    assert!(res.is_err());
+
+    c.propose_vk_update(&s1, &ct, &version, &KYC.vk_bytes(&env));
+    let res = c.try_approve_vk_update(&unauthorized, &ct, &version);
+    assert!(res.is_err());
+}
+
+// ── Malformed-input regressions (#1020) ─────────────────────────────────────
+// Commitments are opaque to the verifier crate and the host's BN254 ops fail
+// the whole invocation on a non-canonical or off-curve point. Both the proof
+// and the VK must be screened first so arbitrary bytes yield a clean result.
+
+/// Replace the 64-byte G1 point at `idx` of a VK (offset 32 + idx * 64).
+fn vk_with_point(env: &Env, idx: usize, point: [u8; 64]) -> Bytes {
+    let mut vk = [0u8; 32 + 27 * 64];
+    vk.copy_from_slice(KYC.vk);
+    let start = 32 + idx * 64;
+    vk[start..start + 64].copy_from_slice(&point);
+    Bytes::from_slice(env, &vk)
+}
+
+#[test]
+fn verify_proof_returns_false_for_junk_proof_of_correct_length() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let c = setup_verifier(&env, &KYC, 1);
+    // Right length, every limb 0x31..: non-canonical coordinates.
+    for fill in [0x00u8, 0x01, 0x31, 0x80, 0xff] {
+        let junk = Bytes::from_slice(&env, &[fill; PROOF_BYTES]);
+        let r = c.try_verify_proof(&KYC.ct(&env), &junk, &KYC.public_inputs_bytes(&env), &None);
+        assert_eq!(r, Ok(Ok(false)), "fill {fill:#x}");
+    }
+}
+
+#[test]
+fn verify_proof_returns_false_for_off_curve_commitment() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let c = setup_verifier(&env, &KYC, 1);
+    // w1 is the first G1 commitment after the 16-field pairing object. Set a
+    // small limb pattern that decodes to a canonical (x, y) which is not on
+    // the curve (y^2 != x^3 + 3 for x = 1, y = 1).
+    let mut proof = [0u8; PROOF_BYTES];
+    proof.copy_from_slice(KYC.proof);
+    let w1 = 16 * 32;
+    proof[w1..w1 + 128].fill(0);
+    proof[w1 + 31] = 1; // x_lo = 1
+    proof[w1 + 95] = 1; // y_lo = 1
+    let r = c.try_verify_proof(
+        &KYC.ct(&env),
+        &Bytes::from_slice(&env, &proof),
+        &KYC.public_inputs_bytes(&env),
+        &None,
+    );
+    assert_eq!(r, Ok(Ok(false)));
+}
+
+#[test]
+fn set_vk_rejects_off_curve_and_non_canonical_points() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, c) = deploy_credential_verifier(&env);
+    let ct = symbol_short!("kyc");
+
+    let mut off_curve = [0u8; 64];
+    off_curve[31] = 1; // x = 1
+    off_curve[63] = 1; // y = 1: canonical but not on BN254
+    let non_canonical = [0xffu8; 64]; // x, y >= field modulus
+    let mut flagged = [0u8; 64];
+    flagged[0] = 0x80; // host flag bit set
+
+    for point in [off_curve, non_canonical, flagged] {
+        let r = c.try_set_vk(&ct, &1, &vk_with_point(&env, 0, point));
+        assert_eq!(
+            r,
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                Error::VkInvalid as u32
+            )))
+        );
+    }
+    // The genuine key still registers.
+    c.set_vk(&ct, &1, &KYC.vk_bytes(&env));
+}
+
+#[test]
+fn propose_vk_update_rejects_off_curve_vk() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(CredentialVerifier, (admin,));
+    let c = CredentialVerifierClient::new(&env, &id);
+    let s1 = Address::generate(&env);
+    c.configure_vk_timelock(&vec![&env, s1.clone()], &1u32, &100);
+
+    let mut off_curve = [0u8; 64];
+    off_curve[31] = 1; // x = 1
+    off_curve[63] = 1; // y = 1: canonical but not on BN254
+    let r = c.try_propose_vk_update(
+        &s1,
+        &Symbol::new(&env, "kyc"),
+        &1u32,
+        &vk_with_point(&env, 0, off_curve),
+    );
+    assert_eq!(
+        r,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::VkInvalid as u32
+        )))
     );
 }
