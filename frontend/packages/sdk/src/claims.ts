@@ -597,6 +597,10 @@ export interface ClaimOptions {
   throwOnError?: boolean;
   retryOptions?: RetryOptions;
   dryRun?: DryRunOptions;
+  /** Where to read from: the on-chain registry (default) or an indexer. */
+  source?: ClaimSource;
+  /** Bypass the in-memory claim cache for this read. */
+  fresh?: boolean;
 }
 
 export interface Claim {
@@ -612,6 +616,10 @@ export interface BatchClaimOptions {
   throwOnError?: boolean;
   retryOptions?: RetryOptions;
   dryRun?: DryRunOptions;
+  /** Where to read from: the on-chain registry (default) or an indexer. */
+  source?: ClaimSource;
+  /** Bypass the in-memory claim cache for these reads. */
+  fresh?: boolean;
 }
 
 export interface PresetClaim {
@@ -644,7 +652,12 @@ export interface ProofRecordDetails {
 
 export interface CredentialStatusResult {
   valid: boolean;
-  status: "verified" | "rpc_failure" | CredentialFailureReason;
+  status:
+    | "verified"
+    | "rpc_failure"
+    | "unsupported"
+    | "unavailable"
+    | CredentialFailureReason;
   record?: ProofRecordDetails | null;
   error?: string;
   cause?: unknown;
@@ -1806,7 +1819,13 @@ export async function getClaim(
   claimType: string,
   opts?: Pick<
     ClaimOptions,
-    "trustedIssuers" | "requestTimeoutMs" | "throwOnError" | "retryOptions" | "dryRun"
+    | "trustedIssuers"
+    | "requestTimeoutMs"
+    | "throwOnError"
+    | "retryOptions"
+    | "dryRun"
+    | "source"
+    | "fresh"
   >,
 ): Promise<{ valid: boolean; verifiedAt: number; expiry: number } | null> {
   if (opts && "dryRun" in opts && opts.dryRun?.enabled) {
@@ -1848,7 +1867,10 @@ export async function getClaim(
 export async function getClaimRecord(
   wallet: string,
   claimType: string,
-  opts?: Pick<ClaimOptions, "requestTimeoutMs" | "throwOnError" | "retryOptions" | "dryRun">,
+  opts?: Pick<
+    ClaimOptions,
+    "requestTimeoutMs" | "throwOnError" | "retryOptions" | "dryRun" | "source" | "fresh"
+  >,
 ): Promise<ProofRecordDetails | null> {
   if (opts && "dryRun" in opts && opts.dryRun?.enabled) {
     return dryRunStatus(wallet, claimType, opts as ClaimOptions)?.record ?? null;
@@ -2268,7 +2290,7 @@ export async function getClaimOutcome(
   wallet: string,
   claimType: string,
   opts?: ClaimOptions,
-): Promise<ClaimOutcomeResult> {
+): Promise<CredentialStatusResult> {
   return checkClaimStatus(wallet, claimType, opts);
 }
 
@@ -2392,7 +2414,10 @@ export async function verifyPreset(
  */
 export async function getClaims(
   wallet: string,
-  opts?: Pick<ClaimOptions, "throwOnError" | "requestTimeoutMs" | "retryOptions" | "dryRun">,
+  opts?: Pick<
+    ClaimOptions,
+    "throwOnError" | "requestTimeoutMs" | "retryOptions" | "dryRun" | "source"
+  >,
 ): Promise<Claim[]> {
   const throwOnError = opts?.throwOnError === true;
 
