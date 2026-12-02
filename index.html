@@ -1130,7 +1130,8 @@ This checks signatures only — it does not read on-chain claims; use <code>hasC
 <li><strong>Dynamic On-Demand Module Loading</strong>:
 <ul>
 <li>Heavy RPC modules and Soroban contract bindings (<code>@stellar/stellar-sdk</code> and <code>proof-registry</code>) are loaded on-demand via dynamic <code>import()</code> only when on-chain contract queries (<code>hasClaim</code>, <code>getClaim</code>) are executed.</li>
-<li>Offline helpers like <code>buildVerifyUrl()</code>, <code>buildBadgeUrl()</code>, <code>buildBadgeEmbedCode()</code>, <code>CLAIM_TYPES</code>, <code>TimeoutError</code>, and <code>createClaimGate()</code> execute with zero network overhead and without loading heavy Soroban dependencies.</li>
+<li>Offline helpers like <code>buildVerifyUrl()</code>, <code>buildBadgeUrl()</code>, <code>buildBadgeEmbedCode()</code>, <code>CLAIM_TYPES</code>, <code>TimeoutError</code>, and <code>createClaimGate()</code> execute with zero network overhead and without loading heavy Soroban dependencies.
+Route-protection middleware for Express and Fastify is documented in ../../../docs/SDK_ROUTE_MIDDLEWARE.md and available from @stellarcred/sdk/express and @stellarcred/sdk/fastify.</li>
 </ul>
 </li>
 </ul>
