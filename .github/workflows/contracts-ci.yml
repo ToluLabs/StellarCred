@@ -104,3 +104,48 @@ jobs:
         # run was a cold cache or a real build regression.
         if: always()
         run: bash scripts/ci-cache-helpers.sh report
+
+  resource-limits:
+    name: Soroban resource limits
+    # Worst-case resource tests for every contract entry point (#995). Fails when
+    # any entry point crosses its documented ceiling and publishes the full
+    # table to the job summary. See docs/resource-limits.md.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.93.1"
+
+      - name: Cache cargo registry + build products
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-resources-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-resources-v1-
+
+      - name: Run worst-case resource tests
+        env:
+          RESOURCE_REPORT: ${{ github.workspace }}/resource-report.tsv
+        run: cargo test -p test_support --test worst_case_resources --locked -- --nocapture --test-threads=1
+
+      - name: Publish resource table
+        if: always()
+        run: |
+          if [ -s resource-report.tsv ]; then
+            bash scripts/resource-report.sh resource-report.tsv >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload resource report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resource-report
+          path: resource-report.tsv
+          if-no-files-found: ignore
