@@ -44,6 +44,9 @@ export interface PostgresConnection {
   query(text: string, values: SqlParam[]): Promise<{ rows: unknown[] }>;
   query(config: PostgresQueryConfig): Promise<{ rows: unknown[] }>;
   end(): Promise<void>;
+  /** `pg` Pool counters; absent on a bare Client. */
+  totalCount?: number;
+  idleCount?: number;
 }
 
 /**
@@ -150,6 +153,10 @@ export function createPostgresDialect(
 
     async close() {
       await conn.end();
+    },
+
+    poolActiveConnections() {
+      return Math.max(0, (conn.totalCount ?? 0) - (conn.idleCount ?? 0));
     },
 
     placeholder(index) {
