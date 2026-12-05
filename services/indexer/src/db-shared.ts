@@ -140,6 +140,10 @@ export function createSharedDb(dialect: SqlDialect): Db {
       };
     },
 
+    transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+      return dialect.transaction((txDialect) => fn(createSharedDb(txDialect)));
+    },
+
     async migrate() {
       const compat = await this.checkCompatibility();
       if (!compat.compatible) {
