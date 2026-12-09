@@ -17,6 +17,9 @@
 // security decision. See the SDK README for setup and trust-model details.
 
 export * from "./claims";
+export * from "./errors";
+export * from "./subscriptions";
+export * from "./submit";
 export * from "./issuers"; // IssuerRegistry reads
 export * from "./capabilities";
 export * from "./challenge";
@@ -27,9 +30,12 @@ export { useStellarCred } from "./react";
 export type { UseStellarCredResult } from "./react";
 export * from "./version";
 export * from "./wasm";
+export * from "./offline";
+export * from "./presentation-token";
+export * from "./key-derivation";
+export * from "./validateCredential";
 
 // Version helpers: Issue #841
-export * from "./version";
 // The `StellarCred` namespace object lives in its own module so this entry
 // point stays a lean barrel; it is re-exported (with `default`) from here.
 export { StellarCred, default } from "./namespace";

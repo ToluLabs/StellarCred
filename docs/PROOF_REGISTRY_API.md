@@ -232,6 +232,37 @@ fn submit_aggregate_proof(env, holder: Address, issuer_ids: Vec<Address>,
   the `"aggregate"` credential type; per-credential thresholds are extracted
   from the packed public inputs (age and income/funds layouts differ).
 
+### `estimate_proof_resources`
+
+```rust
+fn estimate_proof_resources(env, holder: Address, issuer_ids: Vec<Address>,
+                            credential_types: Vec<Symbol>, proof: Bytes,
+                            public_inputs: Bytes, expiries: Vec<u64>)
+                            -> ProofResourceEstimate
+```
+
+- **Audience:** Integrator and service operator (fee and resource estimation).
+- **Auth:** None. The call is view-only, so `holder` is accepted for signature
+  parity with `submit_aggregate_proof` and is not required to authorize.
+- **Stability:** Stable
+- **Parameters:** identical to `submit_aggregate_proof` — one aggregate proof
+  covering N credential types (2 ≤ N ≤ 5), with `issuer_ids`,
+  `credential_types` and `expiries` all of length N and each `expiry`
+  validated the same way.
+- **Returns:** `ProofResourceEstimate { cpu_instructions, memory_bytes,
+  read_bytes }`. On-chain (WASM) execution cannot read the host resource meter
+  from inside the guest, so the returned struct is zeroed and the real figures
+  come from the `simulateTransaction` response envelope. Under
+  `#[cfg(any(test, feature = "testutils"))]` the struct is populated from
+  `env.cost_estimate()` so tests can assert bounds directly.
+- **Panics:** `VerificationFailed (2)`, `AggregateLayoutInvalid (10)`,
+  `InvalidExpiry (12)`, `IssuerNotTrusted (4)`, `IssuerKeyMismatch (5)` —
+  the full read and verification path runs, including VK, issuer trust and
+  issuer key checks.
+- **Events:** none.
+- **Notes:** performs no state writes; call it as a dry run before submitting a
+  real proof so gas/fee budgets are sized from a simulated call.
+
 ## 3. Reads (Integrator operations)
 
 All reads are permissionless view calls — no auth, no fees beyond the RPC call.

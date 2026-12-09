@@ -216,6 +216,8 @@ export type WalletClaimFailureReason =
   | "invalid_signature"
   | "on_chain_error"
   | "rpc_failure"
+  | "unsupported"
+  | "unavailable"
   | CredentialFailureReason;
 
 /** Typed verification result combining signature verification and on-chain claim check. */

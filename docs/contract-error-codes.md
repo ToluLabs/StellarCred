@@ -83,6 +83,14 @@ Contract ID Env: `NEXT_PUBLIC_VERIFIER_ID`
 | 7 | RoleNotHeld | authorization | No | Caller does not hold the required role for this verifier function. | Invoke with an address granted the required role. |
 | 8 | RoleHolderMismatch | authorization | No | revoke_role target address is not the current holder. | Verify current role holder before attempting revocation. |
 | 9 | NoPendingAdmin | lifecycle | No | accept_admin called without an active proposal. | Admin must call propose_admin prior to accept_admin. |
+| 10 | TimelockEnforced | lifecycle | No | VK timelock/multisig is enforced; direct set_vk calls are rejected. | Use the multisig proposal flow (propose, approve, execute) instead of calling set_vk directly. |
+| 11 | NotAuthorizedSigner | authorization | No | Caller is not an authorized VK multisig signer. | Invoke with an address registered as an authorized VK multisig signer. |
+| 12 | InvalidMultisigConfig | validation | No | Invalid multisig configuration, e.g. a threshold of zero or a threshold larger than the signer count. | Provide a non-empty signer list and a threshold between 1 and the signer count. |
+| 13 | ProposalNotFound | validation | No | No VK update proposal exists for the requested credential type and version. | Create the proposal for this (credential_type, version) before approving or executing it. |
+| 14 | AlreadyApproved | validation | No | This signer has already approved the VK update proposal. | Have a different authorized signer approve; each signer may approve a proposal once. |
+| 15 | ThresholdNotMet | validation | No | The proposal has not reached the required multi-signature approval threshold. | Collect approvals from enough signers to meet the configured threshold, then execute. |
+| 16 | TimelockNotExpired | lifecycle | No | The mandatory timelock delay for this proposal has not elapsed yet. | Wait until the timelock delay has elapsed before executing the proposal. |
+| 17 | ProposalAlreadyExists | validation | No | A VK update proposal already exists for this credential type and version. | Approve or execute the existing proposal, or propose a different (credential_type, version). |
 
 ---
 

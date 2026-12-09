@@ -7,6 +7,8 @@ const config: Options = {
     index: "src/index.ts",
     server: "src/server.ts",
     testing: "src/testing.ts",
+    express: "src/express.ts",
+    fastify: "src/fastify.ts",
     "wasm/index": "src/wasm/index.ts",
     "wasm/browser": "src/wasm/browser.ts",
     "wasm/node": "src/wasm/node.ts",
