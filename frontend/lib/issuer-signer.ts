@@ -8,11 +8,17 @@ import {
   type Credential,
   type CredentialType,
   type ClaimParams,
+  type Secp256k1PublicKey,
 } from "@stellarcred/issuer";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { env } from "./env";
 import { auditLogAppend, auditLogBootstrap, auditLogFilePath, auditLogPersist } from "./audit-log";
 import { logger, stripSensitiveFields } from "./logger";
+import {
+  createIssuerSigningPlugin,
+  resolveConfiguredSignerProvider,
+  type IssuerSigningPlugin,
+} from "./issuer-signer-plugins";
 
 export interface SignParams {
   type: CredentialType;
@@ -27,8 +33,30 @@ export interface SignParams {
 
 export class IssuerSigner {
   private client: IssuerClient;
+  readonly plugin?: IssuerSigningPlugin;
 
-  constructor(privateKeyHex?: string) {
+  constructor(privateKeyHexOrPlugin?: string | IssuerSigningPlugin) {
+    if (
+      privateKeyHexOrPlugin &&
+      typeof privateKeyHexOrPlugin === "object" &&
+      "signDigest" in privateKeyHexOrPlugin
+    ) {
+      this.plugin = privateKeyHexOrPlugin;
+      this.client = new IssuerClient({ signer: privateKeyHexOrPlugin });
+      return;
+    }
+
+    const privateKeyHex = typeof privateKeyHexOrPlugin === "string" ? privateKeyHexOrPlugin : undefined;
+    if (!privateKeyHex) {
+      const configuredProvider = resolveConfiguredSignerProvider();
+      if (configuredProvider === "aws-kms" || configuredProvider === "vault-transit") {
+        const plugin = createIssuerSigningPlugin({ provider: configuredProvider });
+        this.plugin = plugin;
+        this.client = new IssuerClient({ signer: plugin });
+        return;
+      }
+    }
+
     const key =
       privateKeyHex ||
       env.ISSUER_PRIVATE_KEY ||
@@ -37,19 +65,28 @@ export class IssuerSigner {
     if (!privateKeyHex && !env.ISSUER_PRIVATE_KEY) {
       logger.warn(
         stripSensitiveFields({ event: "demo_issuer_key_active" }),
-        "USING PUBLIC DEMO ISSUER KEY — not for production. Set ISSUER_PRIVATE_KEY to use a real issuer key.",
+        "USING PUBLIC DEMO ISSUER KEY — not for production. Set ISSUER_PRIVATE_KEY or configure AWS KMS / HashiCorp Vault Transit.",
       );
     }
 
     this.client = new IssuerClient({ privateKey: key });
   }
 
-  publicKey(): { x: number[]; y: number[] } {
+  publicKey(): Secp256k1PublicKey {
     return this.client.publicKey();
+  }
+
+  async getPublicKey(): Promise<Secp256k1PublicKey> {
+    return this.client.getPublicKey();
   }
 
   localIssuerPubkeyBytes(): Buffer {
     const { x, y } = this.client.publicKey();
+    return Buffer.from([...x, ...y]);
+  }
+
+  async issuerPubkeyBytes(): Promise<Buffer> {
+    const { x, y } = await this.client.getPublicKey();
     return Buffer.from([...x, ...y]);
   }
 
@@ -129,4 +166,8 @@ export function getIssuerSigner(): IssuerSigner {
     defaultSigner = new IssuerSigner();
   }
   return defaultSigner;
+}
+
+export function resetDefaultIssuerSigner(): void {
+  defaultSigner = null;
 }
