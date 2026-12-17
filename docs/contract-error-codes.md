@@ -43,6 +43,8 @@ Contract ID Env: `NEXT_PUBLIC_PROOF_REGISTRY_ID`
 | 14 | RoleHolderMismatch | authorization | No | revoke_role named an address that is not the current holder of the role. | Verify current role assignment before revoking. |
 | 15 | NoPendingAdmin | lifecycle | No | accept_admin called with no active proposal. | Admin must call propose_admin prior to accept_admin. |
 | 16 | NullifierAlreadyUsed | validation | No | The nullifier has already been consumed in this application context. | Terminal error. Credentials cannot be reused for nullifier-gated actions. |
+| 17 | WeakNonceEntropy | validation | No | The presentation nonce does not meet minimum 256-bit cryptographic entropy requirements. | Generate a fresh cryptographically random 32-byte (256-bit) nonce using a CSPRNG before retrying. |
+| 18 | NonceAlreadyUsed | validation | No | The presentation nonce has already been consumed for this verification session context. | Replaying a previously used presentation nonce is rejected. Request a new session challenge and nonce. |
 
 ---
 

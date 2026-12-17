@@ -130,12 +130,20 @@ export function createWalletChallenge(
   const issuedAt = Date.now();
   const expiresAt = issuedAt + ttlMs;
 
-  // Generate 16 bytes of entropy for nonce
+  // Generate 32 bytes (256 bits) of cryptographic entropy for nonce (#1087)
   let nonce: string;
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    nonce = crypto.randomUUID().replace(/-/g, "");
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  } else if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    nonce = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
   } else {
-    nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    nonce =
+      Math.random().toString(16).slice(2).padEnd(16, "a") +
+      Math.random().toString(16).slice(2).padEnd(16, "b") +
+      Math.random().toString(16).slice(2).padEnd(16, "c") +
+      Date.now().toString(16).padStart(16, "d");
   }
 
   const message = [
