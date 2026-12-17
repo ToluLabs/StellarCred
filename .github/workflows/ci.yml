@@ -1180,7 +1180,7 @@ jobs:
           # coverage-improvement PRs.
           MIN_LINES: "21"
           MIN_FUNCTIONS: "70"
-          MIN_BRANCHES: "70"
+          MIN_BRANCHES: "85"
           MIN_STATEMENTS: "21"
 
       - name: Upload merged coverage summary
