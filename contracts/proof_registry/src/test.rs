@@ -3182,3 +3182,102 @@ fn simulate_proof_cost_propagates_error_on_invalid_payload() {
         "expected error on malformed/tampered proof"
     );
 }
+
+// ── Presentation nonce entropy verification & replay protection (#1087) ─────
+
+const STRONG_PRESENTATION_NONCE: [u8; 32] = [
+    0x9f, 0x1c, 0x4b, 0x82, 0xe7, 0x35, 0x6a, 0xd0, 0x24, 0xb8, 0x51, 0x0e, 0xc3, 0x79, 0xfa, 0x16,
+    0x8d, 0x42, 0xe0, 0x65, 0x3b, 0xa9, 0x17, 0xd4, 0x5c, 0x08, 0xf2, 0x91, 0x6e, 0xab, 0x30, 0x77,
+];
+
+#[test]
+fn test_verify_nonce_entropy_accepts_strong_and_rejects_weak_nonces() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    // 256-bit high-entropy nonce passes.
+    let strong = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE);
+    assert!(h.registry.verify_nonce_entropy(&strong));
+
+    // Short (< 256-bit) nonce is rejected.
+    let short_nonce = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE[..16]);
+    assert!(!h.registry.verify_nonce_entropy(&short_nonce));
+
+    // All-zero 32-byte nonce is rejected.
+    let zero_nonce = Bytes::from_slice(&env, &[0u8; 32]);
+    assert!(!h.registry.verify_nonce_entropy(&zero_nonce));
+
+    // Low-diversity repeating pattern is rejected.
+    let mut repeating = [0u8; 32];
+    for (idx, slot) in repeating.iter_mut().enumerate() {
+        *slot = if idx % 2 == 0 { 0xAB } else { 0xCD };
+    }
+    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &repeating)));
+
+    // Sequential monotonic ramp is rejected.
+    let mut sequential = [0u8; 32];
+    for (idx, slot) in sequential.iter_mut().enumerate() {
+        *slot = idx as u8;
+    }
+    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &sequential)));
+}
+
+#[test]
+fn test_consume_presentation_nonce_rejects_weak_and_replayed_nonces() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    let session_a = BytesN::from_array(&env, &[11u8; 32]);
+    let session_b = BytesN::from_array(&env, &[22u8; 32]);
+    let strong = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE);
+    let weak = Bytes::from_slice(&env, &[0u8; 32]);
+
+    // Weak nonce is rejected with WeakNonceEntropy.
+    let weak_err = h.registry.try_consume_presentation_nonce(&session_a, &weak);
+    assert_eq!(
+        weak_err,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::WeakNonceEntropy as u32
+        )))
+    );
+
+    // Fresh high-entropy nonce is not used yet, then succeeds on first consumption.
+    assert!(!h.registry.is_presentation_nonce_used(&session_a, &strong));
+    h.registry.consume_presentation_nonce(&session_a, &strong);
+    assert!(h.registry.is_presentation_nonce_used(&session_a, &strong));
+
+    // Replaying the same nonce in the same session context is rejected.
+    let replay_err = h.registry.try_consume_presentation_nonce(&session_a, &strong);
+    assert_eq!(
+        replay_err,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::NonceAlreadyUsed as u32
+        )))
+    );
+
+    // Distinct verification session contexts are isolated.
+    assert!(!h.registry.is_presentation_nonce_used(&session_b, &strong));
+    h.registry.consume_presentation_nonce(&session_b, &strong);
+    assert!(h.registry.is_presentation_nonce_used(&session_b, &strong));
+}
+
+#[test]
+fn test_consume_presentation_nonce_respects_pause() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    h.registry.pause();
+    let session = BytesN::from_array(&env, &[33u8; 32]);
+    let strong = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE);
+
+    let paused_err = h.registry.try_consume_presentation_nonce(&session, &strong);
+    assert_eq!(
+        paused_err,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::SubmissionsPaused as u32
+        )))
+    );
+}
