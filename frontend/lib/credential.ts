@@ -7,6 +7,12 @@ import { circuitVersionMismatchMessage } from "./circuit-versions";
 import { isStorageAvailable } from "./safe-storage";
 import { filterCredentialsForExport } from "./export-visibility";
 import {
+  safeJsonParse,
+  sanitizeCredentialText,
+  sanitizePlainObject,
+  CredentialClaimParamsSchema,
+} from "./security/credential-sanitizer";
+import {
   ENVELOPE_VERSION,
   PBKDF2_ITERATIONS,
   SALT_BYTES,
@@ -433,7 +439,11 @@ function isFieldString(v: unknown): v is string {
  * names the offending field so nothing invalid is ever persisted.
  */
 export function parseCredential(json: string): Credential {
-  const c = JSON.parse(json) as Record<string, unknown>;
+  const raw = safeJsonParse<unknown>(json);
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Not a valid credential: expected a JSON object.");
+  }
+  const c = sanitizePlainObject(raw);
 
   if (typeof c.type !== "string" || !(CREDENTIAL_TYPES as readonly string[]).includes(c.type)) {
     throw new Error(`Not a valid credential: type must be one of ${CREDENTIAL_TYPES.join(", ")}.`);
@@ -499,6 +509,20 @@ export function parseCredential(json: string): Credential {
       "Not a valid credential: circuitVkVersion must be a positive integer when present.",
     );
   }
+
+  // Strict schema validation for claimParams when present (#1093).
+  if (c.claimParams !== undefined) {
+    const parsedParams = CredentialClaimParamsSchema.safeParse(c.claimParams);
+    if (!parsedParams.success) {
+      throw new Error("Not a valid credential: claimParams failed strict schema validation.");
+    }
+  }
+
+  // Sanitize human-readable display fields against XSS / control characters (#1093).
+  if (typeof c.title === "string") c.title = sanitizeCredentialText(c.title);
+  if (typeof c.claim === "string") c.claim = sanitizeCredentialText(c.claim);
+  if (typeof c.issuer === "string") c.issuer = sanitizeCredentialText(c.issuer);
+  if (typeof c.holder === "string") c.holder = sanitizeCredentialText(c.holder);
 
   return c as unknown as Credential;
 }
