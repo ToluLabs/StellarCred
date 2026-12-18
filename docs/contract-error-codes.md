@@ -43,6 +43,7 @@ Contract ID Env: `NEXT_PUBLIC_PROOF_REGISTRY_ID`
 | 14 | RoleHolderMismatch | authorization | No | revoke_role named an address that is not the current holder of the role. | Verify current role assignment before revoking. |
 | 15 | NoPendingAdmin | lifecycle | No | accept_admin called with no active proposal. | Admin must call propose_admin prior to accept_admin. |
 | 16 | NullifierAlreadyUsed | validation | No | The nullifier has already been consumed in this application context. | Terminal error. Credentials cannot be reused for nullifier-gated actions. |
+| 17 | InvalidFeeConfig | validation | No | Fee tier configuration or partner verification volume parameter is invalid. | Provide non-negative base fee, positive epoch duration, strictly ascending volume tiers with discount_bps <= 10000, and positive verification counts. |
 
 ---
 

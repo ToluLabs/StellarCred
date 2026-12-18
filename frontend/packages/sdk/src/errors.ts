@@ -45,6 +45,7 @@ export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   14: "Role holder mismatch - specified address is not the current holder of the role.",
   15: "No pending admin - accept admin called with no active admin proposal.",
   16: "Nullifier already used - this credential has already been consumed in this context.",
+  17: "Invalid fee configuration - check base fee, epoch duration, ascending tier thresholds, discount bps, and verification count.",
 };
 
 /**
@@ -69,6 +70,7 @@ export const ContractErrorCode = {
   RoleHolderMismatch: 14,
   NoPendingAdmin: 15,
   NullifierAlreadyUsed: 16,
+  InvalidFeeConfig: 17,
 } as const;
 
 export type ContractErrorCodeType = (typeof ContractErrorCode)[keyof typeof ContractErrorCode];

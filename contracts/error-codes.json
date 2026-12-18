@@ -136,6 +136,14 @@
           "retryable": false,
           "description": "The nullifier has already been consumed in this application context.",
           "retryGuidance": "A credential proof cannot be double-spent. Generate a new proof with an unused nullifier if supported."
+        },
+        "17": {
+          "code": 17,
+          "name": "InvalidFeeConfig",
+          "category": "validation",
+          "retryable": false,
+          "description": "Fee tier configuration or partner verification volume parameter is invalid.",
+          "retryGuidance": "Provide non-negative base fee, positive epoch duration, strictly ascending volume tiers with discount_bps <= 10000, and positive verification counts."
         }
       }
     },

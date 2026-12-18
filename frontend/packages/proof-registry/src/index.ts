@@ -67,7 +67,8 @@ export const Errors = {
   13: {message:"RoleNotHeld"},
   14: {message:"RoleHolderMismatch"},
   15: {message:"NoPendingAdmin"},
-  16: {message:"NullifierAlreadyUsed"}
+  16: {message:"NullifierAlreadyUsed"},
+  17: {message:"InvalidFeeConfig"}
 }
 
 export type DataKey = {tag: "Admin", values: void} | {tag: "Verifier", values: void} | {tag: "IssuerRegistry", values: void} | {tag: "Proof", values: readonly [string, string]};
