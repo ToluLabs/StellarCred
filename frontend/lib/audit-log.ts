@@ -27,18 +27,17 @@ export interface AuditLogFields {
   requestId: string;
   issuer: string;
   commitment: string;
+  adminAction?: string;
 }
 
 export interface AuditLogEntry extends AuditLogFields {
   index: number;
   prevHash: string;
   hash: string;
+  adminAction?: string;
 }
 
-export function canonicalEntryFields(
-  fields: AuditLogFields,
-  prevHash: string,
-): string {
+export function canonicalEntryFields(fields: AuditLogFields, prevHash: string): string {
   return JSON.stringify([
     fields.timestamp,
     fields.requestId,
@@ -48,23 +47,15 @@ export function canonicalEntryFields(
   ]);
 }
 
-export function hashAuditEntry(
-  fields: AuditLogFields,
-  prevHash: string,
-): string {
-  return createHash("sha256")
-    .update(canonicalEntryFields(fields, prevHash))
-    .digest("hex");
+export function hashAuditEntry(fields: AuditLogFields, prevHash: string): string {
+  return createHash("sha256").update(canonicalEntryFields(fields, prevHash)).digest("hex");
 }
 
 export function expectedPrevHash(chain: AuditLogEntry[]): string {
   return chain.length === 0 ? GENESIS_PREV_HASH : chain[chain.length - 1].hash;
 }
 
-export function appendAuditEntry(
-  chain: AuditLogEntry[],
-  fields: AuditLogFields,
-): AuditLogEntry {
+export function appendAuditEntry(chain: AuditLogEntry[], fields: AuditLogFields): AuditLogEntry {
   const prevHash = expectedPrevHash(chain);
   const entry: AuditLogEntry = {
     ...fields,
@@ -177,6 +168,7 @@ const ALLOWED_ENTRY_KEYS = [
   "commitment",
   "prevHash",
   "hash",
+  "adminAction",
 ];
 
 export function assertPiiFreeEntry(entry: Record<string, unknown>): void {
@@ -194,10 +186,7 @@ let bootstrapPromise: Promise<void> | null = null;
 let activeSink: AuditSink = getActiveSink();
 
 export function auditLogFilePath(): string {
-  return (
-    process.env.AUDIT_LOG_PATH ??
-    path.join(process.cwd(), ".data", "audit-log.jsonl")
-  );
+  return process.env.AUDIT_LOG_PATH ?? path.join(process.cwd(), ".data", "audit-log.jsonl");
 }
 
 export async function auditLogBootstrap(filePath?: string): Promise<void> {
@@ -205,7 +194,7 @@ export async function auditLogBootstrap(filePath?: string): Promise<void> {
     activeSink = new FileAuditSink(filePath);
   }
   if (bootstrapPromise) return bootstrapPromise;
-  
+
   bootstrapPromise = (async () => {
     await activeSink.validateStartup();
     try {
@@ -281,14 +270,15 @@ export function parseAuditLogLines(text: string): AuditLogEntry[] {
     ) {
       throw new Error(`audit log line ${i + 1}: missing or mistyped field`);
     }
+    if (typeof record.adminAction === "string") {
+      entry.adminAction = record.adminAction;
+    }
     entries.push(entry);
   }
   return entries;
 }
 
-export async function readAuditLogFile(
-  filePath?: string,
-): Promise<AuditLogEntry[]> {
+export async function readAuditLogFile(filePath?: string): Promise<AuditLogEntry[]> {
   const sink = filePath ? new FileAuditSink(filePath) : activeSink;
   return sink.read();
 }

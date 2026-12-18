@@ -8,18 +8,21 @@ The indexer continuously polls Soroban contract events emitted by `ProofRegistry
 
 ## Features
 
-- **Soroban Contract Event Ingestion**: Monitors ledger events (`submitted`, `revoked`, `paused`, `unpaused`) according to the authoritative [EVENTS.md](../../EVENTS.md) schema and maintains verified claim state per wallet.
+- **Soroban Contract Event Ingestion**: Monitors ledger events (`submitted`, `revoked`, `paused`, `unpaused`) according to the authoritative [docs/EVENTS.md](../../docs/EVENTS.md) schema and maintains verified claim state per wallet.
 - **Pluggable Database Storage**: Supports SQLite (for local development and single-instance deployments) and PostgreSQL (for production multi-instance deployments).
 - **CORS Policy**: Configurable origin allowlisting (`CORS_ORIGIN` / `CORS_ALLOWED_ORIGINS`) with secure default-deny in production.
 - **Per-IP Rate Limiting**: Built-in fixed-window rate limiting responding with HTTP `429 Too Many Requests` and `Retry-After` headers.
 - **Claim Lifecycle Webhooks**: Authenticated wallet/claim-type subscriptions receive signed revocation and expiry notifications with durable retry state.
 - **Zero Identity Exposure**: Ingests and stores only public on-chain commitments and verification metadata. No user identity fields are stored or processed.
+- **On-chain data integrity**: Periodically re-reads a rotating sample of indexed claims out of `ProofRegistry` and reports any drift as a Prometheus metric, so event-derived state can be checked against the contracts it was derived from instead of being trusted blindly.
 
 ---
 
 ## Contract Events Reference
 
-For the authoritative specification of all contract events, topic tuples, payload structures, and drift-prevention guarantees across all StellarCred contracts, see [EVENTS.md](../../EVENTS.md) (or [docs/EVENTS.md](../../docs/EVENTS.md)).
+For the authoritative specification of all contract events, topic tuples, payload structures, and drift-prevention guarantees across all StellarCred contracts, see [docs/EVENTS.md](../../docs/EVENTS.md).
+
+For the ordering keys, inclusive/exclusive boundaries, duplicate handling, and stale/invalid cursor behavior of `/recent`, GraphQL paging, and ingestion replay, see [docs/INDEXER_CURSOR_CONTRACT.md](../../docs/INDEXER_CURSOR_CONTRACT.md).
 
 ---
 
@@ -56,9 +59,33 @@ Returns the operational health of the indexer and the last processed ledger sequ
 ```json
 {
   "status": "ok",
-  "lastLedger": 1234567
+  "ready": true,
+  "service": "stellarcred-indexer",
+  "version": "1.0.0",
+  "timestamp": 1724000000000,
+  "uptimeSeconds": 3600,
+  "lastLedger": 1234567,
+  "headLedger": 1234570,
+  "lag": 3,
+  "consecutiveErrors": 0,
+  "lastError": null,
+  "lastErrorTime": null,
+  "lastSuccessLedger": 1234567,
+  "fetchAttempts": 1204,
+  "fetchFailures": 0
 }
 ```
+
+`status` is `"ok"`, `"degraded"` (a fetch failed, fewer than 3 consecutive
+failures) or `"error"` (3 or more consecutive failures — the indexer is
+stalled). `ready` is `false` when `status` is `"error"`.
+
+Answers `503` with the same document shape when the database cannot be read:
+`status` becomes `"error"`, `ready` is `false`, and an `error` field carries
+the failure message.
+
+See `docs/HEALTHCHECKS.md` for the full contract and deployment integration
+guidance.
 
 ### 2. `GET /claims?wallet=G...`
 Retrieves all recorded credential claims (active and revoked) for a Stellar wallet address.
@@ -74,11 +101,15 @@ Retrieves all recorded credential claims (active and revoked) for a Stellar wall
       "expiry": 1755000000,
       "ledger_sequence": 1234560,
       "threshold": null,
-      "revoked": 0
+      "revoked": 0,
+      "expired": false,
+      "state": "active"
     }
   ]
 }
 ```
+
+`expired` and `state` are **derived**, not event-sourced — the contract emits no expiry event, so the indexer evaluates `expiry <= now` itself. See [Expiry semantics](#expiry-semantics--the-documented-guarantee) for exactly what that does and does not guarantee, and treat `state: "active"` as "not revoked and not past the indexed expiry" rather than as proof the claim still validates.
 
 ### 3. `GET /stats`
 Returns aggregated claim counts grouped by credential type.
@@ -138,6 +169,12 @@ subscribers.
 | `DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `SQLITE_PATH` | Path to SQLite database file | `./data/indexer.db` |
 | `DATABASE_URL` | PostgreSQL connection string | — |
+| `DB_POOL_MAX` | Max pooled Postgres connections per process | `10` |
+| `DB_POOL_MIN` | Connections kept warm even while idle | `2` |
+| `DB_POOL_IDLE_TIMEOUT_MS` | Close an unused connection after this long | `10000` |
+| `DB_POOL_CONNECTION_TIMEOUT_MS` | Fail a query that cannot get a connection within this long (`0` = wait forever) | `5000` |
+| `DB_POOL_MAX_USES` | Recycle a connection after this many uses (`0` = never) | `7500` |
+| `DB_POOL_PREPARED_STATEMENTS` | Send parameterised queries as named prepared statements | `true` |
 | `RPC_URL` | Soroban RPC endpoint URL | `https://soroban-testnet.stellar.org` |
 | `HORIZON_URL` | Stellar Horizon endpoint URL | `https://horizon-testnet.stellar.org` |
 | `PROOF_REGISTRY_CONTRACT_ID` | Deployed `ProofRegistry` contract address | *(Required)* |
@@ -150,6 +187,9 @@ subscribers.
 | `RATE_LIMIT_ENABLED` | Enable or disable rate limiting (`true`/`false`) | `true` |
 | `WEBHOOK_SIGNING_SECRET` | HMAC-SHA256 secret for lifecycle webhook delivery (minimum 32 characters) | — |
 | `API_KEY` | Required to manage webhook subscriptions; also gates protected read endpoints | — |
+| `INTEGRITY_CHECK_ENABLED` | Periodically verify sampled claims against on-chain contract state (`true`/`false`) | `true` |
+| `INTEGRITY_CHECK_INTERVAL_SECONDS` | Seconds between on-chain verification passes | `900` |
+| `INTEGRITY_CHECK_SAMPLE_SIZE` | Claims compared against contract state per pass | `25` |
 
 ---
 
@@ -213,6 +253,35 @@ Because the two engines use different SQL dialects (`INSERT OR IGNORE` vs
 `ON CONFLICT`, `INTEGER` vs `BIGINT`), the matrix is exactly where silent
 cross-backend divergences surface (e.g. Postgres returning `BIGINT` columns as
 strings) — running it on both is how we keep either backend from rotting.
+
+### Connection pooling and prepared statements
+
+Under peak ledger ingestion the indexer runs several queries per event (read
+cursor, upsert claim, read claims for webhooks, …). An unbounded pool turns that
+burst into one Postgres connection per in-flight query, which exhausts
+`max_connections` and makes every other client time out. The Postgres adapter is
+therefore bounded and tunable:
+
+| Setting | What it controls | Why it matters |
+|---|---|---|
+| `DB_POOL_MAX` | Hard ceiling on pooled connections per process | Size it as `(max_connections − reserved) / indexer replicas`. If the pool is full, queries queue rather than opening more connections. |
+| `DB_POOL_MIN` | Connections kept warm | Avoids paying TCP + auth + TLS on the first queries of an idle period. `0` is fine for spiky, low-traffic deployments. |
+| `DB_POOL_IDLE_TIMEOUT_MS` | Idle reaping | Returns connections to the server under low load. |
+| `DB_POOL_CONNECTION_TIMEOUT_MS` | Acquire timeout | Turns exhaustion into a fast, logged error instead of an ingest loop that hangs forever. |
+| `DB_POOL_MAX_USES` | Connection rotation | Spreads load across replicas / a pooler and bounds per-connection memory growth. |
+| `DB_POOL_PREPARED_STATEMENTS` | Named prepared statements | Each parameterised statement is parsed and planned once per connection instead of once per execution. Set `false` when the indexer connects through PgBouncer in transaction mode, which cannot reuse session-level prepared statements. |
+
+Prepared statements are named deterministically from the statement text (a
+SHA-1 of the bound SQL), so every connection and every process agrees on the
+name. DDL batches (`migrate()`) deliberately use the unnamed simple-query
+protocol, which is what allows a multi-statement `CREATE TABLE …; CREATE INDEX
+…;` batch. An idle client that the server drops (restart, failover) is logged
+and replaced on the next acquisition rather than crashing the indexer.
+
+Pool saturation is observable from the database side with
+`SELECT state, count(*) FROM pg_stat_activity WHERE datname = current_database() GROUP BY state;`
+and per-connection from `pg_stat_activity.backend_start` (high `maxUses` churn
+shows up as short-lived backends).
 
 ---
 
@@ -300,6 +369,116 @@ from the chain if retries are exhausted.
 - **Cursor Progression**: The indexer stores the last successfully processed ledger sequence in database metadata. In the event of a restart, ingestion resumes seamlessly from the saved checkpoint without skipping events.
 - **Idempotency**: Ingested events and claim records are keyed by `(contract_id, topic, ledger_sequence, tx_hash)`, making replays and repeated ingestion fully idempotent.
 - **Finality**: Stellar consensus achieves deterministic single-slot finality (~5 seconds per ledger). By polling confirmed ledgers via Soroban RPC `getEvents`, the indexer avoids unconfirmed/mempool race conditions.
+- **Verified Against Chain State**: The guarantees above are about the *indexing pipeline*, and none of them prove the derived table still agrees with the contracts. That is checked separately and continuously — see [On-chain data integrity](#on-chain-data-integrity) below.
+
+---
+
+## On-chain data integrity
+
+Everything in the `claims` table is *derived*: it is rebuilt from contract events and never read back from the contract. The finality lag and reorg reconciliation above keep ingestion honest, but they cannot catch every way the derived state can drift:
+
+- an event missed during a Horizon/Soroban RPC outage,
+- a bug in event decoding that writes a plausible-looking but wrong `expiry` or `issuer`,
+- a reorg the reconcile path handled imperfectly — it deletes rows *above* the reorg point, but a row written *below* it from a fork that won is not reachable by that rollback,
+- a revoke that happened in a transaction whose event the indexer never saw.
+
+So the indexer periodically re-reads a sample of its own claims out of contract state and reports every disagreement.
+
+### How it works
+
+1. **Sample.** `sampleClaimsForVerification` returns the next `INTEGRITY_CHECK_SAMPLE_SIZE` claims past a durable cursor in `data_integrity_state`, topping the slice back up from the start when it runs off the end. Successive passes therefore sweep the whole table rather than re-verifying the same head rows forever.
+2. **Read.** Each sampled claim's `(wallet, credential_type)` is read from `ProofRegistry` over Soroban RPC `getLedgerEntries`, which returns the stored `ProofRecord` — the same durable entry `is_verified` / `get_record` read. No simulated transaction or submitted authorization is involved.
+3. **Compare.** The indexed row is compared field-by-field against the record, and each disagreement is reported as a typed mismatch.
+4. **Report.** Mismatch counts are published as metrics, and the full detail is available over HTTP.
+
+The expiry decision uses the **chain's own clock** (the newest closed ledger's timestamp), not the host's, so it stays correct on a machine whose wall clock has drifted.
+
+### Mismatch kinds
+
+| Kind | Meaning |
+|---|---|
+| `missing_on_chain` | The indexer serves a live claim the contract has no record of — a missed event, or a reorg the rollback could not reach. |
+| `revoked_on_chain` | The contract's record is `revoked` but the indexer never saw the revoke event. |
+| `revoked_in_index` | The indexer says revoked but the contract's record is not — an over-eager reconcile or rollback. |
+| `expiry_mismatch` / `verified_at_mismatch` | The indexed timestamp differs from the stored one — a decoding bug, or stale data from a fork. |
+| `threshold_mismatch` / `issuer_mismatch` | The indexed value differs from the stored one. |
+
+### Metrics and alerting
+
+Published on `/metrics` alongside the existing indexer series:
+
+| Metric | Type | Use |
+|---|---|---|
+| `indexer_state_mismatches` | gauge | **The alerting series.** Claims that disagreed with the contract in the last completed pass. |
+| `indexer_state_checked` | gauge | Claims compared in the last completed pass. |
+| `indexer_state_mismatches_total` | counter | Cumulative mismatches. Alert on `rate()` of this, not on `indexer_state_mismatches` directly. |
+| `indexer_state_mismatches_by_kind{kind="…"}` | counter | Per-kind breakdown, for routing a decoding bug differently from a missed revocation. |
+| `indexer_state_checks_total` | counter | Passes run. |
+| `indexer_state_checks_incomplete_total` | counter | Passes in which at least one sampled claim could not be read. |
+| `indexer_state_check_errors` | gauge | Unreadable claims in the last pass. |
+| `indexer_state_last_check_timestamp_seconds` | gauge | When the last pass finished; `0` if none has. |
+| `indexer_state_last_success_timestamp_seconds` | gauge | When the last pass read *every* sampled claim. |
+| `indexer_state_last_check_duration_seconds` | gauge | Duration of the last pass. |
+
+Alert on `indexer_state_mismatches > 0` sustained over a few passes, and separately on a stale `indexer_state_last_success_timestamp_seconds`.
+
+**A read failure is never counted as a mismatch.** Only claims the contract actually answered for can produce one; unreadable claims move `indexer_state_check_errors` and mark the pass incomplete. Without this split an RPC outage would fire the data-integrity alarm for an infrastructure problem, and the signal would stop being trustworthy.
+
+### Running it
+
+On demand:
+
+```http
+GET /integrity/status
+```
+Operational metadata — when the last pass ran, whether it read everything, and the most recent mismatches with full detail. Public, like `/health`.
+
+```http
+POST /integrity/check[?sampleSize=25]
+```
+Runs a pass immediately and returns its report. Gated by `API_KEY` when one is configured: each call costs one RPC read per sampled claim *and* advances the rotating cursor, so an unauthenticated caller could both exhaust the RPC quota and starve the periodic sweep. Overlapping calls share the in-flight pass rather than running concurrently.
+
+`POST /integrity/check` returns:
+
+```json
+{
+  "checked": 25,
+  "unreadable": 0,
+  "mismatchCount": 1,
+  "complete": true,
+  "durationSeconds": 0.42,
+  "mismatches": [
+    {
+      "wallet": "G…",
+      "credential_type": "kyc",
+      "ledger_sequence": 1234560,
+      "kinds": ["revoked_on_chain"],
+      "indexed": { "revoked": 0, "expiry": 1755000000, "verified_at": 1724000000, "threshold": null, "issuer": "GISSUER…" },
+      "chain":  { "revoked": true, "expiry": 1755000000, "verifiedAt": 1724000000, "threshold": null, "issuer": "GISSUER…" }
+    }
+  ]
+}
+```
+
+Note that the checker **reports** drift; it does not repair it. Remediation is a reindex (`START_LEDGER` rewind) or a manual reconcile once the cause is known.
+
+### Expiry semantics — the documented guarantee
+
+`ProofRegistry` enforces expiry **lazily, at read time**:
+
+```
+is_verified => valid = !revoked && expiry > ledger.timestamp()
+```
+
+Three consequences pin down what the indexer may claim:
+
+1. **Expiry emits no event, so the indexer does not fold it into `revoked`.** There is no `expired` topic. `revoked` therefore keeps a single, narrow meaning — *the issuer or holder revoked this claim on-chain* — and is a faithful mirror of the stored `ProofRecord.revoked` flag. Mixing in time-based expiry would conflate two different facts and make "did we see the revoke event?" unanswerable.
+2. **The indexer computes expiry itself, from indexed data.** Every claim row carries the `expiry` timestamp from the `submitted` event, so the indexer evaluates `expiry <= now` and surfaces the result as derived `expired` / `state` fields on `/claims` and `/recent`. This is exact — the timestamp is indexed data, not a guess — and it matches the contract's strict comparison (`expiry == now` is already expired, because `is_verified` requires `expiry > timestamp`). `state` is `"revoked"`, then `"expired"`, then `"active"`.
+3. **An expired claim still needs a live chain check to be authoritative.** The contract TTL-bumps the persistent entry up to its `expiry` (`ProofRegistry::bump_ttl`), so once expiry elapses the entry can be evicted from contract state entirely and `get_record` returns `None`. At that point the chain can no longer confirm anything about the claim, and only the fact that it *was* issued survives — on-chain, nowhere.
+
+**What this means for you as a consumer.** Use the indexer to list and to pre-filter, and use it as a cache for claims the chain still holds state for. For a claim the indexer reports as `state: "expired"`, make the live `is_verified` / `check_claim` call before acting — as the existing request-time on-chain check guidance above already says. Do not read `state: "active"` as proof the claim still validates; it means "not revoked and not past the indexed expiry", which is the strongest statement event-derived state can support.
+
+**And for the checker itself**: a claim missing from contract storage counts as `missing_on_chain` only when it is *not* locally expired. A missing entry for an expired claim is the expected steady state, not drift — otherwise this alert would fire forever on every claim that has simply aged out.
 
 ---
 
@@ -313,12 +492,82 @@ npm install
 # to also exercise the Postgres backend — see "Database Backend Selection")
 npm test
 
+# Run only the new parsing-and-persistence test suite (#820)
+npm test -- --testPathPattern=tests/indexer
+
 # Build TypeScript to dist/
 npm run build
 
+# Lint (see the note below the block)
+npm run lint
+
 # Start the indexer
 npm start
+
+# Query-latency regression gate (needs a reachable Postgres + pgbench)
+npm run build
+DATABASE_URL=postgres://indexer:indexer@localhost:5432/indexer npm run bench:pgbench
+
+# Only validate the gate's comparison logic (no database needed)
+npm run bench:pgbench:self-test
 ```
+
+### Query latency regression benchmark
+
+`perf/pgbench/queries.sql` runs the indexer's four hottest statements — the
+per-wallet read, the keyset `/recent` page, the `/stats` aggregate, and the
+claim upsert — against the schema the migrations create, seeded with a
+deterministic 50k-row dataset. `scripts/pgbench-latency.mjs` builds the schema
+through `dist/db.js`, seeds it, runs `pgbench`, and compares the mean
+transaction latency with `perf/pgbench/baseline.json`. The CI job
+`Indexer pgbench latency regression (Postgres)` runs the same gate; a run fails
+only when latency exceeds `max(baseline × 2.5, 20 ms)`, so CI jitter on a fast
+query does not break the build. Re-record the baseline deliberately (in the PR
+that changes the query) with:
+
+```bash
+DATABASE_URL=postgres://… npm run bench:pgbench -- --write-baseline
+```
+
+See [perf/pgbench/README.md](perf/pgbench/README.md) for how the workload is built
+and what the numbers mean.
+
+### Test suites
+
+| Suite | File | What it covers |
+|-------|------|----------------|
+| Ingester (finality/reorg) | `src/ingester.test.ts` | Finality lag, reorg rollback, reconcile |
+| API endpoints | `src/api.test.ts` | HTTP contract for every endpoint |
+| Database adapter | `src/db.test.ts` | SQLite + Postgres schema and query correctness |
+| **Database conformance** | `src/db-conformance.test.ts` | Conformance suite for SQLite and PostgreSQL: schema creation, event ingestion, query paths, rollback behavior, and index/cursor checks (#1003) |
+| **Parsing & persistence** | `tests/indexer.test.ts` | Event XDR parsing, upsertClaim idempotency, revocation, cursor durability |
+
+The `tests/indexer.test.ts` suite (added for [#820](https://github.com/ToluLabs/StellarCred/issues/820))
+covers the critical parsing-and-persistence paths:
+
+- `upsertClaim` writes new claims and updates on conflict
+- `revokeClaim` marks only the targeted wallet+type, leaving others untouched
+- `getLastLedger` / `setLastLedger` persist and round-trip the scan cursor
+- `ingester.tick()` parses real XDR-encoded Horizon events via mocked fetch and persists them
+
+Fixtures live in `fixtures/indexer/` and are auto-generated on first run. Delete
+them and re-run the tests to regenerate from the current XDR encoding logic.
+`npm run lint` runs ESLint 9 over `src/` using [eslint.config.mjs](eslint.config.mjs),
+which replaces the legacy `.eslintrc.json` that sat here unread: ESLint was never
+added to this service's dependencies, so the config never ran. It is still not in
+`package-lock.json`, because the build and test jobs install with `npm ci` and that
+fails as soon as `package.json` and the lockfile disagree. Install the lint
+toolchain once per clone:
+
+```bash
+npm install --no-save --no-package-lock eslint@9 @eslint/js@9 typescript-eslint@8
+```
+
+`.github/workflows/lint.yml` installs the same toolchain in CI and fails the run on
+any error-level rule; the only warning-level rule is
+`@typescript-eslint/no-explicit-any`, held back by seven pre-existing uses at XDR,
+API and SDK-resolver boundaries. See CONTRIBUTING.md §Linting for the monorepo-wide
+contract.
 
 ---
 

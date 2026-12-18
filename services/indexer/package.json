@@ -4,12 +4,19 @@
   "private": true,
   "main": "dist/index.js",
   "scripts": {
-     "check-env": "node scripts/check-env-sync.mjs",
-     "check": "npm run check-env && npm run lint && npm run test",
+    "check-env": "node scripts/check-env-sync.mjs",
+    "check": "npm run check-env && npm run lint && npm run test",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix",
     "start": "node dist/index.js",
     "dev": "npm run build && npm start",
     "build": "tsc",
-    "test": "jest"
+    "test": "jest",
+    "test:coverage": "jest --coverage --coverageReporters=json-summary --coverageReporters=text",
+    "bench:pgbench": "node scripts/pgbench-latency.mjs",
+    "bench:pgbench:self-test": "node scripts/pgbench-latency.mjs --self-test",
+    "test:conformance": "jest src/db-conformance.test.ts",
+    "backfill": "tsc && node dist/backfill-cli.js"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^12.3.0",
@@ -17,6 +24,9 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+    "graphql": "^16.9.0",
+    "graphql-http": "^1.22.0",
+    "graphql-yoga": "^5.24.1",
     "pg": "^8.12.0"
   },
   "devDependencies": {

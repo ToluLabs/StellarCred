@@ -29,6 +29,8 @@ export interface ClaimInput {
   threshold: number | null;
   /** 1 if the issuer has revoked this proof, 0 otherwise */
   revoked: number;
+  /** Revocation reason code: expired, superseded, fraud, user_request, other */
+  reason_code: string;
 }
 
 /** A claim row as read back from the database (includes the `id` cursor). */
@@ -71,11 +73,65 @@ export interface WebhookDelivery extends ClaimLifecycleEvent {
   last_error: string | null;
 }
 
+export type DeadLetterStatus = "pending" | "replayed" | "exhausted";
+
+export interface DeadLetterEventInput {
+  event_key: string;
+  contract_id: string;
+  ledger_sequence: number;
+  tx_hash: string;
+  raw_payload: string;
+  error_code: string;
+  error_message: string;
+  max_attempts?: number;
+  next_retry_at: number;
+}
+
+export interface DeadLetterEventRow {
+  id: number;
+  event_key: string;
+  contract_id: string;
+  ledger_sequence: number;
+  tx_hash: string;
+  raw_payload: string;
+  error_code: string;
+  error_message: string;
+  attempts: number;
+  max_attempts: number;
+  status: DeadLetterStatus;
+  next_retry_at: number;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+}
+
+export interface DeadLetterQueryOptions {
+  status?: DeadLetterStatus;
+  limit?: number;
+  dueBefore?: number;
+}
+
 // ── Adapter interface ──────────────────────────────────────────────────────
+
+export interface SchemaCompatibility {
+  compatible: boolean;
+  currentVersion: number;
+  expectedVersion: number;
+  message?: string;
+}
 
 export interface Db {
   /** Run schema migrations (idempotent). */
   migrate(): void | Promise<void>;
+
+  /** Return the current schema version persisted in the database (#1002). */
+  getSchemaVersion(): Promise<number>;
+
+  /** Verifies that the database schema is compatible with this indexer version (#1002). */
+  checkCompatibility(): Promise<SchemaCompatibility>;
+
+  /** Create an online backup of the database (supported on SQLite, #1002). */
+  backup?(destinationPath: string): Promise<void>;
 
   /** Return the last fully ingested ledger sequence (0 if none). */
   getLastLedger(): number | Promise<number>;
@@ -97,14 +153,41 @@ export interface Db {
 
   /** Upsert a verified claim event. */
   upsertClaim(row: ClaimRow): void | Promise<void>;
-  /** Upsert a verified claim event (the `id` cursor is assigned by the db). */
+  /**
+   * Upsert a verified claim event (the `id` cursor is assigned by the db).
+   *
+   * Idempotency (#1004): natural key is (wallet, credential_type). An incoming
+   * event only replaces the stored row when its ledger_sequence is STRICTLY
+   * greater, so duplicate deliveries are no-ops and out-of-order older events
+   * never overwrite newer state.
+   */
   upsertClaim(row: ClaimInput): void | Promise<void>;
 
   /** Mark a claim as revoked. */
   revokeClaim(
     wallet: string,
-    credentialType: string
+    credentialType: string,
+    reasonCode?: string
   ): void | Promise<void>;
+
+  /** Run a filtered, paginated claim query (used by the GraphQL endpoint). */
+  queryClaims(
+    filter: {
+      wallet?: string;
+      credentialType?: string;
+      issuer?: string;
+      active?: boolean;
+      revoked?: boolean;
+      verifiedAfter?: number;
+      verifiedBefore?: number;
+    },
+    limit: number,
+    after?: string
+  ): Promise<{
+    rows: ClaimRow[];
+    hasNextPage: boolean;
+    endCursor: string;
+  }>;
   /** Read a specific claim before applying a revocation event. */
   claimByWalletAndType(wallet: string, credentialType: string): ClaimRow | undefined | Promise<ClaimRow | undefined>;
 
@@ -124,8 +207,8 @@ export interface Db {
    */
   issuerStats(issuer: string): IssuerStatsRow | Promise<IssuerStatsRow>;
 
-  /** Return all claims issued by a specific issuer. */
-  claimsByIssuer(issuer: string): ClaimRow[] | Promise<ClaimRow[]>;
+  /** Return claims issued by a specific issuer, newest first. Pass `limit` to cap the page size. */
+  claimsByIssuer(issuer: string, limit?: number): ClaimRow[] | Promise<ClaimRow[]>;
 
   /** Return lifecycle event history and verifications for a credential commitment. */
   credentialEvents(
@@ -172,6 +255,16 @@ export interface Db {
   enqueueWebhookEvent(event: ClaimLifecycleEvent): void | Promise<void>;
   /** Return active claims whose expiry has passed. */
   expiredActiveClaims(now: number): ClaimRow[] | Promise<ClaimRow[]>;
+  /**
+   * Return the next slice of claims for the on-chain state verification routine
+   * (#612), advancing an internal cursor past the returned rows.
+   *
+   * The cursor makes successive calls walk the whole table in `id` order and
+   * wrap around, so a periodic check spread over many runs covers every claim
+   * instead of re-verifying the same head rows on every run. Checks never
+   * overlap, so `last_claim_id` needs no optimistic locking.
+   */
+  sampleClaimsForVerification(limit: number): ClaimRow[] | Promise<ClaimRow[]>;
   /** Return due, undelivered webhook attempts. */
   pendingWebhookDeliveries(now: number, limit: number, maxAttempts: number): WebhookDelivery[] | Promise<WebhookDelivery[]>;
   /** Persist one webhook attempt and its retry/delivery state. */
@@ -181,6 +274,24 @@ export interface Db {
   ): void | Promise<void>;
   /** Return a subscription's recent delivery history. */
   webhookDeliveries(subscriptionId: number, limit: number): WebhookDelivery[] | Promise<WebhookDelivery[]>;
+
+  /** Insert or update a failed/malformed event in the dead-letter queue (#1071). */
+  enqueueDeadLetterEvent(input: DeadLetterEventInput): Promise<number>;
+  /** List dead-letter events filtered by status and/or retry eligibility (#1071). */
+  listDeadLetterEvents(opts?: DeadLetterQueryOptions): Promise<DeadLetterEventRow[]>;
+  /** Fetch a single dead-letter event by id (#1071). */
+  getDeadLetterEvent(id: number): Promise<DeadLetterEventRow | undefined>;
+  /** Mark a dead-letter event as successfully replayed (#1071). */
+  markDeadLetterReplayed(id: number): Promise<void>;
+  /** Record a failed replay attempt, optionally transitioning to exhausted (#1071). */
+  recordDeadLetterRetryFailure(
+    id: number,
+    errorMessage: string,
+    nextRetryAt: number,
+    exhausted: boolean,
+  ): Promise<void>;
+  /** Count dead-letter events, optionally filtered by status (#1071). */
+  countDeadLetterEvents(status?: DeadLetterStatus): Promise<number>;
 
   /** Close the underlying connection / pool. */
   close(): void | Promise<void>;
@@ -338,10 +449,25 @@ export function toClaimRow(row: Record<string, unknown>): ClaimRow {
     ledger_sequence: Number(row["ledger_sequence"]),
     threshold: row["threshold"] == null ? null : Number(row["threshold"]),
     revoked: Number(row["revoked"]),
+    reason_code: (row["reason_code"] as string) || "other",
   };
 }
 
 /** Coerce a possibly-string aggregate (`COUNT(*)`, `MAX(...)`) to a number. */
 export function toCount(value: SqlParam | undefined): number {
   return value == null ? 0 : Number(value);
+}
+
+/** Metadata written by a future seeding PR (issue #907). */
+export interface IssuerMetadataInput {
+  address: string;
+  name: string | null;
+  url: string | null;
+  logo: string | null;
+  ledger_sequence: number;
+}
+
+/** An issuer_metadata row as read back from the database. */
+export interface IssuerMetadataRow extends IssuerMetadataInput {
+  updated_at: string;
 }

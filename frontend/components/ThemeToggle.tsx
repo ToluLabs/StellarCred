@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { IconSun, IconMoon } from "@tabler/icons-react";
 import {
   applyTheme,
@@ -22,6 +23,7 @@ import {
  */
 export function ThemeToggle() {
   const [activeTheme, setActiveTheme] = useState<Theme>("dark");
+  const t = useTranslations();
 
   useEffect(() => {
     // Align React state with whatever the boot script (or a prior paint) set.
@@ -53,8 +55,7 @@ export function ThemeToggle() {
     setActiveTheme(next);
   };
 
-  const ariaLabel =
-    activeTheme === "light" ? "Switch to dark mode" : "Switch to light mode";
+  const ariaLabel = activeTheme === "light" ? t("theme.dark") : t("theme.light");
 
   return (
     <button

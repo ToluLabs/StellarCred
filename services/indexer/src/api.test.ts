@@ -10,6 +10,8 @@ import type { Application } from "express";
 import { buildApp, serializeClaim } from "./api";
 import { createSqliteDb } from "./db";
 import type { Db, ClaimRow } from "./db";
+import { createIntegrityChecker, MISMATCH_KINDS } from "./integrity";
+import type { ChainClaimState, ContractReader } from "./integrity";
 import type { Config } from "./config";
 import type { Ingester, IngesterHealth, IngesterMetrics } from "./ingester";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -72,12 +74,15 @@ function makeConfig(sqlitePath: string): Config {
     rateLimitWindowMs: 60000,
     rateLimitMax: 120,
     rateLimitEnabled: true,
+    integrityCheckEnabled: false,
+    integrityCheckIntervalMs: 900_000,
+    integrityCheckSampleSize: 25,
   };
 }
 
 beforeEach(async () => {
   // Use a unique temp file per test so each test gets a fresh DB
-  tmpFile = path.join(os.tmpdir(), `indexer-test-${Date.now()}-${Math.random()}.db`);
+  tmpFile = path.join(os.tmpdir(), `indexer-test-${Date.now() + "-" + Math.random()}-${Math.random()}.db`);
   db = createSqliteDb(makeConfig(tmpFile));
   await db.migrate();
   app = buildApp(db, makeIngester());
@@ -115,12 +120,102 @@ describe("GET /health", () => {
     expect(res.body.lastError).toBe("timeout");
   });
 
+  it("reports degraded when ledger lag exceeds warn threshold", async () => {
+    app = buildApp(db, makeIngester({ consecutiveErrors: 0, lag: 35 }));
+    const res = await request(app).get("/health");
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("degraded");
+    expect(res.body.ready).toBe(true);
+    expect(res.body.lag).toBe(35);
+  });
+
   it("reports error when consecutiveErrors >= 3", async () => {
     app = buildApp(db, makeIngester({ consecutiveErrors: 5, lag: 120 }));
     const res = await request(app).get("/health");
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("error");
+    expect(res.body.ready).toBe(false);
     expect(res.body.lag).toBe(120);
+  });
+
+  it("reports error when lag >= maxLedgerLag even with zero fetch errors", async () => {
+    app = buildApp(db, makeIngester({ consecutiveErrors: 0, lag: 150 }));
+    const res = await request(app).get("/health");
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("error");
+    expect(res.body.ready).toBe(false);
+    expect(res.body.lag).toBe(150);
+  });
+
+  it("respects custom lag thresholds from config", async () => {
+    const customConfig = {
+      ...makeConfig(tmpFile),
+      warnLedgerLag: 10,
+      maxLedgerLag: 50,
+    };
+    app = buildApp(db, makeIngester({ consecutiveErrors: 0, lag: 20 }), customConfig);
+    const resDegraded = await request(app).get("/health");
+    expect(resDegraded.status).toBe(200);
+    expect(resDegraded.body.status).toBe("degraded");
+    expect(resDegraded.body.warnLedgerLag).toBe(10);
+    expect(resDegraded.body.maxLedgerLag).toBe(50);
+
+    app = buildApp(db, makeIngester({ consecutiveErrors: 0, lag: 55 }), customConfig);
+    const resError = await request(app).get("/health");
+    expect(resError.status).toBe(200);
+    expect(resError.body.status).toBe("error");
+    expect(resError.body.ready).toBe(false);
+  });
+
+  it("includes service and version metadata and no credential data", async () => {
+    const res = await request(app).get("/health");
+    expect(res.body.service).toBe("stellarcred-indexer");
+    expect(typeof res.body.version).toBe("string");
+    expect(res.body.version.length).toBeGreaterThan(0);
+    expect(res.body.ready).toBe(true);
+    expect(typeof res.body.uptimeSeconds).toBe("number");
+    expect(Number.isNaN(Date.parse(res.body.timestamp))).toBe(false);
+    expect(res.body.maxLedgerLag).toBeDefined();
+    expect(res.body.warnLedgerLag).toBeDefined();
+    // Verify zero credential-level data exposed
+    for (const key of Object.keys(res.body)) {
+      expect(key).not.toMatch(/wallet|claim|credential|proof|secret/i);
+    }
+  });
+});
+
+// ── /ready ──────────────────────────────────────────────────────────────────
+
+describe("GET /ready", () => {
+  it("returns 200 when service is healthy", async () => {
+    const res = await request(app).get("/ready");
+    expect(res.status).toBe(200);
+    expect(res.body.ready).toBe(true);
+    expect(res.body.status).toBe("ok");
+  });
+
+  it("returns 200 when service is degraded but still functional", async () => {
+    app = buildApp(db, makeIngester({ consecutiveErrors: 1, lag: 40 }));
+    const res = await request(app).get("/ready");
+    expect(res.status).toBe(200);
+    expect(res.body.ready).toBe(true);
+    expect(res.body.status).toBe("degraded");
+  });
+
+  it("returns 503 when ledger lag exceeds max threshold", async () => {
+    app = buildApp(db, makeIngester({ consecutiveErrors: 0, lag: 150 }));
+    const res = await request(app).get("/ready");
+    expect(res.status).toBe(503);
+    expect(res.body.ready).toBe(false);
+    expect(res.body.status).toBe("error");
+  });
+
+  it("returns 503 when consecutive fetch errors exceed threshold", async () => {
+    app = buildApp(db, makeIngester({ consecutiveErrors: 3, lastError: "Horizon down" }));
+    const res = await request(app).get("/ready");
+    expect(res.status).toBe(503);
+    expect(res.body.ready).toBe(false);
+    expect(res.body.status).toBe("error");
   });
 });
 
@@ -149,6 +244,7 @@ describe("GET /claims", () => {
       ledger_sequence: 42,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
 
     const res = await request(app).get("/claims?wallet=GALICE");
@@ -181,13 +277,13 @@ describe("GET /stats", () => {
       revoked: 0,
     };
     await (db as ReturnType<typeof createSqliteDb>).upsertClaim({
-      ...base, wallet: "GA1", credential_type: "kyc",
+      ...base, wallet: "GA1", credential_type: "kyc", reason_code: "other",
     });
     await (db as ReturnType<typeof createSqliteDb>).upsertClaim({
-      ...base, wallet: "GA2", credential_type: "kyc",
+      ...base, wallet: "GA2", credential_type: "kyc", reason_code: "other",
     });
     await (db as ReturnType<typeof createSqliteDb>).upsertClaim({
-      ...base, wallet: "GA3", credential_type: "age",
+      ...base, wallet: "GA3", credential_type: "age", reason_code: "other",
     });
 
     const res = await request(app).get("/stats");
@@ -220,7 +316,7 @@ describe("GET /recent", () => {
   ) {
     const dbc = db as ReturnType<typeof createSqliteDb>;
     for (const r of rows) {
-      await dbc.upsertClaim({ ...base, ...r });
+      await dbc.upsertClaim({ ...base, ...r, reason_code: "other" });
     }
   }
 
@@ -369,6 +465,7 @@ describe("GET /issuers/:issuer/stats", () => {
       ledger_sequence: 1,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
     await dbc.upsertClaim({
       wallet: "GA2",
@@ -379,6 +476,7 @@ describe("GET /issuers/:issuer/stats", () => {
       ledger_sequence: 2,
       threshold: 21,
       revoked: 0,
+      reason_code: "other",
     });
     await dbc.upsertClaim({
       wallet: "GA3",
@@ -389,6 +487,7 @@ describe("GET /issuers/:issuer/stats", () => {
       ledger_sequence: 3,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
     await dbc.revokeClaim("GA3", "kyc");
 
@@ -413,6 +512,7 @@ describe("GET /issuers/:issuer/stats", () => {
       ledger_sequence: 1,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
     await dbc.upsertClaim({
       wallet: "GA2",
@@ -423,6 +523,7 @@ describe("GET /issuers/:issuer/stats", () => {
       ledger_sequence: 2,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
 
     const res = await request(app).get("/issuers/GISSUER_A/stats");
@@ -550,6 +651,7 @@ describe("claim response schema", () => {
       expiry: "1999999999",
       ledger_sequence: "123456789",
       threshold: "50000",
+      reason_code: "other",
       revoked: 0,
     } as unknown as ClaimRow;
 
@@ -563,8 +665,11 @@ describe("claim response schema", () => {
       verified_at: 1700000000,
       expiry: 1999999999,
       ledger_sequence: 123456789,
+      reason_code: "other",
       threshold: 50000,
       revoked: 0,
+      expired: false,
+      state: "active",
     });
     for (const field of [
       "id",
@@ -603,6 +708,7 @@ describe("claim response schema", () => {
       verified_at: 1700000000,
       expiry: 1999999999,
       ledger_sequence: 123456789,
+      reason_code: "other",
       threshold: 50000,
       revoked: 0,
     };
@@ -628,6 +734,7 @@ describe("claim response schema", () => {
       ledger_sequence: 42,
       threshold: 500,
       revoked: 0,
+      reason_code: "other",
     });
 
     const expectedKeys = [
@@ -638,8 +745,13 @@ describe("claim response schema", () => {
       "verified_at",
       "expiry",
       "ledger_sequence",
+      "reason_code",
+      
       "threshold",
       "revoked",
+      // Derived, not event-sourced (#612) — see the api.ts module doc comment.
+      "expired",
+      "state",
     ].sort();
 
     const claimsRes = await request(app).get("/claims?wallet=GALICE");
@@ -666,6 +778,7 @@ describe("claim response schema", () => {
       ledger_sequence: 42,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
 
     const res = await request(app).get("/issuers/GISSUER_REVOKE/credentials");
@@ -685,6 +798,7 @@ describe("claim response schema", () => {
       ledger_sequence: 50,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
 
     const res = await request(app).get("/issuers/GISSUER_ANALYTICS/analytics");
@@ -705,6 +819,7 @@ describe("claim response schema", () => {
       ledger_sequence: 60,
       threshold: null,
       revoked: 0,
+      reason_code: "other",
     });
 
     const res = await request(app).get("/credentials/0x123abc/events?wallet=GCHARLIE&type=kyc");
@@ -712,6 +827,158 @@ describe("claim response schema", () => {
     expect(res.body.indexed).toBe(true);
     expect(res.body.wallet).toBe("GCHARLIE");
     expect(res.body.events.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("on-chain data integrity (#612)", () => {
+  const WALLET = Keypair.random().publicKey();
+  const NOW = Math.floor(Date.now() / 1000);
+
+  /** A checker whose contract reads come from a fixed table, never the network. */
+  function buildIntegrityApp(
+    chain: Record<string, ChainClaimState | null>,
+    opts: { apiKey?: string; failFor?: Set<string> } = {}
+  ): { app: Application; checker: ReturnType<typeof createIntegrityChecker> } {
+    const reader: ContractReader = {
+      async readProofRecord({ wallet, credentialType }) {
+        const key = `${wallet}/${credentialType}`;
+        if (opts.failFor?.has(key)) throw new Error("simulated RPC failure");
+        return chain[key] ?? null;
+      },
+    };
+    const checker = createIntegrityChecker(
+      makeConfig(tmpFile),
+      db,
+      { reader, clock: { now: async () => NOW } },
+    );
+    const app = buildApp(db, makeIngester(), { apiKey: opts.apiKey }, checker);
+    return { app, checker };
+  }
+
+  async function seedClaim(overrides: Partial<ClaimRow> = {}) {
+    await (db as ReturnType<typeof createSqliteDb>).upsertClaim({
+      reason_code: "other",
+      wallet: WALLET,
+      credential_type: "kyc",
+      issuer: "GISSUER",
+      verified_at: NOW - 1000,
+      expiry: NOW + 1000,
+      ledger_sequence: 500,
+      threshold: null,
+      revoked: 0,
+      ...overrides,
+    });
+  }
+
+  const onChain: ChainClaimState = {
+    revoked: false,
+    expiry: 0, // filled per-test where it matters
+    verifiedAt: 0,
+    threshold: null,
+    issuer: "GISSUER",
+  };
+
+  it("exposes the mismatch count as an alerting metric", async () => {
+    await seedClaim();
+    // The chain revoked it; the indexer never saw the event.
+    const { app: integrityApp } = buildIntegrityApp({
+      [`${WALLET}/kyc`]: { ...onChain, revoked: true, expiry: NOW + 1000, verifiedAt: NOW - 1000 },
+    });
+    await request(integrityApp).post("/integrity/check").expect(200);
+
+    const res = await request(integrityApp).get("/metrics");
+    expect(res.status).toBe(200);
+    expect(res.text).toContain("# TYPE indexer_state_mismatches gauge");
+    expect(res.text).toMatch(/^indexer_state_mismatches 1$/m);
+    expect(res.text).toMatch(
+      /^indexer_state_mismatches_by_kind\{kind="revoked_on_chain"\} 1$/m,
+    );
+    expect(res.text).toMatch(/^indexer_state_checked 1$/m);
+  });
+
+  it("publishes every mismatch kind as a labelled series", async () => {
+    // No indexed claims, so every per-kind counter is present and flat — the
+    // series must exist from startup so an alert rule never goes missing.
+    const { app: integrityApp } = buildIntegrityApp({});
+    await request(integrityApp).post("/integrity/check").expect(200);
+    const res = await request(integrityApp).get("/metrics");
+    for (const kind of MISMATCH_KINDS) {
+      expect(res.text).toContain(
+        `indexer_state_mismatches_by_kind{kind="${kind}"} 0`,
+      );
+    }
+  });
+
+  it("keeps an RPC failure out of the mismatch count", async () => {
+    await seedClaim();
+    const { app: integrityApp } = buildIntegrityApp({}, {
+      failFor: new Set([`${WALLET}/kyc`]),
+    });
+    const check = await request(integrityApp).post("/integrity/check");
+    expect(check.body.unreadable).toBe(1);
+    expect(check.body.mismatchCount).toBe(0);
+    expect(check.body.complete).toBe(false);
+
+    const metrics = await request(integrityApp).get("/metrics");
+    expect(metrics.text).toMatch(/^indexer_state_mismatches 0$/m);
+    expect(metrics.text).toMatch(/^indexer_state_check_errors 1$/m);
+    expect(metrics.text).toMatch(/^indexer_state_last_success_timestamp_seconds 0$/m);
+  });
+
+  it("reports the last run's mismatches on GET /integrity/status", async () => {
+    await seedClaim();
+    const { app: integrityApp } = buildIntegrityApp({
+      [`${WALLET}/kyc`]: { ...onChain, expiry: NOW + 1, verifiedAt: NOW - 1000 },
+    });
+
+    const before = await request(integrityApp).get("/integrity/status");
+    expect(before.status).toBe(200);
+    expect(before.body.lastRunTimestamp).toBeNull();
+    expect(before.body.mismatchCount).toBe(0);
+
+    await request(integrityApp).post("/integrity/check").expect(200);
+
+    const after = await request(integrityApp).get("/integrity/status");
+    expect(after.body.mismatchCount).toBe(1);
+    expect(after.body.mismatches[0].wallet).toBe(WALLET);
+    expect(after.body.mismatches[0].kinds).toEqual(["expiry_mismatch"]);
+  });
+
+  it("gates POST /integrity/check behind the API key when one is configured", async () => {
+    await seedClaim();
+    const { app: integrityApp } = buildIntegrityApp({}, { apiKey: "secret" });
+
+    await request(integrityApp).post("/integrity/check").expect(401);
+    const res = await request(integrityApp)
+      .post("/integrity/check")
+      .set("Authorization", "Bearer secret");
+    expect(res.status).toBe(200);
+  });
+
+  it("rejects a non-positive sampleSize on the on-demand check", async () => {
+    await seedClaim();
+    const { app: integrityApp } = buildIntegrityApp({});
+    await request(integrityApp)
+      .post("/integrity/check?sampleSize=0")
+      .expect(400);
+    await request(integrityApp)
+      .post("/integrity/check?sampleSize=abc")
+      .expect(400);
+  });
+
+  it("404s the integrity endpoints when no checker is wired in", async () => {
+    await request(app).get("/integrity/status").expect(404);
+    await request(app).post("/integrity/check").expect(404);
+  });
+
+  it("returns derived expired/state fields on /claims", async () => {
+    await seedClaim({ wallet: WALLET, credential_type: "kyc", expiry: NOW - 1 });
+    const res = await request(app).get(`/claims?wallet=${WALLET}`);
+    expect(res.status).toBe(200);
+    expect(res.body.claims[0].expired).toBe(true);
+    expect(res.body.claims[0].state).toBe("expired");
+    // `revoked` keeps its narrow meaning: only an on-chain revocation.
+    expect(res.body.claims[0].revoked).toBe(0);
   });
 });
 
@@ -794,5 +1061,230 @@ describe("claim lifecycle webhook subscriptions", () => {
         claimType: "unknown",
       });
     expect(unknownClaim.status).toBe(400);
+  });
+});
+
+describe("GraphQL endpoint", () => {
+  let graphqlDb: Db;
+  let graphqlApp: Application;
+  let graphqlTmpFile: string;
+
+  beforeEach(async () => {
+    graphqlTmpFile = path.join(os.tmpdir(), `indexer-test-gql-${Date.now() + "-" + Math.random()}.db`);
+    graphqlDb = createSqliteDb({ sqlitePath: graphqlTmpFile } as unknown as Config);
+    await graphqlDb.migrate();
+
+    const wallet1 = Keypair.random().publicKey();
+    const wallet2 = Keypair.random().publicKey();
+    const issuer1 = Keypair.random().publicKey();
+    const issuer2 = Keypair.random().publicKey();
+
+    await graphqlDb.upsertClaim({
+      wallet: wallet1,
+      credential_type: "kyc",
+      issuer: issuer1,
+      verified_at: 1000,
+      expiry: 2000,
+      ledger_sequence: 100,
+      threshold: null,
+      revoked: 0,
+      reason_code: "other",
+    });
+    await graphqlDb.upsertClaim({
+      wallet: wallet1,
+      credential_type: "age",
+      issuer: issuer1,
+      verified_at: 1100,
+      expiry: 2100,
+      ledger_sequence: 101,
+      threshold: 18,
+      revoked: 0,
+      reason_code: "other",
+    });
+    await graphqlDb.upsertClaim({
+      wallet: wallet2,
+      credential_type: "kyc",
+      issuer: issuer2,
+      verified_at: 1200,
+      expiry: 2200,
+      ledger_sequence: 102,
+      threshold: null,
+      revoked: 1,
+      reason_code: "fraud",
+    });
+
+    graphqlApp = buildApp(graphqlDb, makeIngester());
+  });
+
+  afterEach(async () => {
+    await graphqlDb.close();
+    for (const suffix of ["", "-wal", "-shm"]) {
+      try { fs.unlinkSync(graphqlTmpFile + suffix); } catch { /* ignore */ }
+    }
+  });
+
+  it("returns all claims with no filter", async () => {
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims { edges { wallet credentialType revoked reasonCode } pageInfo { hasNextPage endCursor } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(3);
+  });
+
+  it("filters by wallet", async () => {
+    const wallet = Keypair.random().publicKey();
+    await graphqlDb.upsertClaim({
+      wallet,
+      credential_type: "kyc",
+      issuer: Keypair.random().publicKey(),
+      verified_at: 1000,
+      expiry: 2000,
+      ledger_sequence: 100,
+      threshold: null,
+      revoked: 0,
+      reason_code: "other",
+    });
+
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { wallet: "${wallet}" }) { edges { wallet credentialType } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(1);
+    expect(claims[0].wallet).toBe(wallet);
+  });
+
+  it("filters by credential type", async () => {
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { credentialType: "kyc" }) { edges { credentialType } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(2);
+    claims.forEach((c: any) => expect(c.credentialType).toBe("kyc"));
+  });
+
+  it("filters by issuer", async () => {
+    const issuer = Keypair.random().publicKey();
+    await graphqlDb.upsertClaim({
+      wallet: Keypair.random().publicKey(),
+      credential_type: "kyc",
+      issuer,
+      verified_at: 1000,
+      expiry: 2000,
+      ledger_sequence: 100,
+      threshold: null,
+      revoked: 0,
+      reason_code: "other",
+    });
+
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { issuer: "${issuer}" }) { edges { issuer } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(1);
+    expect(claims[0].issuer).toBe(issuer);
+  });
+
+  it("filters by active status", async () => {
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { active: true }) { edges { revoked } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(2);
+    claims.forEach((c: any) => expect(c.revoked).toBe(false));
+  });
+
+  it("filters by revoked status", async () => {
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { revoked: true }) { edges { revoked reasonCode } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(1);
+    expect(claims[0].revoked).toBe(true);
+    expect(claims[0].reasonCode).toBe("fraud");
+  });
+
+  it("filters by verifiedAfter", async () => {
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { verifiedAfter: 1100 }) { edges { verifiedAt } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(2);
+  });
+
+  it("filters by verifiedBefore", async () => {
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { verifiedBefore: 1100 }) { edges { verifiedAt } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(1);
+  });
+
+  it("paginates with cursor", async () => {
+    const res1 = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(first: 2) { edges { id } pageInfo { hasNextPage endCursor } } }`,
+      });
+
+    expect(res1.status).toBe(200);
+    expect(res1.body.data.claims.edges).toHaveLength(2);
+    expect(res1.body.data.claims.pageInfo.hasNextPage).toBe(true);
+    expect(res1.body.data.claims.pageInfo.endCursor).toBeTruthy();
+
+    const res2 = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(first: 2, after: "${res1.body.data.claims.pageInfo.endCursor}") { edges { id } pageInfo { hasNextPage endCursor } } }`,
+      });
+
+    expect(res2.status).toBe(200);
+    expect(res2.body.data.claims.edges).toHaveLength(1);
+    expect(res2.body.data.claims.pageInfo.hasNextPage).toBe(false);
+  });
+
+  it("combines multiple filters", async () => {
+    const res = await request(graphqlApp)
+      .post("/graphql")
+      .send({
+        query: `{ claims(filter: { credentialType: "kyc", active: true }) { edges { credentialType revoked } } }`,
+      });
+
+    expect(res.status).toBe(200);
+    const claims = res.body.data.claims.edges;
+    expect(claims).toHaveLength(1);
+    expect(claims[0].credentialType).toBe("kyc");
+    expect(claims[0].revoked).toBe(false);
   });
 });

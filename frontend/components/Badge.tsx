@@ -19,7 +19,7 @@ export interface BadgeProps {
   /** Additional className */
   className?: string;
   /** Render as a different element (e.g. <li>) */
-  as?: keyof JSX.IntrinsicElements;
+  as?: React.ElementType;
 }
 
 /**
@@ -33,11 +33,7 @@ export function Badge({
   className = "",
   as: Tag = "span",
 }: BadgeProps) {
-  const classes = [
-    "badge",
-    variant !== "neutral" ? `badge-${variant}` : "",
-    className,
-  ]
+  const classes = ["badge", variant !== "neutral" ? `badge-${variant}` : "", className]
     .filter(Boolean)
     .join(" ");
 

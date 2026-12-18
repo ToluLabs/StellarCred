@@ -4,11 +4,9 @@
 // StellarCred ProofRegistry contract.
 //
 // This is the single source of truth for contract error codes — shared with
-// both the client-side interaction layer (contracts.ts) and any SDK-typed
-// error helpers. Keep error messages here and import from this module
-// everywhere else.
-
-// ── Error table ───────────────────────────────────────────────────────────────
+// both the client-side interaction layer (contracts.ts) and the SDK's typed
+// error helpers (packages/sdk/src/errors.ts). Keep error messages here and
+// import from this module everywhere else.
 
 /**
  * Maps ProofRegistry on-chain error codes to human-readable messages.
@@ -26,6 +24,12 @@
  *   AggregateLayoutInvalid  = 10
  *   SubmissionsPaused       = 11
  *   InvalidExpiry           = 12
+ *   RoleNotHeld             = 13
+ *   RoleHolderMismatch      = 14
+ *   NoPendingAdmin          = 15
+ *   NullifierAlreadyUsed    = 16
+ *   WeakNonceEntropy        = 17
+ *   NonceAlreadyUsed        = 18
  */
 export const PROOF_REGISTRY_ERRORS: Record<number, string> = {
   1: "Contracts not initialised — check that all contract IDs are set in the environment.",
@@ -40,6 +44,12 @@ export const PROOF_REGISTRY_ERRORS: Record<number, string> = {
   10: "Aggregate proof layout invalid — the number of credentials or public inputs don't match the expected format. Re-generate the aggregate proof.",
   11: "Submissions paused — the protocol admin has temporarily halted new proof submissions. Try again later.",
   12: "Invalid expiry — the credential expiry is either in the past or too far in the future. Re-issue with a valid validity window.",
+  13: "Role not held - caller does not hold the required role for this action.",
+  14: "Role holder mismatch - specified address is not the current holder of the role.",
+  15: "No pending admin - accept admin called with no active admin proposal.",
+  16: "Nullifier already used - this credential has already been consumed in this context.",
+  17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
+  18: "Nonce already used - presentation nonce replay rejected for this verification session.",
 };
 
 // ── ContractError ─────────────────────────────────────────────────────────────
@@ -53,6 +63,11 @@ export interface ContractError {
 
 /**
  * Normalises a raw contract error string into a {@link ContractError}.
+ *
+ * This is a frontend-specific wrapper that maintains backward compatibility
+ * with existing UI code. For new code, prefer importing ContractError from
+ * the SDK (@stellarcred/sdk) which provides typed error codes and helper
+ * methods like isRetryable() and isTerminal().
  *
  * Handles:
  * - Numeric contract errors:  `Error(Contract, #N)` → looks up {@link PROOF_REGISTRY_ERRORS}
@@ -99,9 +114,7 @@ export const STROOPS_PER_XLM = 1e7;
 export function formatFeeXlm(stroops: number): string {
   if (!Number.isFinite(stroops) || stroops <= 0) return "0 XLM";
   const xlm = stroops / STROOPS_PER_XLM;
-  const cleaned = xlm
-    .toFixed(7)
-    .replace(/\.?0+$/, ""); // strip trailing zeros (and the dot) for display
+  const cleaned = xlm.toFixed(7).replace(/\.?0+$/, ""); // strip trailing zeros (and the dot) for display
   return `${cleaned || "0"} XLM`;
 }
 
@@ -112,9 +125,7 @@ export interface FeeEstimate {
   display: string;
 }
 
-export type PreflightResult =
-  | { ok: true; fee: FeeEstimate }
-  | { ok: false; error: ContractError };
+export type PreflightResult = { ok: true; fee: FeeEstimate } | { ok: false; error: ContractError };
 
 /**
  * Normalize the raw Soroban error string so {@link parseContractError} can map

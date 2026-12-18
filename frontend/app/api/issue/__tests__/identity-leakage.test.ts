@@ -18,7 +18,7 @@
 //   1. the structured log stream (every pino level, every argument)
 //   2. the on-disk audit log file
 //   3. the error-reporting webhook payload
-//   4. the idempotency cache (which caches a serialized response body)
+//   4. the idempotency cache (which retains only minimal replay markers)
 //   5. the persisted Persona context — the server-side pending-inquiry record
 //      AND the client-side sessionStorage resume blob
 //   6. the HTTP response body
@@ -217,12 +217,8 @@ async function startFlow(opts: FlowOptions): Promise<Flow> {
   const { POST } = await import("../route");
   const { logger } = await import("@/lib/logger");
   const { idempotencyGet } = await import("@/lib/idempotency");
-  const { getPendingInquiry, getInquiryResult } = await import(
-    "@/lib/persona-webhook"
-  );
-  const { savePersonaPending, PERSONA_PENDING_KEY } = await import(
-    "@/lib/persona-pending"
-  );
+  const { getPendingInquiry, getInquiryResult } = await import("@/lib/persona-webhook");
+  const { savePersonaPending, PERSONA_PENDING_KEY } = await import("@/lib/persona-pending");
   const { IssuerClient } = await import("@stellarcred/issuer");
 
   // Every id the flow was asked to cache under, so the sink reader can dump
@@ -232,14 +228,7 @@ async function startFlow(opts: FlowOptions): Promise<Flow> {
   // Capture every level, not just the ones this route happens to use today:
   // the point of the gate is to fail when a *new* logging path appears.
   const logged: string[] = [];
-  for (const level of [
-    "trace",
-    "debug",
-    "info",
-    "warn",
-    "error",
-    "fatal",
-  ] as const) {
+  for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const) {
     vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => {
       logged.push(args.map(safeStringify).join(" "));
     });
@@ -294,15 +283,12 @@ async function startFlow(opts: FlowOptions): Promise<Flow> {
         "log stream": logged.join("\n"),
         "audit log file": safeReadFile(opts.auditLogPath),
         "error report sink": errorReportBodies.join("\n"),
-        "idempotency cache": JSON.stringify(
-          cacheKeys.map((key) => [key, idempotencyGet(key)]),
-        ),
+        "idempotency cache": JSON.stringify(cacheKeys.map((key) => [key, idempotencyGet(key)])),
         "persona pending context (server)": JSON.stringify({
           pending: getPendingInquiry(INQUIRY_ID),
           result: getInquiryResult(INQUIRY_ID),
         }),
-        [`persona pending context (client, ${PERSONA_PENDING_KEY})`]:
-          sessionStorageDump(),
+        [`persona pending context (client, ${PERSONA_PENDING_KEY})`]: sessionStorageDump(),
       };
     },
   };
@@ -335,10 +321,7 @@ async function flushAsync(): Promise<void> {
 let auditCounter = 0;
 function tempAuditPath(): string {
   auditCounter += 1;
-  return path.join(
-    os.tmpdir(),
-    `stellarcred-identity-leak-${Date.now()}-${auditCounter}.jsonl`,
-  );
+  return path.join(os.tmpdir(), `stellarcred-identity-leak-${Date.now()}-${auditCounter}.jsonl`);
 }
 
 /**
@@ -349,16 +332,10 @@ function tempAuditPath(): string {
 function expectNoIdentityLeak(sinks: Record<string, string>): void {
   for (const [name, text] of Object.entries(sinks)) {
     for (const value of SENTINEL_VALUES) {
-      expect(
-        text,
-        `${name} must not contain the sentinel value "${value}"`,
-      ).not.toContain(value);
+      expect(text, `${name} must not contain the sentinel value "${value}"`).not.toContain(value);
     }
     for (const field of IDENTITY_FIELD_NAMES) {
-      expect(
-        text,
-        `${name} must not mention the identity field "${field}"`,
-      ).not.toContain(field);
+      expect(text, `${name} must not mention the identity field "${field}"`).not.toContain(field);
     }
   }
 }
@@ -422,7 +399,8 @@ describe("identity fields never reach storage or logs during issuance (#627)", (
       // The happy path must still have produced real audit, cache, and log
       // output; otherwise the assertions above would pass vacuously.
       expect(sinks["audit log file"]).toContain("commitment");
-      expect(sinks["idempotency cache"]).toContain("commitment");
+      expect(sinks["idempotency cache"]).toContain('"kind":"completed"');
+      expect(sinks["idempotency cache"]).not.toContain("commitment");
       expect(sinks["log stream"]).toContain("signing_success");
     } finally {
       rmSync(auditFile, { force: true });
@@ -445,17 +423,19 @@ describe("identity fields never reach storage or logs during issuance (#627)", (
 
       const first = await flow.post(body, key);
       expect(first.status).toBe(200);
-      await first.text(); // drain, so sendResponse caches the body
+      await first.text();
 
-      // Same key again: served entirely from the serialized cache entry, with
-      // no provider call and no signing at all.
+      // Same key again receives a redacted marker, with no provider call or
+      // signing and no credential material retained for replay.
       const replay = await flow.post(body, key);
-      expect(replay.status).toBe(200);
+      expect(replay.status).toBe(409);
       expect(replay.headers.get("X-Idempotent")).toBe("true");
+      expect(replay.headers.get("X-Idempotency-Replay")).toBe("redacted");
       const replayText = await replay.text();
 
       const sinks = await flow.sinks();
-      expect(sinks["idempotency cache"]).toContain("commitment");
+      expect(sinks["idempotency cache"]).toContain('"kind":"completed"');
+      expect(sinks["idempotency cache"]).not.toContain("commitment");
       expectNoIdentityLeak({ ...sinks, "response body (replay)": replayText });
     } finally {
       rmSync(auditFile, { force: true });
@@ -495,7 +475,7 @@ describe("identity fields never reach storage or logs during issuance (#627)", (
 
       const sinks = await flow.sinks();
       expect(sinks["log stream"]).toContain("verification_failed");
-      expect(sinks["idempotency cache"]).toContain("403");
+      expect(sinks["idempotency cache"]).toContain("null");
       expectNoIdentityLeak({ ...sinks, "response body": await res.text() });
     } finally {
       rmSync(auditFile, { force: true });
