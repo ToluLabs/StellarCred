@@ -91,14 +91,17 @@ const hint = parseReturnParams(url.searchParams);
 ```
 
 ### Step 3: Issue Replay-Protected Challenge (`GET /api/auth/challenge`)
-Creates a single-use cryptographic challenge:
+Creates a single-use, short-lived cryptographic challenge. Pass `?wallet=G...`
+to bind the nonce to the holder's public key. Creation is rate-limited per IP
+and per session/wallet; excess requests return `429` with `Retry-After`.
+Challenges default to a 2-minute lifetime and are capped under 3 minutes.
 ```ts
 import { createWalletChallenge } from "@stellarcred/sdk/server";
 
 const challenge = createWalletChallenge({
   domain: "localhost:3000",
   statement: "Sign in to access Gated Treasury",
-  ttlMs: 5 * 60 * 1000, // 5 minutes
+  wallet: holderPublicKey,
 });
 ```
 
