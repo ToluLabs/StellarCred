@@ -30,3 +30,21 @@ SC_CHECK_WALLET=G... npm start
 | `typescript`, `tsx`, `@types/node` | typecheck and run the example |
 
 See [`tsconfig.json`](./tsconfig.json) for the minimal strict configuration.
+
+# TypeScript Quickstart
+
+Walkthrough for running the `StellarCred` TypeScript quickstart example in `examples/typescript-quickstart`.
+
+## Prerequisites
+
+- Node.js (LTS recommended; check `engines` in `package.json`)
+- A package manager matching the lockfile (`npm`, `pnpm`, or `yarn`)
+- Any required environment variables (copy `.env.example` to `.env` if present)
+
+## Install
+
+From the example directory:
+
+```bash
+cd examples/typescript-quickstart
+npm install
