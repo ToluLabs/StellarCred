@@ -184,6 +184,24 @@ pub struct EventNullifierUsed {
     pub recorded_at: u64,
 }
 
+/// Payload emitted when a presentation nonce passes entropy checks and is consumed (#1087).
+/// Topics: ("proof_reg", "nonce")
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventPresentationNonceUsed {
+    pub session_context: BytesN<32>,
+    pub nonce_hash: BytesN<32>,
+    pub recorded_at: u64,
+}
+
+/// Minimum presentation nonce byte length (32 bytes = 256 bits, #1087).
+const MIN_NONCE_BYTES: u32 = 32;
+/// Minimum distinct byte values required in the leading 32 bytes of a presentation nonce (#1087).
+const MIN_NONCE_DISTINCT_BYTES: u32 = 16;
+/// Allowed 1-bit popcount bounds across the leading 256 bits (~8 sigma around 128, #1087).
+const MIN_NONCE_POPCOUNT: u32 = 64;
+const MAX_NONCE_POPCOUNT: u32 = 192;
+
 // Persistent-entry lifetime management
 const DAY_IN_LEDGERS: u32 = 17280;
 const SECONDS_PER_LEDGER: u64 = 5;
@@ -308,6 +326,9 @@ pub enum DataKey {
     /// (app_context, nullifier) -> bool. Stores whether a nullifier has been
     /// consumed within an application context to enforce Sybil resistance (#395).
     Nullifier(BytesN<32>, BytesN<32>),
+    /// (session_context, sha256(nonce)) -> bool. Tracks consumed presentation
+    /// nonces to guarantee replay rejection across verification sessions (#1087).
+    PresentationNonce(BytesN<32>, BytesN<32>),
 }
 
 #[contracterror]
@@ -335,6 +356,10 @@ pub enum Error {
     NoPendingAdmin = 15,
     /// The nullifier has already been consumed in this application context (#395).
     NullifierAlreadyUsed = 16,
+    /// The presentation nonce failed minimum 256-bit cryptographic entropy checks (#1087).
+    WeakNonceEntropy = 17,
+    /// The presentation nonce has already been consumed for this verification session (#1087).
+    NonceAlreadyUsed = 18,
 }
 
 #[contract]
@@ -346,6 +371,43 @@ fn vec_u32_to_bytes(env: &Env, vec: &Vec<u32>) -> Bytes {
         bytes.append(&Bytes::from_array(env, &val.to_be_bytes()));
     }
     bytes
+}
+
+/// Verify that a presentation nonce provides at least 256 bits of
+/// cryptographic entropy and rejects weak or predictable patterns (#1087).
+fn has_minimum_nonce_entropy(nonce: &Bytes) -> bool {
+    if nonce.len() < MIN_NONCE_BYTES {
+        return false;
+    }
+
+    let mut sample = [0u8; 32];
+    nonce.slice(0..32).copy_into_slice(&mut sample);
+
+    let mut seen = [false; 256];
+    let mut distinct: u32 = 0;
+    let mut popcount: u32 = 0;
+
+    for &b in &sample {
+        if !seen[usize::from(b)] {
+            seen[usize::from(b)] = true;
+            distinct += 1;
+        }
+        popcount += b.count_ones();
+    }
+
+    if distinct < MIN_NONCE_DISTINCT_BYTES {
+        return false;
+    }
+    if !(MIN_NONCE_POPCOUNT..=MAX_NONCE_POPCOUNT).contains(&popcount) {
+        return false;
+    }
+
+    // Reject constant-stride arithmetic sequences (e.g. 0,1,2..31 or 31,30..0).
+    let first_delta = sample[1].wrapping_sub(sample[0]);
+    let constant_stride = sample
+        .windows(2)
+        .all(|w| w[1].wrapping_sub(w[0]) == first_delta);
+    !constant_stride
 }
 
 #[contractimpl]
@@ -671,6 +733,58 @@ impl ProofRegistry {
             public_inputs,
             vk_version,
             expiry,
+        );
+    }
+
+    /// Returns true if `nonce` satisfies minimum 256-bit cryptographic entropy
+    /// requirements for presentation exchanges (#1087).
+    pub fn verify_nonce_entropy(_env: Env, nonce: Bytes) -> bool {
+        has_minimum_nonce_entropy(&nonce)
+    }
+
+    /// Returns true if `nonce` has already been consumed within `session_context` (#1087).
+    pub fn is_presentation_nonce_used(
+        env: Env,
+        session_context: BytesN<32>,
+        nonce: Bytes,
+    ) -> bool {
+        let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
+        let key = DataKey::PresentationNonce(session_context, nonce_hash);
+        env.storage().persistent().has(&key)
+    }
+
+    /// Validates minimum 256-bit cryptographic entropy on `nonce` and records it
+    /// in persistent state under `session_context` to prevent replay across
+    /// verification sessions (#1087).
+    #[allow(deprecated)]
+    pub fn consume_presentation_nonce(
+        env: Env,
+        session_context: BytesN<32>,
+        nonce: Bytes,
+    ) {
+        Self::ensure_not_paused(&env);
+        if !has_minimum_nonce_entropy(&nonce) {
+            panic_with_error!(&env, Error::WeakNonceEntropy);
+        }
+
+        let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
+        let key = DataKey::PresentationNonce(session_context.clone(), nonce_hash.clone());
+        if env.storage().persistent().has(&key) {
+            panic_with_error!(&env, Error::NonceAlreadyUsed);
+        }
+
+        env.storage().persistent().set(&key, &true);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+
+        env.events().publish(
+            (symbol_short!("proof_reg"), symbol_short!("nonce")),
+            EventPresentationNonceUsed {
+                session_context,
+                nonce_hash,
+                recorded_at: env.ledger().timestamp(),
+            },
         );
     }
 

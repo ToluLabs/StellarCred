@@ -924,6 +924,13 @@ jobs:
           PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
           RPC_URL: https://soroban-testnet.stellar.org
 
+      - name: Run database migration rollback tests (up/down/up) (#1074)
+        run: npm test -- --testPathPattern=db-migration-rollback
+        env:
+          PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
+          RPC_URL: https://soroban-testnet.stellar.org
+          TEST_POSTGRES_URL: postgres://indexer:indexer@localhost:5432/indexer
+
       # One jest run per job, with coverage. The Postgres leg shares a
       # single database across every test in the suite, and beforeEach only
       # clears claims/cursor — a second jest invocation in the same job would
