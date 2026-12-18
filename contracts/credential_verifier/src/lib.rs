@@ -30,7 +30,26 @@ use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, crypto::bn254::Bn254G1Affine,
     panic_with_error, symbol_short, Address, Bytes, BytesN, Env, Map, Symbol, Vec,
 };
-use ultrahonk_soroban_verifier::{utils::load_proof, UltraHonkVerifier, PROOF_BYTES};
+use ultrahonk_soroban_verifier::{
+    types::PAIRING_POINTS_SIZE, utils::load_proof, UltraHonkVerifier, PROOF_BYTES,
+};
+
+/// Byte length of a single serialized BN254 scalar public input (big-endian).
+const PUBLIC_INPUT_FIELD_BYTES: u32 = 32;
+/// Maximum number of public-input field elements accepted on-chain (#1018).
+/// Comfortably above every circuit (including aggregate proofs) while bounding
+/// host reads and preventing DoS from oversized attacker-supplied blobs.
+const MAX_PUBLIC_INPUT_FIELDS: u32 = 1024;
+/// Maximum byte length of `public_inputs` accepted by `verify_proof`.
+const MAX_PUBLIC_INPUT_BYTES: u32 = MAX_PUBLIC_INPUT_FIELDS * PUBLIC_INPUT_FIELD_BYTES;
+
+/// BN254 scalar-field modulus `r`, big-endian. Every serialized 32-byte public
+/// input must be strictly below `r` so it represents a canonical scalar in `Fr`
+/// before reaching the verifier's scalar arithmetic routines (#1018).
+const BN254_FR_MODULUS_BE: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x01,
+];
 
 /// Byte length of the VK header (four big-endian `u64`s) that precedes the
 /// G1 commitments.
@@ -103,6 +122,52 @@ fn proof_points_on_curve(env: &Env, proof: &Bytes) -> bool {
     ];
     for g in singles.into_iter().chain(p.gemini_fold_comms.iter()) {
         if !g1_point_valid(env, &g.0) {
+            return false;
+        }
+    }
+    true
+}
+
+/// True when `public_inputs` is 32-byte aligned and within the maximum byte
+/// ceiling (#1018).
+fn public_inputs_len_within_bounds(public_inputs: &Bytes) -> bool {
+    let len = public_inputs.len();
+    len <= MAX_PUBLIC_INPUT_BYTES && len.is_multiple_of(PUBLIC_INPUT_FIELD_BYTES)
+}
+
+/// True when a 32-byte big-endian buffer encodes a canonical BN254 scalar
+/// (`0 <= x < r`) (#1018).
+fn scalar_bytes_canonical(bytes: &[u8; 32]) -> bool {
+    bytes[..] < BN254_FR_MODULUS_BE[..]
+}
+
+/// True when `public_inputs` satisfies strict byte bounds, matches the exact
+/// field count expected by the VK (excluding the 16 pairing-point fields
+/// embedded in the proof), and every 32-byte element is strictly less than the
+/// BN254 scalar field modulus `r` (#1018).
+///
+/// Running this check before `verifier.verify` prevents non-canonical scalar
+/// aliasing, deserialization panics, and wasted BN254 arithmetic on malformed
+/// inputs.
+fn public_inputs_valid_for_vk(public_inputs: &Bytes, vk_public_inputs_size: u64) -> bool {
+    if !public_inputs_len_within_bounds(public_inputs) {
+        return false;
+    }
+    let Some(expected_fields) = vk_public_inputs_size.checked_sub(PAIRING_POINTS_SIZE as u64)
+    else {
+        return false;
+    };
+    let num_fields = public_inputs.len() / PUBLIC_INPUT_FIELD_BYTES;
+    if u64::from(num_fields) != expected_fields {
+        return false;
+    }
+    for i in 0..num_fields {
+        let start = i * PUBLIC_INPUT_FIELD_BYTES;
+        let mut buf = [0u8; PUBLIC_INPUT_FIELD_BYTES as usize];
+        public_inputs
+            .slice(start..start + PUBLIC_INPUT_FIELD_BYTES)
+            .copy_into_slice(&mut buf);
+        if !scalar_bytes_canonical(&buf) {
             return false;
         }
     }
@@ -587,8 +652,10 @@ impl CredentialVerifier {
         public_inputs: Bytes,
         vk_version: Option<u32>,
     ) -> bool {
-        // Proofs are fixed-length; reject early before touching the verifier.
-        if proof.len() as usize != PROOF_BYTES {
+        // Proofs are fixed-length and public inputs must be 32-byte aligned and
+        // within the configured byte ceiling; reject early before touching the
+        // verifier (#1018).
+        if proof.len() as usize != PROOF_BYTES || !public_inputs_len_within_bounds(&public_inputs) {
             return false;
         }
 
@@ -639,7 +706,8 @@ impl CredentialVerifier {
 
         match UltraHonkVerifier::new(&env, &vk) {
             Ok(verifier) => {
-                proof_points_on_curve(&env, &proof)
+                public_inputs_valid_for_vk(&public_inputs, verifier.get_vk().public_inputs_size)
+                    && proof_points_on_curve(&env, &proof)
                     && verifier.verify(&env, &proof, &public_inputs).is_ok()
             }
             Err(_) => false,

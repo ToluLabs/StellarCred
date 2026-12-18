@@ -1728,3 +1728,185 @@ fn propose_vk_update_rejects_off_curve_vk() {
         )))
     );
 }
+
+// ── Public-input byte bounds & canonical scalar validation (#1018) ───────────
+
+#[test]
+fn scalar_bytes_canonical_enforces_bn254_fr_modulus() {
+    // Zero is canonical.
+    assert!(scalar_bytes_canonical(&[0u8; 32]));
+
+    // r - 1 is the largest canonical BN254 scalar.
+    let mut r_minus_one = BN254_FR_MODULUS_BE;
+    r_minus_one[31] -= 1;
+    assert!(scalar_bytes_canonical(&r_minus_one));
+
+    // Exact modulus r is non-canonical.
+    assert!(!scalar_bytes_canonical(&BN254_FR_MODULUS_BE));
+
+    // r + 1 is non-canonical.
+    let mut r_plus_one = BN254_FR_MODULUS_BE;
+    r_plus_one[31] += 1;
+    assert!(!scalar_bytes_canonical(&r_plus_one));
+
+    // Base-field modulus p > r, so p is non-canonical as an Fr scalar.
+    assert!(!scalar_bytes_canonical(&BN254_FP_MODULUS_BE));
+
+    // All-0xff exceeds r.
+    assert!(!scalar_bytes_canonical(&[0xffu8; 32]));
+}
+
+#[test]
+fn public_inputs_len_within_bounds_checks_alignment_and_ceiling() {
+    let env = Env::default();
+
+    assert!(public_inputs_len_within_bounds(&Bytes::new(&env)));
+    assert!(public_inputs_len_within_bounds(&Bytes::from_slice(
+        &env, &[0u8; 32]
+    )));
+    assert!(public_inputs_len_within_bounds(&Bytes::from_slice(
+        &env,
+        &[0u8; MAX_PUBLIC_INPUT_BYTES as usize]
+    )));
+
+    // Misaligned lengths.
+    for bad_len in [1usize, 15, 31, 33, 63] {
+        let buf = [0u8; 64];
+        assert!(!public_inputs_len_within_bounds(&Bytes::from_slice(
+            &env,
+            &buf[..bad_len]
+        )));
+    }
+
+    // Exceeds MAX_PUBLIC_INPUT_BYTES by one field.
+    let mut oversized = Bytes::from_slice(&env, &[0u8; MAX_PUBLIC_INPUT_BYTES as usize]);
+    oversized.append(&Bytes::from_slice(&env, &[0u8; 32]));
+    assert!(!public_inputs_len_within_bounds(&oversized));
+}
+
+#[test]
+fn public_inputs_valid_for_vk_enforces_count_and_canonical_scalars() {
+    let env = Env::default();
+    let expected_vk_size = (PAIRING_POINTS_SIZE + 2) as u64;
+
+    // Two canonical zero fields match expected_vk_size.
+    let valid = Bytes::from_slice(&env, &[0u8; 64]);
+    assert!(public_inputs_valid_for_vk(&valid, expected_vk_size));
+
+    // Underflowing VK metadata (< PAIRING_POINTS_SIZE) is rejected cleanly.
+    assert!(!public_inputs_valid_for_vk(&Bytes::new(&env), 0));
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::new(&env),
+        (PAIRING_POINTS_SIZE - 1) as u64
+    ));
+
+    // Wrong field count (1 or 3 instead of 2) is rejected.
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::from_slice(&env, &[0u8; 32]),
+        expected_vk_size
+    ));
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::from_slice(&env, &[0u8; 96]),
+        expected_vk_size
+    ));
+
+    // Second field equal to BN254_FR_MODULUS_BE is rejected.
+    let mut non_canonical = [0u8; 64];
+    non_canonical[32..64].copy_from_slice(&BN254_FR_MODULUS_BE);
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::from_slice(&env, &non_canonical),
+        expected_vk_size
+    ));
+}
+
+#[test]
+fn verify_proof_rejects_misaligned_and_oversized_public_inputs() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let c = setup_verifier(&env, &KYC, 1);
+    let proof = KYC.proof_bytes(&env);
+    let valid_pi = KYC.public_inputs_bytes(&env);
+
+    // 1-byte and 31-byte misaligned blobs return false without panicking.
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &Bytes::from_slice(&env, &[1u8]), &None),
+        Ok(Ok(false))
+    );
+    assert_eq!(
+        c.try_verify_proof(
+            &KYC.ct(&env),
+            &proof,
+            &Bytes::from_slice(&env, &[0u8; 31]),
+            &None
+        ),
+        Ok(Ok(false))
+    );
+
+    // Valid public_inputs with 1 extra trailing byte is rejected.
+    let mut trailing = valid_pi.clone();
+    trailing.append(&Bytes::from_slice(&env, &[0u8]));
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &trailing, &None),
+        Ok(Ok(false))
+    );
+
+    // Valid public_inputs with 1 extra 32-byte field is rejected.
+    let mut extra_field = valid_pi.clone();
+    extra_field.append(&Bytes::from_slice(&env, &[0u8; 32]));
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &extra_field, &None),
+        Ok(Ok(false))
+    );
+
+    // Oversized blob (> MAX_PUBLIC_INPUT_BYTES) is rejected cleanly.
+    let mut oversized = Bytes::from_slice(&env, &[0u8; MAX_PUBLIC_INPUT_BYTES as usize]);
+    oversized.append(&Bytes::from_slice(&env, &[0u8; 32]));
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &oversized, &None),
+        Ok(Ok(false))
+    );
+}
+
+#[test]
+fn verify_proof_rejects_non_canonical_public_input_scalars() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let c = setup_verifier(&env, &KYC, 1);
+    let proof = KYC.proof_bytes(&env);
+    let valid_len = KYC.public_inputs.len();
+    assert!(valid_len >= 64);
+
+    let mut r_plus_one = BN254_FR_MODULUS_BE;
+    r_plus_one[31] += 1;
+
+    let bad_scalars = [
+        BN254_FR_MODULUS_BE,
+        r_plus_one,
+        BN254_FP_MODULUS_BE,
+        [0xffu8; 32],
+    ];
+
+    for bad in bad_scalars {
+        // Corrupt the first public-input field (offset 0..32).
+        let mut pi = Bytes::from_slice(&env, &bad);
+        pi.append(&Bytes::from_slice(&env, &KYC.public_inputs[32..]));
+        assert_eq!(
+            c.try_verify_proof(&KYC.ct(&env), &proof, &pi, &None),
+            Ok(Ok(false))
+        );
+
+        // Corrupt the last public-input field.
+        let mut pi_last = Bytes::from_slice(&env, &KYC.public_inputs[..valid_len - 32]);
+        pi_last.append(&Bytes::from_slice(&env, &bad));
+        assert_eq!(
+            c.try_verify_proof(&KYC.ct(&env), &proof, &pi_last, &None),
+            Ok(Ok(false))
+        );
+    }
+
+    // Genuine canonical public inputs still verify.
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &KYC.public_inputs_bytes(&env), &None),
+        Ok(Ok(true))
+    );
+}
