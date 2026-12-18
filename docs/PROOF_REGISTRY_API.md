@@ -134,6 +134,55 @@ fn is_nullifier_used(env: Env, app_context: BytesN<32>, nullifier: BytesN<32>) -
 - **Panics:** none.
 - **Events:** none.
 - **Notes:** Allows clients and verifiers to check if an identity proof has already been consumed for a given application context before submitting a transaction.
+
+### `verify_nonce_entropy`
+
+```rust
+fn verify_nonce_entropy(env: Env, nonce: Bytes) -> bool
+```
+
+- **Audience:** Integrator, Holder
+- **Auth:** none (public pure check).
+- **Stability:** Stable
+- **Parameters:**
+  - `nonce` — raw presentation nonce bytes to validate.
+- **Returns:** `bool` — `true` if `nonce` is at least 32 bytes (256 bits) and passes byte-diversity, bit-balance, and non-sequential entropy checks.
+- **Panics:** none.
+- **Events:** none.
+
+### `is_presentation_nonce_used`
+
+```rust
+fn is_presentation_nonce_used(env: Env, session_context: BytesN<32>, nonce: Bytes) -> bool
+```
+
+- **Audience:** Integrator, Holder
+- **Auth:** none (public read).
+- **Stability:** Stable
+- **Parameters:**
+  - `session_context` — 32-byte verification session or verifier context identifier.
+  - `nonce` — raw presentation nonce bytes.
+- **Returns:** `bool` — `true` if `sha256(nonce)` has already been consumed under `session_context`.
+- **Panics:** none.
+- **Events:** none.
+
+### `consume_presentation_nonce`
+
+```rust
+fn consume_presentation_nonce(env: Env, session_context: BytesN<32>, nonce: Bytes)
+```
+
+- **Audience:** Integrator, Holder
+- **Auth:** none (permissionless replay guard, gated by pause state).
+- **Stability:** Stable
+- **Parameters:**
+  - `session_context` — 32-byte verification session or verifier context identifier.
+  - `nonce` — raw presentation nonce bytes (must be at least 32 bytes / 256 bits of high-entropy randomness).
+- **Returns:** —
+- **Panics:** `SubmissionsPaused (11)`, `WeakNonceEntropy (17)`, `NonceAlreadyUsed (18)`.
+- **Events:** `("proof_reg", "nonce")` → `EventPresentationNonceUsed { session_context, nonce_hash, recorded_at }`.
+- **Notes:** Enforces minimum 256-bit cryptographic entropy checks and records `sha256(nonce)` in persistent storage with `PROOF_TTL` extension to guarantee replay rejection across verification sessions (#1087).
+
 ### `submit_proof_with_nullifier`
 
 ```rust
@@ -780,6 +829,7 @@ introspection views in §7.
 |--------|---------|------------|
 | `("proof_reg", "submitted", credential_type)` | `EventProofSubmitted { holder, issuer, verified_at, expiry }` | `submit_proof`, `submit_proof_with_nullifier`, `submit_proofs`, `submit_aggregate_proof` |
 | `("proof_reg", "nullifier")` | `EventNullifierUsed { app_context, nullifier, recorded_at }` | `record_nullifier`, `submit_proof_with_nullifier` |
+| `("proof_reg", "nonce")` | `EventPresentationNonceUsed { session_context, nonce_hash, recorded_at }` | `consume_presentation_nonce` |
 | `("proof_reg", "revoked", credential_type)` | `EventProofRevoked { holder, issuer, revoked_at }` | `revoke` |
 | `("proof_reg", "paused")` | `EventPaused { admin, paused_at }` | `pause` |
 | `("proof_reg", "unpaused")` | `EventUnpaused { admin, unpaused_at }` | `unpause` |
@@ -812,6 +862,8 @@ Full payload/field documentation: [EVENTS.md](EVENTS.md).
 | 14 | `RoleHolderMismatch` | `revoke_role` named an address that is not the current role holder. |
 | 15 | `NoPendingAdmin` | `accept_admin` called without a pending `propose_admin`. |
 | 16 | `NullifierAlreadyUsed` | The nullifier has already been consumed in this application context (#395). |
+| 17 | `WeakNonceEntropy` | The presentation nonce failed minimum 256-bit cryptographic entropy checks (#1087). |
+| 18 | `NonceAlreadyUsed` | The presentation nonce has already been consumed for this verification session (#1087). |
 
 Client-side friendly messages: `frontend/lib/contract-errors.ts`
 (`PROOF_REGISTRY_ERRORS`). Cross-contract failures can also surface
