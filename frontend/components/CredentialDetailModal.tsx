@@ -84,7 +84,10 @@ export default function CredentialDetailModal({
     { label: t("credential.issuerId"), value: safeIssuerId },
     { label: t("credential.commitment"), value: safeCommitment },
     { label: t("credential.issued"), value: formatDateTime(c.issuedAt, localeStr) },
-    { label: t("credential.expiry"), value: `${formatDate(expiryDate, localeStr)} (${safeExpiry})` },
+    {
+      label: t("credential.expiry"),
+      value: `${formatDate(expiryDate, localeStr)} (${safeExpiry})`,
+    },
     { label: t("credential.claim"), value: safeClaim },
   ];
 

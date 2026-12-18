@@ -197,10 +197,7 @@ function stripHtmlFallback(input: string): string {
  * 4. Strip residual dangerous URI schemes (`javascript:`, `vbscript:`, `data:text/html`).
  * 5. Enforce a bounded length to prevent UI layout / rendering DoS.
  */
-export function sanitizeCredentialText(
-  value: unknown,
-  options: SanitizeTextOptions = {},
-): string {
+export function sanitizeCredentialText(value: unknown, options: SanitizeTextOptions = {}): string {
   if (value === null || value === undefined) return "";
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
     return "";
@@ -211,11 +208,13 @@ export function sanitizeCredentialText(
 
   let cleaned: string;
   if (typeof window !== "undefined" && typeof DOMPurify?.sanitize === "function") {
-    cleaned = DOMPurify.sanitize(raw, {
+    const fragment = DOMPurify.sanitize(raw, {
       ALLOWED_TAGS: [],
       ALLOWED_ATTR: [],
       KEEP_CONTENT: true,
+      RETURN_DOM_FRAGMENT: true,
     });
+    cleaned = fragment?.textContent ?? "";
   } else {
     cleaned = stripHtmlFallback(raw);
   }
@@ -227,8 +226,9 @@ export function sanitizeCredentialText(
     return leading && /[\s"'(=]/.test(leading) ? leading : "";
   });
 
-  // Remove any stray angle brackets left from malformed unclosed tags.
-  cleaned = cleaned.replace(/[<>]/g, "");
+  // Remove any stray `<` left from malformed unclosed HTML tags while
+  // preserving comparison operators such as `income > $200,000` and `age >= 18`.
+  cleaned = cleaned.replace(/</g, "");
 
   if (cleaned.length > maxLength) {
     return cleaned.slice(0, maxLength);

@@ -149,14 +149,20 @@ describe("CredentialSchemaCache (#1075)", () => {
     });
 
     let resolveLoader!: (value: typeof schema) => void;
+    let markLoaderStarted!: () => void;
+    const loaderStarted = new Promise<void>((resolve) => {
+      markLoaderStarted = resolve;
+    });
     const loader = () => {
       loadCalls++;
+      markLoaderStarted();
       return new Promise<typeof schema>((resolve) => {
         resolveLoader = resolve;
       });
     };
 
     const requests = Array.from({ length: 15 }, () => cache.getOrLoad(schema.id, loader));
+    await loaderStarted;
     resolveLoader(schema);
     const results = await Promise.all(requests);
 

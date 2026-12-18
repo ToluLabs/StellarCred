@@ -263,6 +263,22 @@
           "retryable": false,
           "description": "accept_admin was called with no pending admin proposal.",
           "retryGuidance": "Admin must call propose_admin before accept_admin can succeed."
+        },
+        "14": {
+          "code": 14,
+          "name": "NoPendingTrustUpdate",
+          "category": "lifecycle",
+          "retryable": false,
+          "description": "approve_trust_update, cancel_trust_update, or reject_trust_update was called with no pending trust update proposal.",
+          "retryGuidance": "An admin must call propose_trust_update before approving, cancelling, or rejecting a trust update."
+        },
+        "15": {
+          "code": 15,
+          "name": "SelfApprovalForbidden",
+          "category": "authorization",
+          "retryable": false,
+          "description": "approve_trust_update was called by the same admin who created the pending proposal.",
+          "retryGuidance": "A different admin address must approve the pending trust update."
         }
       }
     },

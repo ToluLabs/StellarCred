@@ -95,11 +95,12 @@ describe("bundle-size-diff (#1100)", () => {
     );
 
     const stats = measureNextBuild(nextDir);
+    const routes = stats.routes as Record<string, { gzip: number }>;
 
     expect(stats.schemaVersion).toBe(1);
-    expect(Object.keys(stats.routes).sort()).toEqual(["/", "/verify"]);
-    expect(stats.routes["/"].gzip).toBeGreaterThan(0);
-    expect(stats.routes["/verify"].gzip).toBeGreaterThan(stats.routes["/"].gzip);
+    expect(Object.keys(routes).sort()).toEqual(["/", "/verify"]);
+    expect(routes["/"].gzip).toBeGreaterThan(0);
+    expect(routes["/verify"].gzip).toBeGreaterThan(routes["/"].gzip);
     expect(stats.assets.vendorChunks.count).toBe(1);
     expect(stats.assets.appChunks.count).toBe(2);
     expect(stats.assets.sharedChunks.count).toBe(1);
