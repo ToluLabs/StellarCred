@@ -98,6 +98,15 @@ async function loadBb(): Promise<BbModule> {
 
 type Backend = InstanceType<BbModule["UltraHonkBackend"]>;
 
+interface CircuitArtifactCacheEntry {
+  promise: Promise<CircuitArtifact>;
+}
+
+// A fetched and parsed circuit is shared by all concurrent backend builds for
+// the same type. This keeps bytecode JSON out of the repeated fetch/json/parse
+// path and, importantly, avoids two copies of the same artifact in the worker.
+const circuitArtifactCache = new Map<ProverCircuit, CircuitArtifactCacheEntry>();
+
 // Constructed (or in-flight) UltraHonkBackend instances, keyed by circuit
 // type, for this browser tab's session. Construction is the expensive part
 // (bytecode fetch + wasm init), so once a backend exists for a type we keep
@@ -126,28 +135,60 @@ const backendCache = new Map<ProverCircuit, Promise<Backend>>();
 // check internally before choosing its thread count.)
 let loggedIsolation = false;
 
-function backendOptions(): { threads?: number } {
+export function backendOptions(): { threads?: number } {
   const isolated = Boolean(globalThis.crossOriginIsolated);
   if (!loggedIsolation) {
     loggedIsolation = true;
     console.info(`[proof] crossOriginIsolated=${isolated}`);
   }
   if (isolated) {
-    return {};
+    const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
+    const cores = nav?.hardwareConcurrency ?? 0;
+    const deviceMemory = nav?.deviceMemory ?? 0;
+    const ua = nav?.userAgent ?? "";
+    const resourceConstrained =
+      (deviceMemory > 0 && deviceMemory <= 4) ||
+      (cores > 0 && cores <= 4) ||
+      /Android|iPhone|iPad|Mobile/i.test(ua);
+
+    // bb.js may otherwise create one worker per hardware thread. Capping
+    // small/mobile devices to one thread avoids multiple WASM heaps retaining
+    // large linear memories while preserving the existing desktop pool.
+    return resourceConstrained ? { threads: 1 } : {};
   }
   return { threads: 1 };
 }
 
 async function buildBackend(type: ProverCircuit): Promise<Backend> {
-  const circuitRes = await fetch(`/circuits/${type}.json`);
-  if (!circuitRes.ok) {
-    throw new Error(
-      `Compiled circuit "${type}" not found. Run the circuit build to emit /public/circuits/${type}.json.`,
-    );
+  let entry = circuitArtifactCache.get(type);
+  if (!entry) {
+    entry = {
+      promise: (async () => {
+        const circuitRes = await fetch(`/circuits/${type}.json`);
+        if (!circuitRes.ok) {
+          throw new Error(
+            `Compiled circuit "${type}" not found. Run the circuit build to emit /public/circuits/${type}.json.`,
+          );
+        }
+        return (await circuitRes.json()) as CircuitArtifact;
+      })(),
+    };
+    circuitArtifactCache.set(type, entry);
   }
-  const circuit = (await circuitRes.json()) as CircuitArtifact;
-  const { UltraHonkBackend } = await loadBb();
-  return new UltraHonkBackend(circuit.bytecode, backendOptions());
+
+  try {
+    const circuit = await entry.promise;
+    const { UltraHonkBackend } = await loadBb();
+    return new UltraHonkBackend(circuit.bytecode, backendOptions());
+  } catch (err) {
+    if (circuitArtifactCache.get(type) === entry) circuitArtifactCache.delete(type);
+    throw err;
+  }
+}
+
+/** Test/runtime hook: evicts parsed circuit artifacts without touching backends. */
+export function clearCircuitArtifactCache(): void {
+  circuitArtifactCache.clear();
 }
 
 // Returns the cached (or in-flight) backend for `type`, constructing one if
@@ -210,6 +251,41 @@ export async function destroyAllBackends(): Promise<void> {
   await Promise.all(Array.from(backendCache.keys()).map(destroyBackend));
 }
 
+/**
+ * Decodes the hex-string witness returned by /api/witness into bytes.
+ *
+ * The old implementation called `parseInt(hex.slice(i*2, i*2+2), 16)` per
+ * byte — two temporary string allocations per byte. For the larger circuits
+ * (aggregate, set membership) that is tens of thousands of short-lived
+ * strings per proof inside the confined prover-worker heap, adding real GC
+ * pressure exactly when inputs are large (#803). This reads the same bytes in
+ * a single pass with a nibble lookup, allocating only the output buffer, and
+ * fails loudly on a malformed response instead of silently decoding garbage.
+ */
+export function decodeWitnessHex(hex: string): Uint8Array {
+  if (typeof hex !== "string" || hex.length % 2 !== 0) {
+    throw new Error("Witness response was malformed (odd-length hex)");
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0, j = 0; i < hex.length; i += 2, j++) {
+    const hi = nibble(hex.charCodeAt(i));
+    const lo = nibble(hex.charCodeAt(i + 1));
+    if (hi < 0 || lo < 0) {
+      throw new Error("Witness response was malformed (invalid hex)");
+    }
+    bytes[j] = (hi << 4) | lo;
+  }
+  return bytes;
+}
+
+/** Hex-digit value of a char code, or -1 when it is not a hex digit. */
+function nibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48; // 0-9
+  if (code >= 97 && code <= 102) return code - 87; // a-f
+  if (code >= 65 && code <= 70) return code - 55; // A-F
+  return -1;
+}
+
 /** Pull the human-readable `error` out of a JSON API body, if it is one. */
 function extractErrorMessage(body: string): string | null {
   try {
@@ -256,12 +332,12 @@ export async function computeWitness(
     }
     throw new Error(`Witness generation failed: ${msg}`);
   }
-  const { witness: hex } = (await res.json()) as { witness: string };
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  if (res.headers?.get?.("content-type")?.includes("application/octet-stream")) {
+    return new Uint8Array(await res.arrayBuffer());
   }
-  return bytes;
+  // Compatibility fallback for rolling deployments that still return hex.
+  const { witness: hex } = (await res.json()) as { witness: string };
+  return decodeWitnessHex(hex);
 }
 
 // Stage 2 — browser runs UltraHonk over the witness.
@@ -299,6 +375,10 @@ export async function proveWithBackend(
     return { proof, publicInputs: fieldsToBytes(publicInputs) };
   } finally {
     signal?.removeEventListener("abort", abort);
+    // The witness is not reusable after generateProof completes or fails.
+    // Drop the worker-local reference at the cleanup checkpoint; no forced GC
+    // is used because it is neither portable nor a substitute for WASM cleanup.
+    witness = new Uint8Array(0);
   }
 }
 
@@ -393,9 +473,7 @@ export async function computeAggregateWitness(
     // Days since epoch — mirrors the single-proof age path, which derives
     // current_date server-side.
     age_current_date: String(Math.floor(Date.now() / 86_400_000)),
-    age_threshold_years: String(
-      inputs.age.threshold_years ?? ageParams.threshold_years ?? 18,
-    ),
+    age_threshold_years: String(inputs.age.threshold_years ?? ageParams.threshold_years ?? 18),
     // ── Metadata (public) ───────────────────────────────────────────────────
     // The PoC circuit asserts num_credentials == 2.
     num_credentials: "2",
@@ -421,12 +499,11 @@ export async function computeAggregateWitness(
     }
     throw new Error(`Aggregate witness generation failed: ${msg}`);
   }
-  const { witness: hex } = (await res.json()) as { witness: string };
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  if (res.headers?.get?.("content-type")?.includes("application/octet-stream")) {
+    return new Uint8Array(await res.arrayBuffer());
   }
-  return bytes;
+  const { witness: hex } = (await res.json()) as { witness: string };
+  return decodeWitnessHex(hex);
 }
 
 export async function generateAggregateProof(
