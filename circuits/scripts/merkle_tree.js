@@ -315,6 +315,8 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) {
+  main();
+}
 
-module.exports = { buildTree, merklePathForIndex, verifyPath, leafHash, nodeHash, poseidon2Hash, DEPTH, ZERO };
+module.exports = { buildTree, merklePathForIndex, verifyPath, leafHash, nodeHash, poseidon2Hash, DEPTH, ZERO, P };
