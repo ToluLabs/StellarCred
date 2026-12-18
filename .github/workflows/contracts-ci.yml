@@ -79,6 +79,11 @@ jobs:
         # upgrades). Fails the PR check on any compile error.
         run: cargo build --release --target wasm32v1-none --locked
 
+      - name: Check contract WASM size budgets
+        # Fails if any compiled contract WASM exceeds the Soroban deployment
+        # size budget ceiling (#1109).
+        run: node scripts/check-wasm-size.mjs --budget-file contracts/wasm-size-budgets.json
+
       - name: Run contract tests
         # cargo test builds the workspace default members for the host target
         # with soroban-sdk testutils (matching `make test-contracts`). Test

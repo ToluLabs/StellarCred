@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { checkClaimStatus, getClaims, hasClaim, hasClaims } from "./claims";
+import { checkClaimStatus, getClaims, hasClaim, hasClaims, type DryRunOptions } from "./claims";
 
-const dryRun = {
+const dryRun: DryRunOptions = {
   enabled: true,
   nowSeconds: 1_800_000_000,
   claims: [
@@ -30,7 +30,7 @@ const dryRun = {
       error: "simulated RPC outage",
     },
   ],
-} as const;
+};
 
 describe("dry-run claim fixtures", () => {
   it("allows integrators to test gates without a real Stellar address", async () => {

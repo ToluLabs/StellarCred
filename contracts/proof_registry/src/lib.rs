@@ -184,6 +184,24 @@ pub struct EventNullifierUsed {
     pub recorded_at: u64,
 }
 
+/// Payload emitted when a presentation nonce passes entropy checks and is consumed (#1087).
+/// Topics: ("proof_reg", "nonce")
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventPresentationNonceUsed {
+    pub session_context: BytesN<32>,
+    pub nonce_hash: BytesN<32>,
+    pub recorded_at: u64,
+}
+
+/// Minimum presentation nonce byte length (32 bytes = 256 bits, #1087).
+const MIN_NONCE_BYTES: u32 = 32;
+/// Minimum distinct byte values required in the leading 32 bytes of a presentation nonce (#1087).
+const MIN_NONCE_DISTINCT_BYTES: u32 = 16;
+/// Allowed 1-bit popcount bounds across the leading 256 bits (~8 sigma around 128, #1087).
+const MIN_NONCE_POPCOUNT: u32 = 64;
+const MAX_NONCE_POPCOUNT: u32 = 192;
+
 // Persistent-entry lifetime management
 const DAY_IN_LEDGERS: u32 = 17280;
 const SECONDS_PER_LEDGER: u64 = 5;
@@ -275,6 +293,15 @@ pub struct ProofSubmission {
     pub vk_version: Option<u32>,
 }
 
+/// Resource consumption bounds estimated for recursive / aggregate proof verification.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofResourceEstimate {
+    pub cpu_instructions: u64,
+    pub memory_bytes: u64,
+    pub read_bytes: u64,
+}
+
 #[contracttype]
 pub enum DataKey {
     Admin,
@@ -299,6 +326,9 @@ pub enum DataKey {
     /// (app_context, nullifier) -> bool. Stores whether a nullifier has been
     /// consumed within an application context to enforce Sybil resistance (#395).
     Nullifier(BytesN<32>, BytesN<32>),
+    /// (session_context, sha256(nonce)) -> bool. Tracks consumed presentation
+    /// nonces to guarantee replay rejection across verification sessions (#1087).
+    PresentationNonce(BytesN<32>, BytesN<32>),
 }
 
 #[contracterror]
@@ -326,6 +356,10 @@ pub enum Error {
     NoPendingAdmin = 15,
     /// The nullifier has already been consumed in this application context (#395).
     NullifierAlreadyUsed = 16,
+    /// The presentation nonce failed minimum 256-bit cryptographic entropy checks (#1087).
+    WeakNonceEntropy = 17,
+    /// The presentation nonce has already been consumed for this verification session (#1087).
+    NonceAlreadyUsed = 18,
 }
 
 #[contract]
@@ -337,6 +371,43 @@ fn vec_u32_to_bytes(env: &Env, vec: &Vec<u32>) -> Bytes {
         bytes.append(&Bytes::from_array(env, &val.to_be_bytes()));
     }
     bytes
+}
+
+/// Verify that a presentation nonce provides at least 256 bits of
+/// cryptographic entropy and rejects weak or predictable patterns (#1087).
+fn has_minimum_nonce_entropy(nonce: &Bytes) -> bool {
+    if nonce.len() < MIN_NONCE_BYTES {
+        return false;
+    }
+
+    let mut sample = [0u8; 32];
+    nonce.slice(0..32).copy_into_slice(&mut sample);
+
+    let mut seen = [false; 256];
+    let mut distinct: u32 = 0;
+    let mut popcount: u32 = 0;
+
+    for &b in &sample {
+        if !seen[usize::from(b)] {
+            seen[usize::from(b)] = true;
+            distinct += 1;
+        }
+        popcount += b.count_ones();
+    }
+
+    if distinct < MIN_NONCE_DISTINCT_BYTES {
+        return false;
+    }
+    if !(MIN_NONCE_POPCOUNT..=MAX_NONCE_POPCOUNT).contains(&popcount) {
+        return false;
+    }
+
+    // Reject constant-stride arithmetic sequences (e.g. 0,1,2..31 or 31,30..0).
+    let first_delta = sample[1].wrapping_sub(sample[0]);
+    let constant_stride = sample
+        .windows(2)
+        .all(|w| w[1].wrapping_sub(w[0]) == first_delta);
+    !constant_stride
 }
 
 #[contractimpl]
@@ -665,6 +736,58 @@ impl ProofRegistry {
         );
     }
 
+    /// Returns true if `nonce` satisfies minimum 256-bit cryptographic entropy
+    /// requirements for presentation exchanges (#1087).
+    pub fn verify_nonce_entropy(_env: Env, nonce: Bytes) -> bool {
+        has_minimum_nonce_entropy(&nonce)
+    }
+
+    /// Returns true if `nonce` has already been consumed within `session_context` (#1087).
+    pub fn is_presentation_nonce_used(
+        env: Env,
+        session_context: BytesN<32>,
+        nonce: Bytes,
+    ) -> bool {
+        let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
+        let key = DataKey::PresentationNonce(session_context, nonce_hash);
+        env.storage().persistent().has(&key)
+    }
+
+    /// Validates minimum 256-bit cryptographic entropy on `nonce` and records it
+    /// in persistent state under `session_context` to prevent replay across
+    /// verification sessions (#1087).
+    #[allow(deprecated)]
+    pub fn consume_presentation_nonce(
+        env: Env,
+        session_context: BytesN<32>,
+        nonce: Bytes,
+    ) {
+        Self::ensure_not_paused(&env);
+        if !has_minimum_nonce_entropy(&nonce) {
+            panic_with_error!(&env, Error::WeakNonceEntropy);
+        }
+
+        let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
+        let key = DataKey::PresentationNonce(session_context.clone(), nonce_hash.clone());
+        if env.storage().persistent().has(&key) {
+            panic_with_error!(&env, Error::NonceAlreadyUsed);
+        }
+
+        env.storage().persistent().set(&key, &true);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+
+        env.events().publish(
+            (symbol_short!("proof_reg"), symbol_short!("nonce")),
+            EventPresentationNonceUsed {
+                session_context,
+                nonce_hash,
+                recorded_at: env.ledger().timestamp(),
+            },
+        );
+    }
+
     /// Batch submission - one event per credential.
     #[allow(deprecated)]
     pub fn submit_proofs(
@@ -763,6 +886,59 @@ impl ProofRegistry {
         results
     }
 
+    fn verify_aggregate_proof_internal(
+        env: &Env,
+        issuer_ids: &Vec<Address>,
+        credential_types: &Vec<Symbol>,
+        proof: &Bytes,
+        public_inputs: &Bytes,
+        expiries: &Vec<u64>,
+    ) {
+        Self::ensure_not_paused(env);
+
+        let verifier = VerifierClient::new(env, &Self::verifier(env));
+        if !verifier.verify_proof(&symbol_short!("aggregate"), proof, public_inputs, &None) {
+            panic_with_error!(env, Error::VerificationFailed);
+        }
+
+        let num = Self::read_u64_field(public_inputs, AGG_FIELD_NUM_CREDENTIALS);
+        if num != credential_types.len() as u64
+            || num < 2
+            || num > MAX_BATCH_SIZE as u64
+            || issuer_ids.len() != credential_types.len()
+            || expiries.len() != credential_types.len()
+        {
+            panic_with_error!(env, Error::AggregateLayoutInvalid);
+        }
+
+        for expiry in expiries.iter() {
+            Self::validate_expiry(env, expiry);
+        }
+
+        let registry = IssuerClient::new(env, &Self::issuer_registry(env));
+
+        let mut field_offset: u32 = 0;
+        for i in 0..credential_types.len() {
+            let ct = credential_types.get(i).unwrap();
+            let issuer = issuer_ids.get(i).unwrap();
+
+            if !registry.is_valid_issuer(&issuer, &ct) {
+                panic_with_error!(env, Error::IssuerNotTrusted);
+            }
+
+            let presented = Self::pubkey_from_public_inputs(
+                env,
+                public_inputs,
+                field_offset + PUBKEY_START_FIELD,
+            );
+            if !registry.is_valid_issuer_key(&issuer, &presented) {
+                panic_with_error!(env, Error::IssuerKeyMismatch);
+            }
+
+            field_offset += Self::aggregate_field_count(&ct);
+        }
+    }
+
     /// Aggregate proof submission with per-credential expiries.
     #[allow(deprecated)]
     pub fn submit_aggregate_proof(
@@ -775,28 +951,15 @@ impl ProofRegistry {
         expiries: Vec<u64>,
     ) {
         holder.require_auth();
-        Self::ensure_not_paused(&env);
+        Self::verify_aggregate_proof_internal(
+            &env,
+            &issuer_ids,
+            &credential_types,
+            &proof,
+            &public_inputs,
+            &expiries,
+        );
 
-        let verifier = VerifierClient::new(&env, &Self::verifier(&env));
-        if !verifier.verify_proof(&symbol_short!("aggregate"), &proof, &public_inputs, &None) {
-            panic_with_error!(&env, Error::VerificationFailed);
-        }
-
-        let num = Self::read_u64_field(&public_inputs, AGG_FIELD_NUM_CREDENTIALS);
-        if num != credential_types.len() as u64
-            || num < 2
-            || num > MAX_BATCH_SIZE as u64
-            || issuer_ids.len() != credential_types.len()
-            || expiries.len() != credential_types.len()
-        {
-            panic_with_error!(&env, Error::AggregateLayoutInvalid);
-        }
-
-        for expiry in expiries.iter() {
-            Self::validate_expiry(&env, expiry);
-        }
-
-        let registry = IssuerClient::new(&env, &Self::issuer_registry(&env));
         let now = env.ledger().timestamp();
 
         let mut field_offset: u32 = 0;
@@ -804,22 +967,17 @@ impl ProofRegistry {
             let ct = credential_types.get(i).unwrap();
             let issuer = issuer_ids.get(i).unwrap();
 
-            if !registry.is_valid_issuer(&issuer, &ct) {
-                panic_with_error!(&env, Error::IssuerNotTrusted);
-            }
-
-            let presented = Self::pubkey_from_public_inputs(
-                &env,
-                &public_inputs,
-                field_offset + PUBKEY_START_FIELD,
-            );
-            if !registry.is_valid_issuer_key(&issuer, &presented) {
-                panic_with_error!(&env, Error::IssuerKeyMismatch);
-            }
-
             let threshold =
                 Self::extract_threshold_from_aggregate(&ct, &public_inputs, field_offset);
-            Self::store_claim(&env, &holder, &ct, now, expiries.get(i).unwrap(), threshold, issuer.clone());
+            Self::store_claim(
+                &env,
+                &holder,
+                &ct,
+                now,
+                expiries.get(i).unwrap(),
+                threshold,
+                issuer.clone(),
+            );
 
             env.events().publish(
                 (
@@ -836,6 +994,68 @@ impl ProofRegistry {
             );
 
             field_offset += Self::aggregate_field_count(&ct);
+        }
+    }
+
+    // view-only: no state writes permitted
+    /// Dry-run simulation entry point for estimating resource consumption of recursive/aggregate proof verification.
+    ///
+    /// Runs the complete read and verification path — validating credential layout, verifying
+    /// the cryptographic UltraHonk proof against the registered verification key, and checking
+    /// issuer trust and public keys — without performing any state writes or emitting events.
+    ///
+    /// In on-chain WASM execution, contracts cannot query host resource meters from within the guest runtime;
+    /// this function intentionally returns a zeroed `ProofResourceEstimate` as the on-chain return value.
+    /// The actual resource consumption (CPU instructions, memory bytes, read bytes) is measured externally
+    /// by the Soroban host and returned in the RPC `simulateTransaction` response envelope.
+    ///
+    /// In the native test environment (`#[cfg(any(test, feature = "testutils"))]`), the struct is
+    /// populated using `env.cost_estimate()` so unit and integration tests can inspect simulated bounds directly.
+    pub fn estimate_proof_resources(
+        env: Env,
+        holder: Address,
+        issuer_ids: Vec<Address>,
+        credential_types: Vec<Symbol>,
+        proof: Bytes,
+        public_inputs: Bytes,
+        expiries: Vec<u64>,
+    ) -> ProofResourceEstimate {
+        let _ = holder;
+        Self::verify_aggregate_proof_internal(
+            &env,
+            &issuer_ids,
+            &credential_types,
+            &proof,
+            &public_inputs,
+            &expiries,
+        );
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let budget = env.cost_estimate().budget();
+            let cpu_instructions = budget.cpu_instruction_cost();
+            let memory_bytes = budget.memory_bytes_cost();
+            let read_bytes = match env.host().get_last_invocation_resources() {
+                Some(res) if res.disk_read_bytes > 0 => res.disk_read_bytes as u64,
+                _ => {
+                    let input_bytes =
+                        (proof.len() as u64).saturating_add(public_inputs.len() as u64);
+                    input_bytes.saturating_add(256)
+                }
+            };
+            ProofResourceEstimate {
+                cpu_instructions,
+                memory_bytes,
+                read_bytes,
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            ProofResourceEstimate {
+                cpu_instructions: 0,
+                memory_bytes: 0,
+                read_bytes: 0,
+            }
         }
     }
 
@@ -1409,6 +1629,9 @@ impl ProofRegistry {
         admin.require_auth();
     }
 }
+
+#[cfg(not(target_family = "wasm"))]
+pub mod sim;
 
 #[cfg(test)]
 mod test;

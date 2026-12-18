@@ -319,6 +319,22 @@ regenerate the regression vectors
 `check` variant and fails on silent proof-output changes. The property-based
 circuit-fuzz job exercises the compiled circuits further.
 
+### Contract fuzzing (proptest)
+
+`contracts/test_support/tests/fuzz_malformed_inputs.rs` fuzzes every public
+contract entry point that takes attacker-controlled bytes or boundary numbers
+(proofs, public inputs, verification keys, issuer keys, metadata strings,
+nullifiers, expiries, `i128` amounts, batch shapes). Its invariant: malformed
+input is rejected with a declared contract error, never an unhandled panic or
+host trap. It runs as part of `cargo test`. For a deeper local run:
+
+```bash
+FUZZ_CASES=2000 cargo test -p test_support --test fuzz_malformed_inputs
+```
+
+A new entry point that accepts raw bytes or arithmetic on caller-supplied
+numbers should get a property added there.
+
 ### Frontend (Next.js, pnpm)
 
 From `frontend/`:
@@ -382,7 +398,7 @@ manually dispatched, not a PR gate.
 `docker-compose.yml` wires the two long-running services:
 
 ```bash
-docker compose up indexer     # indexer API on :4100
+docker compose up indexer     # indexer API on :3001
 docker compose up frontend    # web app on :3000
 ```
 
@@ -745,6 +761,10 @@ Releases are tag-driven. The GitHub Actions release workflow fires on any tag ma
 6. Publishes `@stellarcred/sdk` and `@stellarcred/issuer` to npm **with provenance**.
 
 The two packages are released in lockstep: one tag, one version. The support and upgrade policy for each is in [SUPPORT_POLICY.md](SUPPORT_POLICY.md#sdk-versions) (SDK) and [SUPPORT_POLICY.md](SUPPORT_POLICY.md#issuer-package-versions) (issuer).
+
+For role ownership, the two-person approval gate, preflight evidence and failure
+recovery, see [docs/RELEASE_RUNBOOK.md](docs/RELEASE_RUNBOOK.md). This section
+covers the tag mechanics only.
 
 ### Cutting a release
 

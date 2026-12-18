@@ -8,63 +8,84 @@
 // into N shares such that any K (threshold) shares can restore the secret, while any
 // K-1 or fewer shares reveal zero information about the secret.
 
-const FIELD_SIZE = 256;
-const EXP = new Uint8Array(512);
-const LOG = new Uint8Array(FIELD_SIZE);
-
-// Precompute exponentiation and logarithm lookup tables for GF(256) multiplication & division
-(function initGFTables() {
-  let x = 1;
-  for (let i = 0; i < 255; i++) {
-    EXP[i] = x;
-    EXP[i + 255] = x;
-    LOG[x] = i;
-
-    let x2 = x << 1;
-    if (x2 & 0x100) x2 ^= 0x11b;
-    x = x2 ^ x;
-  }
-  EXP[255] = EXP[0];
-  LOG[0] = 0; // log(0) is undefined, but set to 0 for table safety
-})();
+// Constant-time arithmetic over GF(256) with the Rijndael irreducible
+// polynomial P(x) = x^8 + x^4 + x^3 + x + 1 (0x11b).
+//
+// Avoids secret-indexed EXP/LOG lookup tables and early-exit zero branches so
+// secret share bytes cannot leak through CPU cache lines or branch prediction
+// side channels (#1091).
 
 /** Addition in GF(256) is bitwise XOR. */
 export function gfAdd(a: number, b: number): number {
-  return a ^ b;
+  return (a ^ b) & 0xff;
 }
 
 /** Subtraction in GF(256) is identical to addition (bitwise XOR). */
 export function gfSub(a: number, b: number): number {
-  return a ^ b;
+  return (a ^ b) & 0xff;
 }
 
-/** Multiplication in GF(256) using log/exp tables. */
+/**
+ * Constant-time multiplication in GF(256) using branchless Russian peasant
+ * multiplication modulo 0x11b. Always executes all 8 bit iterations with no
+ * secret-dependent branches or table lookups.
+ */
 export function gfMul(a: number, b: number): number {
-  if (a === 0 || b === 0) return 0;
-  return EXP[LOG[a] + LOG[b]];
+  let x = a & 0xff;
+  let y = b & 0xff;
+  let product = 0;
+
+  for (let bit = 0; bit < 8; bit++) {
+    // Mask is 0xff when LSB of y is 1, else 0x00 (no branch).
+    const lsbMask = -(y & 1) & 0xff;
+    product ^= x & lsbMask;
+
+    // Mask is 0xff when MSB of x is 1 before shifting left (no branch).
+    const msbMask = -((x >> 7) & 1) & 0xff;
+    x = ((x << 1) ^ (0x1b & msbMask)) & 0xff;
+    y >>= 1;
+  }
+
+  return product & 0xff;
 }
 
-/** Division in GF(256) using log/exp tables. Throws on division by zero. */
-export function gfDiv(a: number, b: number): number {
-  if (b === 0) throw new Error("Division by zero in GF(256)");
-  if (a === 0) return 0;
-  return EXP[(LOG[a] - LOG[b] + 255) % 255];
-}
-
-/** Multiplicative inverse in GF(256). */
+/**
+ * Constant-time multiplicative inverse in GF(256) via Fermat's Little Theorem:
+ * for all nonzero a in GF(2^8), a^(-1) = a^(2^8 - 2) = a^254.
+ *
+ * Uses a fixed addition chain of 7 squarings and 4 multiplications (zero
+ * table lookups and zero secret-dependent branches).
+ */
 export function gfInv(a: number): number {
-  if (a === 0) throw new Error("Zero has no multiplicative inverse in GF(256)");
-  return EXP[255 - LOG[a]];
+  const x = a & 0xff;
+  if (x === 0) throw new Error("Zero has no multiplicative inverse in GF(256)");
+  const x2 = gfMul(x, x); // a^2
+  const x3 = gfMul(x2, x); // a^3
+  const x6 = gfMul(x3, x3); // a^6
+  const x12 = gfMul(x6, x6); // a^12
+  const x15 = gfMul(x12, x3); // a^15
+  const x30 = gfMul(x15, x15); // a^30
+  const x60 = gfMul(x30, x30); // a^60
+  const x120 = gfMul(x60, x60); // a^120
+  const x126 = gfMul(x120, x6); // a^126
+  const x127 = gfMul(x126, x); // a^127
+  return gfMul(x127, x127); // a^254 = a^(-1)
 }
 
-/** Evaluates a polynomial with given coefficients at point x in GF(256). */
+/** Constant-time division in GF(256): a * b^(-1). Throws on division by zero. */
+export function gfDiv(a: number, b: number): number {
+  if ((b & 0xff) === 0) throw new Error("Division by zero in GF(256)");
+  return gfMul(a, gfInv(b));
+}
+
+/**
+ * Evaluates a polynomial with given coefficients at point x in GF(256) using
+ * Horner's method with constant-time GF(256) multiplication.
+ */
 export function evaluatePolynomial(coeffs: Uint8Array, x: number): number {
-  if (x === 0) return coeffs[0];
   let result = 0;
-  let xPow = 1;
-  for (let i = 0; i < coeffs.length; i++) {
-    result ^= gfMul(coeffs[i], xPow);
-    xPow = gfMul(xPow, x);
+  for (let i = coeffs.length - 1; i >= 0; i--) {
+    result = gfAdd(gfMul(result, x), coeffs[i]);
   }
   return result;
 }
