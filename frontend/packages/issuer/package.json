@@ -44,8 +44,8 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@noble/curves": "^2.2.0",
-    "@noble/hashes": "^2.2.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "@noir-lang/noir_js": "1.0.0-beta.9"
   },
   "devDependencies": {
