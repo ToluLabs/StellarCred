@@ -16,7 +16,8 @@
     "verify:client-freshness": "bash scripts/verify-client-freshness.sh",
     "ci": "pnpm run check:page-client-size && pnpm run test",
     "test:export": "vitest run src/tests/exportObservability.test.ts",
-    "docs:sdk": "pnpm --dir frontend/packages/sdk docs:api"
+    "docs:sdk": "pnpm --dir frontend/packages/sdk docs:api",
+    "check:package-engines": "node .github/scripts/check-package-engines.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
