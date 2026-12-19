@@ -33,6 +33,11 @@ on:
 permissions:
   contents: read
 
+
+concurrency:
+  group: reproducible-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   reproducible-build:
     name: Build twice (container), compare hashes
@@ -162,3 +167,4 @@ jobs:
           name: wasm-hashes-${{ github.sha }}
           path: canonical-hashes.txt
           retention-days: 90
+

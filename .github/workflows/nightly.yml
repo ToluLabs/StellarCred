@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify-testnet:
     name: Verify testnet deployment end to end
@@ -63,3 +68,4 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/.nargo/bin:$HOME/.bb:$HOME/.cargo/bin:$PATH"
           make verify-deployment NETWORK=testnet
+

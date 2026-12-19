@@ -160,3 +160,46 @@ The SDK and server distinguish each failure state clearly:
 ## License
 
 MIT
+
+# StellarCred Canonical Integration Example
+
+A minimal, runnable reference application demonstrating the recommended StellarCred integration pattern end-to-end against Stellar Testnet.
+
+This example covers the complete flow:
+
+1. **Redirect to Verify** (`buildVerifyUrl`): Direct unverified users to the StellarCred web app.
+2. **Handle the Return** (`parseReturnParams`): Receive users back while treating URL query parameters as untrusted hints.
+3. **Prove Wallet Control** (`createWalletChallenge` and signature check): Defend against the wallet-spoofing vulnerability ([Issue #543](https://github.com/ToluLabs/StellarCred/issues/543)).
+4. **Re-Verify On-Chain Server-Side** (`verifyWalletClaim`): Perform trustless verification directly against `ProofRegistry`.
+5. **Gate a Route**: Enforce session-based access control to sensitive resources.
+6. **Handle Failure States**: Distinguish failure conditions (`not_verified`, `expired`, `revoked`, `wrong_issuer`, `unmet_threshold`, `invalid_signature`, `challenge_replayed`).
+
+---
+
+## Security Notice: The Wallet-Spoofing Pitfall (#543)
+
+When building an authenticated service or API gate, never rely solely on an untrusted wallet address provided in client headers, URL query parameters, or request bodies—even if you check `hasClaim(address)` on-chain.
+
+Because on-chain proofs and Stellar public keys are public, an attacker could supply another user's verified address to bypass authorization.
+
+Mitigation:
+
+1. The server issues a short-lived, replay-protected challenge (`createWalletChallenge`).
+2. The client signs the challenge message with a Stellar wallet (for example, Freighter `signMessage`).
+3. The server calls `verifyWalletClaim` to validate both wallet ownership and on-chain credential claim status in one call.
+
+---
+
+## Quick Start
+
+### 1. Prerequisites
+
+- Node.js 20+
+- `npm` or `pnpm`
+
+### 2. Configure Environment
+
+Copy the example environment file:
+
+```bash
+cp .env.example .env

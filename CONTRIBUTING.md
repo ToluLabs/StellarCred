@@ -656,7 +656,7 @@ Please do **not** open a public issue for security vulnerabilities. See [SECURIT
 
 ## Code style & Linting
 
-- **Rust**: `cargo fmt` before committing. Follow the existing contract structure — cross-contract calls use `#[contractclient]` interface traits, not crate dependencies. No CI job runs `cargo fmt --check` today and parts of the tree are unformatted, so keep the reformat to the files your PR touches.
+- **Rust**: `cargo fmt` before committing. Follow the existing contract structure — cross-contract calls use `#[contractclient]` interface traits, not crate dependencies. The **Contracts Lint** workflow ([`.github/workflows/contracts-lint.yml`](.github/workflows/contracts-lint.yml)) runs `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` on PRs touching `contracts/`; parts of the tree are still unformatted, so keep the reformat to the files your PR touches.
 - **TypeScript & Web**: ESLint and Prettier are configured across the repository.
   - Run linting: `pnpm --dir frontend lint` (or `pnpm --dir frontend/packages/sdk lint` for SDK).
   - Check formatting: `pnpm --dir frontend format:check`.
