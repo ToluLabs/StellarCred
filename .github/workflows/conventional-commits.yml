@@ -24,4 +24,4 @@ jobs:
           node-version: 20
 
       - name: Validate pull request commits
-        run: npx --yes -p @commitlint/cli@19 -p @commitlint/config-conventional commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}" --verbose
+        run: npx --yes --package @commitlint/cli@19 commitlint --config .github/commitlint.config.cjs --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}" --verbose
