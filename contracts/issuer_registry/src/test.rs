@@ -494,6 +494,79 @@ fn revoke_issuer_emits_expected_event() {
     );
 }
 
+/// Off-chain indexers decode revocation events from their raw XDR form, so pin
+/// the exact wire shape `revoke_issuer` publishes (Issue #1355): one contract
+/// event from the registry whose topics are exactly
+/// `[Symbol("iss_reg"), Symbol("revoked")]` and whose data is the
+/// `EventIssuerRevoked` map holding only `issuer -> <revoked address>`.
+#[test]
+fn revoke_issuer_event_has_exact_topics_and_payload() {
+    extern crate std;
+    use soroban_sdk::xdr::{
+        ContractEventBody, ContractEventType, ScAddress, ScMap, ScMapEntry, ScSymbol, ScVal,
+    };
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    // A second, untouched issuer proves the payload names the revoked one.
+    let kept = Address::generate(&env);
+    let revoked = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[3u8; 64]);
+    let types = vec![&env, symbol_short!("kyc")];
+    client.register_issuer(&kept, &pubkey, &types);
+    client.register_issuer(&revoked, &pubkey, &types);
+
+    client.revoke_issuer(&revoked);
+
+    // Revocation emits exactly one event, and it comes from the registry.
+    let all = env.events().all();
+    assert_eq!(all.events().len(), 1);
+    assert_eq!(all.filter_by_contract(&client.address).events().len(), 1);
+
+    let event = &all.events()[0];
+    assert_eq!(event.type_, ContractEventType::Contract);
+    let ContractEventBody::V0(body) = &event.body;
+
+    let symbol = |s: &str| ScVal::Symbol(ScSymbol(s.try_into().unwrap()));
+
+    // Topics: exactly ("iss_reg", "revoked"), no credential-type third topic.
+    assert_eq!(
+        body.topics.as_slice(),
+        &[symbol("iss_reg"), symbol("revoked")]
+    );
+
+    // Data: EventIssuerRevoked { issuer } encoded as a one-entry map.
+    let expected_data = ScVal::Map(Some(ScMap(
+        std::vec![ScMapEntry {
+            key: symbol("issuer"),
+            val: ScVal::Address(ScAddress::from(&revoked)),
+        }]
+        .try_into()
+        .unwrap(),
+    )));
+    assert_eq!(body.data, expected_data);
+
+    // The same event, compared through the SDK's typed view.
+    assert_eq!(
+        all.filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: revoked.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+    assert!(client.get_issuer(&revoked).revoked);
+    assert!(!client.get_issuer(&kept).revoked);
+}
+
 #[test]
 fn set_issuer_metadata_emits_no_events() {
     let env = Env::default();
