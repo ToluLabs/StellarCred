@@ -1,0 +1,124 @@
+name: Rust Lint
+
+# ── cargo clippy + cargo fmt gate ───────────────────────────────────────────
+# Runs clippy and format checks across every contract package in the workspace
+# on every PR that touches Rust source, Cargo manifests, or the toolchain pin.
+# Intentionally lightweight: no Noir, no WASM, no frontend — just the linter.
+#
+# Design decisions:
+#   • `--workspace --all-targets` on clippy — includes test_support and
+#     integration-test targets that a bare build skips.
+#   • `-D warnings` — clippy warnings are hard errors; suppress with an
+#     inline `#[allow(clippy::lint_name)]` and a brief comment explaining why.
+#   • `cargo fmt --all --check` — does not reformat; exits non-zero when any
+#     file differs from gofmt-style output, so contributors must format
+#     locally (or via `cargo fmt --all`) before the PR can merge.
+#   • Runs on both pull_request and push to main so a direct commit to main
+#     (merge commit, emergency fix) is also checked.
+#   • No Nargo/BB install, no pnpm, no WASM target build — keeps the job
+#     under ~2 minutes on a warm cache (registry fetch dominates otherwise).
+#
+# Cache key strategy:
+#   Keyed on OS + Cargo.lock + rust-toolchain.toml so a lockfile or toolchain
+#   bump always produces a fresh cache. The restore-key intentionally falls
+#   back to any prior run's cache on the same OS to avoid a full cold download
+#   when only source (not deps) changed.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/rust-lint.yml"
+  push:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/rust-lint.yml"
+  # Allow maintainers to trigger manually (e.g. after a clippy version bump).
+  workflow_dispatch:
+
+# Read-only: linting never needs write access or secrets.
+permissions:
+  contents: read
+
+# Cancel a stale in-progress run for the same branch so a force-push or
+# rapid successive commits don't queue up and waste runner minutes.
+concurrency:
+  group: rust-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Disable incremental compilation in CI — it trades a larger cache for
+  # faster rebuilds, but CI caches are keyed on the lockfile and rarely reuse
+  # a partial incremental state across runs. Turning it off shrinks the cache
+  # artifact and avoids stale-incremental false negatives.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  clippy:
+    name: cargo clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # dtolnay/rust-toolchain reads the channel from rust-toolchain.toml
+      # automatically when no `toolchain` input is supplied. Naming the
+      # components we need here lets the action cache by exact version + component
+      # set, which avoids a redundant rustup download on cache hits.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.93.1"
+          components: clippy
+
+      - name: Cache cargo registry + build products
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-rust-lint-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-rust-lint-v1-
+            cargo-${{ runner.os }}-contracts-v1-
+
+      - name: Run clippy (all packages, all targets)
+        # --workspace covers the four deployable contracts AND test_support,
+        # which is excluded from default-members but must still be lint-clean.
+        # --all-targets lints lib, bin, test, bench, and example targets.
+        # -D warnings turns every clippy warning into a hard error — the only
+        # allowed suppression is an inline #[allow(clippy::lint_name)] with a
+        # comment explaining the exception.
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  fmt:
+    name: cargo fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.93.1"
+          components: rustfmt
+
+      # fmt --check is essentially instantaneous — it only parses, never
+      # compiles — so there's no meaningful cache benefit for the fmt job.
+      # We skip the cache here to keep the job definition minimal and avoid
+      # polluting the clippy cache key with a separate entry.
+
+      - name: Check formatting (all packages)
+        # --all checks every member of the workspace, including test_support.
+        # --check exits non-zero if any file would be reformatted; the diff is
+        # printed to the job log so the author knows exactly what to fix.
+        run: cargo fmt --all --check
