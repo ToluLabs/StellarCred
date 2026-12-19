@@ -23,15 +23,18 @@ use soroban_sdk::{
     symbol_short, token, Address, Env, Symbol, Vec,
 };
 
-// â”€â”€ Event payload structs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ------------------------------------------------------------------
 
 /// Payload emitted when a caller successfully deposits into the gated pool.
 /// Topics: (symbol_short!("gate_pool"), symbol_short!("deposit"))
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventDeposit {
+    /// The address that authorized the deposit and whose pool balance grew.
     pub caller: Address,
+    /// The deposited amount, in the configured token's smallest units.
     pub amount: i128,
+    /// The caller's pool balance after the deposit was applied.
     pub new_balance: i128,
 }
 
@@ -40,8 +43,11 @@ pub struct EventDeposit {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventWithdraw {
+    /// The address that authorized the withdrawal.
     pub caller: Address,
+    /// The withdrawn amount, in the configured token's smallest units.
     pub amount: i128,
+    /// The caller's pool balance after the withdrawal was applied.
     pub new_balance: i128,
 }
 
@@ -50,7 +56,7 @@ const DAY_IN_LEDGERS: u32 = 17280;
 const BALANCE_BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const BALANCE_TTL: u32 = 120 * DAY_IN_LEDGERS;
 
-// â”€â”€ Contract versioning â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ------------------------------------------------------------------
 // Semantic version: MAJOR.MINOR.PATCH
 // Increment MAJOR on breaking changes (new entry points, changed ABI)
 // Increment MINOR on additive changes (new events, new query endpoints)
@@ -62,6 +68,18 @@ const CONTRACT_VERSION: u32 = 1_001_000; // 1.1.0 encoded as (major * 1000000) +
 /// exported wasm symbols.
 #[contractclient(name = "RegistryClient")]
 pub trait RegistryInterface {
+    /// Asks the ProofRegistry whether `holder` currently holds a verified,
+    /// unexpired and unrevoked proof of `credential_type`.
+    ///
+    /// - `holder` is the credential subject whose claim is being checked.
+    /// - `credential_type` is the required claim symbol (e.g. `kyc`).
+    /// - `min_threshold`, when set, requires the proof's attribute value to
+    ///   meet or exceed it.
+    /// - `trusted_issuers`, when set, restricts acceptance to proofs issued
+    ///   by one of the listed issuer addresses; `None` accepts any issuer the
+    ///   registry itself trusts.
+    ///
+    /// Returns `true` only when a qualifying claim exists for `holder`.
     fn check_claim(
         env: Env,
         holder: Address,
@@ -71,33 +89,59 @@ pub trait RegistryInterface {
     ) -> bool;
 }
 
+/// Storage keys for the contract's instance and persistent entries.
 #[contracttype]
 pub enum DataKey {
+    /// Deployed ProofRegistry contract address consulted for the gate.
     Registry,
+    /// Required credential type (claim symbol) a depositor must prove.
     RequiredType,
+    /// Optional minimum attribute threshold the proof must satisfy.
     MinThreshold,
+    /// Optional token contract enabling real transfers on deposit/withdraw.
     Token,
+    /// Per-address pool balance, in the configured token's smallest units.
     Balance(Address),
 }
 
+/// Contract errors surfaced to callers through `panic_with_error!`.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
+    /// A constructor-initialized setting was read before the constructor ran.
     NotInitialized = 1,
+    /// The caller has no currently-valid proof for the configured claim.
     NotKycVerified = 2,
+    /// A deposit or withdrawal amount was zero or negative.
     InvalidAmount = 3,
+    /// A withdrawal exceeded the caller's recorded pool balance.
     InsufficientBalance = 4,
 }
 
+/// The GatedPool contract: deposits gated behind a ProofRegistry KYC proof,
+/// withdrawals open to the balance owner. See the crate-level docs for the
+/// real-token and reference-demo operating modes.
 #[contract]
 pub struct GatedPool;
 
 #[contractimpl]
 impl GatedPool {
-    /// `registry` is the deployed ProofRegistry contract address.
-    /// `token` is an optional configured token contract address. When provided,
-    /// real transfers are executed on deposits and withdrawals.
+    /// Stores the immutable deployment configuration for the pool.
+    ///
+    /// # Arguments
+    ///
+    /// - `registry` — the deployed ProofRegistry contract address consulted
+    ///   for the deposit gate.
+    /// - `required_type` — the credential type (claim symbol) a depositor must
+    ///   prove, e.g. `kyc`.
+    /// - `min_threshold` — optional minimum attribute threshold the proof must
+    ///   satisfy; `None` accepts any verified proof of the required type.
+    /// - `token` — optional token contract address. When `Some`, deposits and
+    ///   withdrawals move real tokens through the pool; when `None`, balances
+    ///   are tracked as an internal reference ledger only.
+    ///
+    /// Runs at deployment; no caller authorization is required.
     pub fn __constructor(
         env: Env,
         registry: Address,
@@ -125,8 +169,34 @@ impl GatedPool {
         CONTRACT_VERSION
     }
 
-    /// Deposit `amount`. Requires a currently-valid proof for the configured claim.
-    /// If a token contract is configured, transfers `amount` from `caller` to the pool.
+    /// Deposits `amount` into the pool on behalf of `caller`.
+    ///
+    /// Requires a currently-valid proof for the configured claim: the pool
+    /// calls ProofRegistry's `check_claim` for `caller`, the configured
+    /// credential type and threshold, and any registry-trusted issuer.
+    ///
+    /// # Arguments
+    ///
+    /// - `caller` — the address depositing; must be the authorized signer.
+    /// - `amount` — the amount to deposit, in the configured token's smallest
+    ///   units; must be positive.
+    ///
+    /// # Authorization
+    ///
+    /// `caller` must authorize this invocation (`require_auth`).
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidAmount`] — `amount` is zero or negative.
+    /// - [`Error::NotKycVerified`] — no currently-valid proof of the required
+    ///   claim exists for `caller`.
+    /// - a token transfer panic (insufficient funds or authorization) reverts
+    ///   the whole transaction when real-token mode is configured.
+    ///
+    /// # Events
+    ///
+    /// Emits an [`EventDeposit`] payload with the caller, amount, and new
+    /// balance on success.
     #[allow(deprecated)]
     pub fn deposit(env: Env, caller: Address, amount: i128) {
         caller.require_auth();
@@ -172,13 +242,35 @@ impl GatedPool {
         );
     }
 
-    /// Withdraw `amount` from the caller's balance.
+    /// Withdraws `amount` from the caller's pool balance.
     ///
     /// Withdrawal does not require a current credential: a holder retains
     /// access to their own funds after the credential used for deposit expires
-    /// or is revoked. The caller must still authorize the operation, provide a
-    /// positive amount, and stay within their recorded balance.
-    /// If a token contract is configured, transfers `amount` from the pool to `caller`.
+    /// or is revoked.
+    ///
+    /// # Arguments
+    ///
+    /// - `caller` — the address withdrawing; must be the authorized signer and
+    ///   the owner of the balance being reduced.
+    /// - `amount` — the amount to withdraw, in the configured token's smallest
+    ///   units; must be positive and not exceed the caller's balance.
+    ///
+    /// # Authorization
+    ///
+    /// `caller` must authorize this invocation (`require_auth`).
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidAmount`] — `amount` is zero or negative.
+    /// - [`Error::InsufficientBalance`] — `amount` exceeds the caller's
+    ///   recorded balance.
+    /// - a token transfer panic reverts the whole transaction when real-token
+    ///   mode is configured, leaving the internal balance unchanged.
+    ///
+    /// # Events
+    ///
+    /// Emits an [`EventWithdraw`] payload with the caller, amount, and new
+    /// balance on success.
     #[allow(deprecated)]
     pub fn withdraw(env: Env, caller: Address, amount: i128) {
         caller.require_auth();
@@ -212,18 +304,36 @@ impl GatedPool {
         );
     }
 
+    /// Returns `account`'s current pool balance, or `0` when the address has
+    /// never deposited. Read-only; no authorization required.
     pub fn get_balance(env: Env, account: Address) -> i128 {
         Self::balance_of(&env, &account)
     }
 
+    /// Returns the deployed ProofRegistry contract address configured by the
+    /// constructor.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — the constructor has not run.
     pub fn registry_address(env: Env) -> Address {
         Self::registry(&env)
     }
 
+    /// Returns the configured token contract address, or `None` when the pool
+    /// runs in reference-demo (internal ledger) mode. Read-only.
     pub fn token_address(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::Token)
     }
 
+    /// Returns the deposit gate configuration as
+    /// `(required_type, min_threshold)`: the credential type a depositor must
+    /// prove and, optionally, the minimum attribute threshold that proof must
+    /// satisfy.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — the constructor has not run.
     pub fn gate(env: Env) -> (Symbol, Option<u64>) {
         (Self::required_type(&env), Self::min_threshold(&env))
     }

@@ -36,27 +36,43 @@ pub fn simulate_proof_cost(
 
     match result {
         Ok(Ok(estimate)) => {
+            #[cfg(any(test, feature = "testutils"))]
             let budget = env.cost_estimate().budget();
             let cpu = if estimate.cpu_instructions > 0 {
                 estimate.cpu_instructions
             } else {
-                budget.cpu_instruction_cost()
+                #[cfg(any(test, feature = "testutils"))]
+                { budget.cpu_instruction_cost() }
+                #[cfg(not(any(test, feature = "testutils")))]
+                { 0 }
             };
             let mem = if estimate.memory_bytes > 0 {
                 estimate.memory_bytes
             } else {
-                budget.memory_bytes_cost()
+                #[cfg(any(test, feature = "testutils"))]
+                { budget.memory_bytes_cost() }
+                #[cfg(not(any(test, feature = "testutils")))]
+                { 0 }
             };
             let read = if estimate.read_bytes > 0 {
                 estimate.read_bytes
             } else {
-                match env.host().get_last_invocation_resources() {
-                    Some(res) if res.disk_read_bytes > 0 => res.disk_read_bytes as u64,
-                    _ => {
-                        let input_bytes = (payload.proof.len() as u64)
-                            .saturating_add(payload.public_inputs.len() as u64);
-                        input_bytes.saturating_add(256)
+                #[cfg(any(test, feature = "testutils"))]
+                {
+                    match env.host().get_last_invocation_resources() {
+                        Some(res) if res.disk_read_bytes > 0 => res.disk_read_bytes as u64,
+                        _ => {
+                            let input_bytes = (payload.proof.len() as u64)
+                                .saturating_add(payload.public_inputs.len() as u64);
+                            input_bytes.saturating_add(256)
+                        }
                     }
+                }
+                #[cfg(not(any(test, feature = "testutils")))]
+                {
+                    let input_bytes = (payload.proof.len() as u64)
+                        .saturating_add(payload.public_inputs.len() as u64);
+                    input_bytes.saturating_add(256)
                 }
             };
             Ok(ProofResourceEstimate {

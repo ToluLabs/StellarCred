@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -22,3 +27,4 @@ jobs:
       - name: Audit frontend dependencies
         working-directory: frontend
         run: pnpm audit --audit-level high
+

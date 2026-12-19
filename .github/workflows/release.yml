@@ -17,6 +17,11 @@ permissions:
   contents: write
   id-token: write
 
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Changelog, GitHub Release & npm publish
@@ -204,3 +209,4 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: 'true'
+
