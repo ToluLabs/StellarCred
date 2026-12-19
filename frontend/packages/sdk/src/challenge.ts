@@ -19,6 +19,11 @@ import {
   type CredentialStatusResult,
 } from "./claims";
 
+/** Default challenge lifetime: 2 minutes, well under the 3 minute ceiling. */
+export const DEFAULT_CHALLENGE_TTL_MS = 2 * 60 * 1000;
+/** Hard upper bound for challenge lifetime (strictly under 3 minutes). */
+export const MAX_CHALLENGE_TTL_MS = 179_000;
+
 /**
  * A challenge payload presented to a user's wallet for cryptographic signing.
  */
@@ -35,6 +40,8 @@ export interface WalletChallenge {
   domain?: string;
   /** Optional statement describing the action being authorized. */
   statement?: string;
+  /** Holder public key this challenge is bound to, when supplied. */
+  wallet?: string;
 }
 
 export interface CreateChallengeOptions {
@@ -50,9 +57,14 @@ export interface CreateChallengeOptions {
   statement?: string;
   /**
    * Validity duration in milliseconds before the challenge expires.
-   * Defaults to 5 minutes (300,000 ms).
+   * Defaults to 2 minutes. Values are capped strictly under 3 minutes.
    */
   ttlMs?: number;
+  /**
+   * Holder Stellar public key (G...). When set, the nonce is cryptographically
+   * bound to this key and verification rejects a different wallet.
+   */
+  wallet?: string;
 }
 
 /**
@@ -107,6 +119,145 @@ export class MemoryChallengeStore implements ChallengeStore {
 /** Global default in-memory challenge store. */
 export const defaultChallengeStore = new MemoryChallengeStore();
 
+/** Options for {@link ChallengeRateLimiter}. */
+export interface ChallengeRateLimiterOptions {
+  ipLimit?: number;
+  ipWindowMs?: number;
+  sessionLimit?: number;
+  sessionWindowMs?: number;
+}
+
+/** Result of a challenge-creation rate-limit check. */
+export interface ChallengeRateLimitResult {
+  allowed: boolean;
+  retryAfterSeconds: number;
+  reason?: "ip" | "session";
+  limit: number;
+  remaining: number;
+}
+
+interface ChallengeBucket {
+  count: number;
+  resetAt: number;
+}
+
+/**
+ * In-memory fixed-window limiter for challenge generation. Enforces BOTH a
+ * per-IP cap and a per-session/wallet cap so one client cannot exhaust server
+ * entropy or fill the challenge store.
+ */
+export class ChallengeRateLimiter {
+  private ipBuckets = new Map<string, ChallengeBucket>();
+  private sessionBuckets = new Map<string, ChallengeBucket>();
+  private readonly ipLimit: number;
+  private readonly ipWindowMs: number;
+  private readonly sessionLimit: number;
+  private readonly sessionWindowMs: number;
+
+  constructor(options: ChallengeRateLimiterOptions = {}) {
+    this.ipLimit = options.ipLimit ?? 10;
+    this.ipWindowMs = options.ipWindowMs ?? 60_000;
+    this.sessionLimit = options.sessionLimit ?? 5;
+    this.sessionWindowMs = options.sessionWindowMs ?? 60_000;
+  }
+
+  public check(
+    input: { ip?: string; sessionId?: string; wallet?: string },
+    now: number = Date.now(),
+  ): ChallengeRateLimitResult {
+    this.cleanup(now);
+    const ip = input.ip?.trim() || "unknown";
+    const sessionKey = input.wallet?.trim() || input.sessionId?.trim() || ip;
+
+    const ipResult = this.consume(this.ipBuckets, ip, this.ipLimit, this.ipWindowMs, now);
+    if (!ipResult.allowed) {
+      return { ...ipResult, reason: "ip" };
+    }
+
+    const sessionResult = this.consume(
+      this.sessionBuckets,
+      sessionKey,
+      this.sessionLimit,
+      this.sessionWindowMs,
+      now,
+    );
+    if (!sessionResult.allowed) {
+      return { ...sessionResult, reason: "session" };
+    }
+
+    return {
+      allowed: true,
+      retryAfterSeconds: 0,
+      limit: Math.min(ipResult.limit, sessionResult.limit),
+      remaining: Math.min(ipResult.remaining, sessionResult.remaining),
+    };
+  }
+
+  private consume(
+    buckets: Map<string, ChallengeBucket>,
+    key: string,
+    limit: number,
+    windowMs: number,
+    now: number,
+  ): ChallengeRateLimitResult {
+    let bucket = buckets.get(key);
+    if (!bucket || now >= bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      buckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    const allowed = bucket.count <= limit;
+    const retryAfterSeconds = allowed ? 0 : Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    return {
+      allowed,
+      retryAfterSeconds,
+      limit,
+      remaining: Math.max(0, limit - bucket.count),
+    };
+  }
+
+  private cleanup(now: number): void {
+    for (const [key, bucket] of this.ipBuckets) {
+      if (now >= bucket.resetAt) this.ipBuckets.delete(key);
+    }
+    for (const [key, bucket] of this.sessionBuckets) {
+      if (now >= bucket.resetAt) this.sessionBuckets.delete(key);
+    }
+  }
+
+  /** Visible for testing. */
+  public reset(): void {
+    this.ipBuckets.clear();
+    this.sessionBuckets.clear();
+  }
+}
+
+export const defaultChallengeRateLimiter = new ChallengeRateLimiter();
+
+/** Generates 16 cryptographically random bytes as hex (no Math.random fallback
+ * when a crypto source is available). */
+function generateNonceCore(): string {
+  const webCrypto = typeof globalThis !== "undefined" ? globalThis.crypto : undefined;
+  if (webCrypto && typeof webCrypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    webCrypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  if (webCrypto && typeof webCrypto.randomUUID === "function") {
+    return webCrypto.randomUUID().replace(/-/g, "");
+  }
+  // Last-resort environment without Web Crypto (old Node runtimes).
+  let out = "";
+  for (let i = 0; i < 32; i++) out += Math.floor(Math.random() * 16).toString(16);
+  return out;
+}
+
+/** Builds a nonce bound to the holder's public key when one is supplied. */
+export function buildWalletBoundNonce(wallet?: string): string {
+  const core = generateNonceCore();
+  return wallet ? `${core}:${wallet}` : core;
+}
+
 /**
  * Generates a cryptographically random, replay-protected wallet challenge.
  *
@@ -126,34 +277,27 @@ export function createWalletChallenge(
   const domain = options.domain ?? "stellarcred";
   const statement =
     options.statement ?? "Prove ownership of your Stellar wallet to access gated services.";
-  const ttlMs = options.ttlMs ?? 5 * 60 * 1000;
+  const rawTtl = options.ttlMs ?? DEFAULT_CHALLENGE_TTL_MS;
+  const ttlMs = Math.max(1_000, Math.min(rawTtl, MAX_CHALLENGE_TTL_MS));
   const issuedAt = Date.now();
   const expiresAt = issuedAt + ttlMs;
+  const wallet = options.wallet?.trim() || undefined;
 
-  // Generate 32 bytes (256 bits) of cryptographic entropy for nonce (#1087)
-  let nonce: string;
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  } else if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    nonce = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
-  } else {
-    nonce =
-      Math.random().toString(16).slice(2).padEnd(16, "a") +
-      Math.random().toString(16).slice(2).padEnd(16, "b") +
-      Math.random().toString(16).slice(2).padEnd(16, "c") +
-      Date.now().toString(16).padStart(16, "d");
-  }
+  // Cryptographic nonce, bound to the holder's public key when supplied.
+  const nonce = buildWalletBoundNonce(wallet);
 
-  const message = [
+  const messageLines = [
     `${domain} requests you sign this message to prove control of your Stellar account:`,
     "",
     `Statement: ${statement}`,
     `Nonce: ${nonce}`,
+  ];
+  if (wallet) messageLines.push(`Wallet: ${wallet}`);
+  messageLines.push(
     `Issued At: ${new Date(issuedAt).toISOString()}`,
     `Expires At: ${new Date(expiresAt).toISOString()}`,
-  ].join("\n");
+  );
+  const message = messageLines.join("\n");
 
   const challenge: WalletChallenge = {
     nonce,
@@ -162,6 +306,7 @@ export function createWalletChallenge(
     message,
     domain,
     statement,
+    ...(wallet ? { wallet } : {}),
   };
 
   void store.save(nonce, expiresAt);
@@ -248,7 +393,6 @@ export interface VerifyWalletClaimResult {
   error?: string;
 }
 
-
 /**
  * Verifies a wallet-signed challenge proving control of the address, then verifies
  * the specified credential claim on-chain, returning a single typed result.
@@ -303,6 +447,32 @@ export async function verifyWalletClaim(
       failureReason: "malformed_challenge",
       error: "Invalid or malformed challenge object.",
     };
+  }
+
+  // Wallet-bound challenges must be presented by the same holder key, and the
+  // nonce must still carry the binding suffix (prevents replay across keys).
+  const boundWallet = (challenge as WalletChallenge).wallet;
+  if (boundWallet !== undefined) {
+    if (boundWallet !== wallet) {
+      return {
+        ok: false,
+        wallet,
+        signatureValid: false,
+        claimValid: false,
+        failureReason: "invalid_wallet",
+        error: "Challenge was issued for a different wallet public key.",
+      };
+    }
+    if (!challenge.nonce.endsWith(`:${boundWallet}`)) {
+      return {
+        ok: false,
+        wallet,
+        signatureValid: false,
+        claimValid: false,
+        failureReason: "malformed_challenge",
+        error: "Challenge nonce is not bound to the claimed wallet public key.",
+      };
+    }
   }
 
   // 1. Replay protection: consume the challenge nonce
@@ -386,9 +556,7 @@ export async function verifyWalletClaim(
 
   if (!claimValid) {
     const failureReason =
-      claimStatus && claimStatus.status !== "verified"
-        ? claimStatus.status
-        : "not_verified";
+      claimStatus && claimStatus.status !== "verified" ? claimStatus.status : "not_verified";
     const detailMsg = claimStatus?.error ? ` (${claimStatus.error})` : "";
     return {
       ok: false,
@@ -410,5 +578,3 @@ export async function verifyWalletClaim(
     claimStatus,
   };
 }
-
-
