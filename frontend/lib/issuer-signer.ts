@@ -9,12 +9,9 @@ import {
   type CredentialType,
   type ClaimParams,
 } from "@stellarcred/issuer";
-import {
-  auditLogAppend,
-  auditLogBootstrap,
-  auditLogFilePath,
-  auditLogPersist,
-} from "./audit-log";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { env } from "./env";
+import { auditLogAppend, auditLogBootstrap, auditLogFilePath, auditLogPersist } from "./audit-log";
 import { logger, stripSensitiveFields } from "./logger";
 import { resolveSigningKey } from "./secrets-vault";
 import { demoIssuerPrivateKeyHex } from "./issuer-service";
@@ -33,9 +30,17 @@ export interface SignParams {
 export class IssuerSigner {
   private client: IssuerClient;
 
-  constructor(privateKeyHex: string) {
-    if (!/^[0-9a-fA-F]{64}$/.test(privateKeyHex)) {
-      throw new Error("IssuerSigner requires a 64-character hex secp256k1 private key.");
+  constructor(privateKeyHex?: string) {
+    const key =
+      privateKeyHex ||
+      env.ISSUER_PRIVATE_KEY ||
+      Buffer.from(sha256(new TextEncoder().encode("stellarcred-demo-issuer"))).toString("hex");
+
+    if (!privateKeyHex && !env.ISSUER_PRIVATE_KEY) {
+      logger.warn(
+        stripSensitiveFields({ event: "demo_issuer_key_active" }),
+        "USING PUBLIC DEMO ISSUER KEY — not for production. Set ISSUER_PRIVATE_KEY to use a real issuer key.",
+      );
     }
     this.client = new IssuerClient({ privateKey: privateKeyHex });
   }
