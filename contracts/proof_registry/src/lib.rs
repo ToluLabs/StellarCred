@@ -51,6 +51,12 @@ use soroban_sdk::{
     symbol_short, Address, Bytes, BytesN, Env, Map, Symbol, Val, Vec,
 };
 
+pub mod storage_keys;
+pub use storage_keys::{
+    derive_namespaced_key, BillingKey, DomainKey, NamespacedKey, RevocationKey, SchemaKey,
+    StorageDomain, VerifierKey,
+};
+
 // ── Contract versioning ──────────────────────────────────────────────────────
 // Semantic version: MAJOR.MINOR.PATCH
 // Increment MAJOR on breaking changes (new entry points, changed ABI)
@@ -1449,6 +1455,264 @@ impl ProofRegistry {
 
         // Future: Add ProofRecord transformation logic here if structure changes
         // For now, this serves as a checkpoint for audit trail
+    }
+
+    // ── Partner fee tiering & rebate hooks (#1021) ───────────────────────────
+
+    /// Admin-only: configure protocol partner fee tiers and epoch window (#1021).
+    ///
+    /// Tiers must be sorted strictly ascending by `min_volume`, contain at most
+    /// `MAX_FEE_TIERS` entries, and keep `discount_bps <= 10_000`.
+    #[allow(deprecated)]
+    pub fn configure_fee_tiers(
+        env: Env,
+        base_fee: i128,
+        epoch_duration_secs: u64,
+        tiers: Vec<FeeTier>,
+    ) {
+        let admin = Self::require_role(&env, &symbol_short!("admin"));
+
+        if base_fee < 0 || epoch_duration_secs == 0 || tiers.len() > MAX_FEE_TIERS {
+            panic_with_error!(&env, Error::InvalidFeeConfig);
+        }
+
+        let mut prev_min: Option<u64> = None;
+        for tier in tiers.iter() {
+            if tier.discount_bps > MAX_DISCOUNT_BPS {
+                panic_with_error!(&env, Error::InvalidFeeConfig);
+            }
+            if let Some(prev) = prev_min {
+                if tier.min_volume <= prev {
+                    panic_with_error!(&env, Error::InvalidFeeConfig);
+                }
+            }
+            prev_min = Some(tier.min_volume);
+        }
+
+        let tier_count = tiers.len();
+        let config = FeeConfig {
+            base_fee,
+            epoch_duration_secs,
+            tiers,
+        };
+        let key = DataKey::Domain(DomainKey::Billing(BillingKey::FeeConfig));
+        env.storage().instance().set(&key, &config);
+
+        env.events().publish(
+            (symbol_short!("proof_reg"), symbol_short!("fee_cfg")),
+            EventFeeConfigUpdated {
+                admin,
+                base_fee,
+                epoch_duration_secs,
+                tier_count,
+            },
+        );
+    }
+
+    /// Public view: returns the current partner fee tier configuration, if set (#1021).
+    pub fn get_fee_config(env: Env) -> Option<FeeConfig> {
+        let key = DataKey::Domain(DomainKey::Billing(BillingKey::FeeConfig));
+        env.storage().instance().get(&key)
+    }
+
+    /// Public view: calculates the fee and rebate quote for `partner` performing
+    /// `verification_count` verifications in the current epoch (#1021).
+    pub fn calculate_partner_fee(env: Env, partner: Address, verification_count: u64) -> FeeQuote {
+        Self::compute_fee_quote(&env, &partner, verification_count)
+    }
+
+    /// Records `count` protocol verifications for `partner`, applying the active
+    /// epoch's fee tier and accruing any earned rebate (#1021).
+    #[allow(deprecated)]
+    pub fn record_partner_verification(env: Env, partner: Address, count: u64) -> FeeQuote {
+        partner.require_auth();
+        Self::ensure_not_paused(&env);
+
+        if count == 0 {
+            panic_with_error!(&env, Error::InvalidFeeConfig);
+        }
+
+        let quote = Self::compute_fee_quote(&env, &partner, count);
+        let vol_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerVolume(
+            partner.clone(),
+        )));
+
+        let mut volume = Self::load_partner_volume(&env, &partner, quote.epoch);
+        volume.verification_count = volume.verification_count.saturating_add(count);
+        volume.total_fees_charged = volume
+            .total_fees_charged
+            .checked_add(quote.net_fee)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidFeeConfig));
+        volume.total_rebates_accrued = volume
+            .total_rebates_accrued
+            .checked_add(quote.rebate_amount)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidFeeConfig));
+
+        env.storage().persistent().set(&vol_key, &volume);
+        env.storage()
+            .persistent()
+            .extend_ttl(&vol_key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+
+        if quote.rebate_amount > 0 {
+            let rebate_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerRebate(
+                partner.clone(),
+                quote.epoch,
+            )));
+            let existing: i128 = env.storage().persistent().get(&rebate_key).unwrap_or(0);
+            let updated = existing
+                .checked_add(quote.rebate_amount)
+                .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidFeeConfig));
+            env.storage().persistent().set(&rebate_key, &updated);
+            env.storage()
+                .persistent()
+                .extend_ttl(&rebate_key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+        }
+
+        env.events().publish(
+            (
+                symbol_short!("proof_reg"),
+                symbol_short!("fee_rec"),
+                partner.clone(),
+            ),
+            EventPartnerVerificationRecorded {
+                partner,
+                epoch: quote.epoch,
+                volume: volume.verification_count,
+                net_fee: quote.net_fee,
+                rebate_amount: quote.rebate_amount,
+                discount_bps: quote.discount_bps,
+            },
+        );
+
+        quote
+    }
+
+    /// Public view: returns `partner`'s verification volume and fee totals for
+    /// the active epoch (#1021).
+    pub fn get_partner_volume(env: Env, partner: Address) -> PartnerVolume {
+        let Some(cfg) = Self::get_fee_config(env.clone()) else {
+            return PartnerVolume {
+                epoch: 0,
+                verification_count: 0,
+                total_fees_charged: 0,
+                total_rebates_accrued: 0,
+            };
+        };
+        let current_epoch = env.ledger().timestamp() / cfg.epoch_duration_secs;
+        Self::load_partner_volume(&env, &partner, current_epoch)
+    }
+
+    /// Public view: returns the unclaimed rebate balance accrued by `partner`
+    /// in `epoch` (#1021).
+    pub fn get_claimable_rebate(env: Env, partner: Address, epoch: u64) -> i128 {
+        let rebate_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerRebate(
+            partner, epoch,
+        )));
+        env.storage().persistent().get(&rebate_key).unwrap_or(0)
+    }
+
+    /// Claims and zeroes out `partner`'s accrued rebate balance for `epoch` (#1021).
+    #[allow(deprecated)]
+    pub fn claim_partner_rebate(env: Env, partner: Address, epoch: u64) -> i128 {
+        partner.require_auth();
+        let rebate_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerRebate(
+            partner.clone(),
+            epoch,
+        )));
+        let amount: i128 = env.storage().persistent().get(&rebate_key).unwrap_or(0);
+        if amount > 0 {
+            env.storage().persistent().remove(&rebate_key);
+            env.events().publish(
+                (
+                    symbol_short!("proof_reg"),
+                    symbol_short!("rebate"),
+                    partner.clone(),
+                ),
+                EventRebateClaimed {
+                    partner,
+                    epoch,
+                    amount,
+                },
+            );
+        }
+        amount
+    }
+
+    // ── Domain-separated storage key derivation (#1022) ──────────────────────
+
+    /// Public view: deterministically derives a collision-resistant,
+    /// domain-separated storage key for nested credential registries (#1022).
+    pub fn derive_storage_key(
+        env: Env,
+        domain: StorageDomain,
+        namespace: Bytes,
+        raw_id: Bytes,
+    ) -> NamespacedKey {
+        derive_namespaced_key(&env, domain, &namespace, &raw_id)
+    }
+
+    fn load_partner_volume(env: &Env, partner: &Address, current_epoch: u64) -> PartnerVolume {
+        let vol_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerVolume(
+            partner.clone(),
+        )));
+        match env.storage().persistent().get::<_, PartnerVolume>(&vol_key) {
+            Some(vol) if vol.epoch == current_epoch => vol,
+            _ => PartnerVolume {
+                epoch: current_epoch,
+                verification_count: 0,
+                total_fees_charged: 0,
+                total_rebates_accrued: 0,
+            },
+        }
+    }
+
+    fn compute_fee_quote(env: &Env, partner: &Address, verification_count: u64) -> FeeQuote {
+        let Some(cfg) = Self::get_fee_config(env.clone()) else {
+            return FeeQuote {
+                base_fee: 0,
+                discount_bps: 0,
+                rebate_amount: 0,
+                net_fee: 0,
+                tier_index: 0,
+                epoch: 0,
+                epoch_volume: 0,
+            };
+        };
+
+        let current_epoch = env.ledger().timestamp() / cfg.epoch_duration_secs;
+        let current_vol = Self::load_partner_volume(env, partner, current_epoch);
+        let projected_volume = current_vol
+            .verification_count
+            .saturating_add(verification_count);
+
+        let mut discount_bps: u32 = 0;
+        let mut tier_index: u32 = 0;
+        for (idx, tier) in cfg.tiers.iter().enumerate() {
+            if projected_volume >= tier.min_volume {
+                discount_bps = tier.discount_bps;
+                tier_index = idx as u32;
+            }
+        }
+
+        let total_base = cfg
+            .base_fee
+            .checked_mul(i128::from(verification_count))
+            .unwrap_or_else(|| panic_with_error!(env, Error::InvalidFeeConfig));
+        let rebate_amount = total_base
+            .checked_mul(i128::from(discount_bps))
+            .unwrap_or_else(|| panic_with_error!(env, Error::InvalidFeeConfig))
+            / i128::from(MAX_DISCOUNT_BPS);
+        let net_fee = total_base - rebate_amount;
+
+        FeeQuote {
+            base_fee: total_base,
+            discount_bps,
+            rebate_amount,
+            net_fee,
+            tier_index,
+            epoch: current_epoch,
+            epoch_volume: projected_volume,
+        }
     }
 
     fn validate_expiry(env: &Env, expiry: u64) {

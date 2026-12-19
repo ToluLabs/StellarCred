@@ -804,6 +804,86 @@ fn last_migration_timestamp(env) -> u64
 - **Panics:** never.
 - **Events:** none.
 
+### `configure_fee_tiers`
+
+Configures protocol partner verification fee tiers and the epoch window length (#1021).
+
+- **Audience:** Admin / Governance
+- **Auth:** `admin` role (`require_role("admin")`).
+- **Stability:** Operational
+- **Panics:** `RoleNotHeld` (13), `InvalidFeeConfig` (17) if `base_fee < 0`, `epoch_duration_secs == 0`, `tiers.len() > 16`, any `discount_bps > 10_000`, or `min_volume` thresholds are not strictly ascending.
+- **Events:** `("proof_reg", "fee_cfg")` → `EventFeeConfigUpdated`.
+
+### `get_fee_config`
+
+Returns the active protocol fee tier configuration, or `None` if unconfigured (#1021).
+
+- **Audience:** Integrator / Admin
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
+### `calculate_partner_fee`
+
+Computes a fee and rebate quote for `partner` performing `verification_count` verifications in the active epoch (#1021).
+
+- **Audience:** Integrator
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** `InvalidFeeConfig` (17) on arithmetic overflow.
+- **Events:** none.
+
+### `record_partner_verification`
+
+Records `count` protocol verifications for `partner` in the active epoch, updates cumulative partner volume, and accrues any earned rebate (#1021).
+
+- **Audience:** Integrator
+- **Auth:** `partner.require_auth()`.
+- **Stability:** Operational
+- **Panics:** `SubmissionsPaused` (11), `InvalidFeeConfig` (17) if `count == 0` or on arithmetic overflow.
+- **Events:** `("proof_reg", "fee_rec", partner)` → `EventPartnerVerificationRecorded`.
+
+### `get_partner_volume`
+
+Returns `partner`'s cumulative verification count, fees charged, and rebates accrued for the current epoch (#1021).
+
+- **Audience:** Integrator
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
+### `get_claimable_rebate`
+
+Returns the unclaimed rebate balance accrued by `partner` for `epoch` (#1021).
+
+- **Audience:** Integrator
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
+### `claim_partner_rebate`
+
+Claims and zeroes out `partner`'s unclaimed rebate balance for `epoch` (#1021).
+
+- **Audience:** Integrator
+- **Auth:** `partner.require_auth()`.
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** `("proof_reg", "rebate", partner)` → `EventRebateClaimed` (when claimed amount > 0).
+
+### `derive_storage_key`
+
+Deterministically derives a collision-resistant, domain-separated storage key (`NamespacedKey`) for nested credential registries using explicit 4-byte domain prefixes and length-prefixed SHA-256 hashing (#1022).
+
+- **Audience:** Integrator / Indexer
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
 ## 8. Stable integration surface vs operation surface
 
 **Build on these — treat as ABI-frozen:**
@@ -839,6 +919,9 @@ introspection views in §7.
 | `("proof_reg", "adm_canc")` | unit | `cancel_admin_proposal` |
 | `("proof_reg", "dlg_grant", credential_type)` | `EventVerificationGranted { holder, verifier, expiry }` | `grant_verification` |
 | `("proof_reg", "dlg_revok", credential_type)` | `EventVerificationRevoked { holder, verifier }` | `revoke_verification` |
+| `("proof_reg", "fee_cfg")` | `EventFeeConfigUpdated { admin, base_fee, epoch_duration_secs, tier_count }` | `configure_fee_tiers` |
+| `("proof_reg", "fee_rec", partner)` | `EventPartnerVerificationRecorded { partner, epoch, volume, net_fee, rebate_amount, discount_bps }` | `record_partner_verification` |
+| `("proof_reg", "rebate", partner)` | `EventRebateClaimed { partner, epoch, amount }` | `claim_partner_rebate` |
 
 Full payload/field documentation: [EVENTS.md](EVENTS.md).
 
