@@ -67,6 +67,8 @@ Contract ID Env: `NEXT_PUBLIC_ISSUER_REGISTRY_ID`
 | 11 | KeyAlreadyCurrent | lifecycle | No | rotate_issuer_key was asked to install the key that is already active. | Provide a new public key distinct from the current key. |
 | 12 | KeyChangeRequiresRotation | lifecycle | No | register_issuer attempted to change the pubkey of an existing issuer. | Use rotate_issuer_key so existing credentials remain verifiable within their validity window. |
 | 13 | NoPendingAdmin | lifecycle | No | accept_admin was called with no pending admin proposal. | Admin must call propose_admin before accept_admin can succeed. |
+| 14 | NoPendingTrustUpdate | lifecycle | No | approve_trust_update, cancel_trust_update, or reject_trust_update was called with no pending trust update proposal. | An admin must call propose_trust_update before approving, cancelling, or rejecting a trust update. |
+| 15 | SelfApprovalForbidden | authorization | No | approve_trust_update was called by the same admin who created the pending proposal. | A different admin address must approve the pending trust update. |
 
 ---
 

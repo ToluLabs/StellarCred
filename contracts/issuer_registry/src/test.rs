@@ -5,7 +5,7 @@ use soroban_sdk::{
     testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
     vec, Address, Bytes, BytesN, Env, IntoVal, Symbol,
 };
-use test_support::{deploy_issuer_registry, IssuerRegistryClient};
+use test_support::{deploy_issuer_registry, IssuerRegistryClient, TrustAction};
 
 // Deployment lives in the shared `test_support` harness; this suite is about
 // issuer records and roles, so the rest of each test is the scenario itself.
@@ -1644,12 +1644,11 @@ fn prop_retired_key_is_valid_only_within_its_window() {
 fn propose_trust_update_by_non_admin_panics() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
     let issuer = Address::generate(&env);
-    let pubkey = BytesN::<64>::random(&env);
 
-    let res = h.registry.mock_auths(&[]).try_propose_trust_update(
-        &TrustAction::RevokeIssuer { issuer_id: issuer },
+    let res = client.mock_auths(&[]).try_propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
         &String::from_str(&env, "attempted by non-admin"),
     );
     assert!(res.is_err());
@@ -1659,9 +1658,9 @@ fn propose_trust_update_by_non_admin_panics() {
 fn approve_trust_update_without_pending_panics() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
 
-    let res = h.registry.try_approve_trust_update();
+    let res = client.try_approve_trust_update();
     assert!(res.is_err());
 }
 
@@ -1669,72 +1668,67 @@ fn approve_trust_update_without_pending_panics() {
 fn propose_then_approve_executes_underlying_action() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
     let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    client.register_issuer(&issuer, &pubkey, &vec![&env, symbol_short!("kyc")]);
 
     // Proposal alone does not mutate state.
-    h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer.clone() },
-        String::from_str(&env, "routine cleanup"),
+    client.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer.clone()),
+        &String::from_str(&env, "routine cleanup"),
     );
-    assert!(h.registry.pending_trust_update().is_some());
+    assert!(client.pending_trust_update().is_some());
+    assert!(client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
 
-    // Approve from a *different* admin address.
+    // Delegate admin role to a second admin so approver != proposer.
     let other_admin = Address::generate(&env);
-    h.registry
-        .mock_auths(&[MockAuth {
-            address: &other_admin,
-            invoke: &MockAuthInvoke {
-                contract: &h.registry.address,
-                fn_name: "approve_trust_update",
-                args: ().into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .try_approve_trust_update()
-        .unwrap();
+    client.grant_role(&symbol_short!("admin"), &other_admin);
 
-    assert!(h.registry.pending_trust_update().is_none());
+    client.approve_trust_update();
+
+    assert!(client.pending_trust_update().is_none());
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
 }
 
 #[test]
 fn self_approval_is_forbidden() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
     let issuer = Address::generate(&env);
 
-    h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
-        String::from_str(&env, "self-approval attempt"),
+    client.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "self-approval attempt"),
     );
 
     // Same admin (the proposer) tries to approve.
-    let res = h.registry.try_approve_trust_update();
+    let res = client.try_approve_trust_update();
     assert!(res.is_err());
 
     // Proposal still pending.
-    assert!(h.registry.pending_trust_update().is_some());
+    assert!(client.pending_trust_update().is_some());
 }
 
 #[test]
 fn cancel_trust_update_clears_pending() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
     let issuer = Address::generate(&env);
 
-    h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
-        String::from_str(&env, "will be cancelled"),
+    client.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "will be cancelled"),
     );
-    assert!(h.registry.pending_trust_update().is_some());
+    assert!(client.pending_trust_update().is_some());
 
-    h.registry.cancel_trust_update();
-    assert!(h.registry.pending_trust_update().is_none());
+    client.cancel_trust_update();
+    assert!(client.pending_trust_update().is_none());
 
     // Approve after cancel must fail.
-    let res = h.registry.try_approve_trust_update();
+    let res = client.try_approve_trust_update();
     assert!(res.is_err());
 }
 
@@ -1742,64 +1736,56 @@ fn cancel_trust_update_clears_pending() {
 fn reject_trust_update_clears_pending() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
     let issuer = Address::generate(&env);
 
-    h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
-        String::from_str(&env, "will be rejected"),
+    client.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "will be rejected"),
     );
 
-    h.registry.reject_trust_update(String::from_str(&env, "not authorised"));
-    assert!(h.registry.pending_trust_update().is_none());
+    client.reject_trust_update(&String::from_str(&env, "not authorised"));
+    assert!(client.pending_trust_update().is_none());
 }
 
 #[test]
 fn propose_trust_update_overwrites_pending() {
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
     let issuer_a = Address::generate(&env);
     let issuer_b = Address::generate(&env);
 
-    h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer_a },
-        String::from_str(&env, "first"),
+    client.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer_a),
+        &String::from_str(&env, "first"),
     );
-    h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer_b },
-        String::from_str(&env, "second overwrites first"),
+    client.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer_b),
+        &String::from_str(&env, "second overwrites first"),
     );
 
     // Only the second is pending.
-    let pending = h.registry.pending_trust_update().unwrap();
+    let pending = client.pending_trust_update().unwrap();
     assert_eq!(pending.rationale, String::from_str(&env, "second overwrites first"));
 }
 
 #[test]
 fn revoke_issuer_key_bypasses_proposal_queue() {
-    // Break-glass semantics: `revoke_issuer_key` remains callable directly
-    // by an admin with no pending proposal, exactly as documented in
-    // docs/contract-signer-rotation-runbook.md. This test guards that
-    // property from #901's changes.
     let env = Env::default();
     env.mock_all_auths();
-    let h = deploy(&env);
+    let (_admin, client) = deploy_issuer_registry(&env);
     let issuer = Address::generate(&env);
-    let pubkey = BytesN::<64>::random(&env);
+    let pubkey = BytesN::from_array(&env, &[9u8; 64]);
 
-    h.registry.register_issuer(
-        &issuer,
-        &pubkey,
-        &Vec::from_array(&env, [symbol_short!("kyc")]),
-    );
+    client.register_issuer(&issuer, &pubkey, &vec![&env, symbol_short!("kyc")]);
 
     // No proposal exists.
-    assert!(h.registry.pending_trust_update().is_none());
+    assert!(client.pending_trust_update().is_none());
 
     // Break-glass revocation fires directly.
-    h.registry.revoke_issuer_key(&issuer, &pubkey);
+    client.revoke_issuer_key(&issuer, &pubkey);
 
     // And no proposal was created as a side effect.
-    assert!(h.registry.pending_trust_update().is_none());
+    assert!(client.pending_trust_update().is_none());
 }

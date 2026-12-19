@@ -54,7 +54,7 @@ use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env, Symbol, 
 // harness hands back lets every suite speak one client vocabulary.
 pub use credential_verifier::CredentialVerifierClient;
 pub use gated_pool::GatedPoolClient;
-pub use issuer_registry::IssuerRegistryClient;
+pub use issuer_registry::{IssuerRegistryClient, TrustAction};
 pub use proof_registry::ProofRegistryClient;
 
 /// Include a raw artifact from `fixtures/<circuit>/<part>`.
