@@ -30,7 +30,26 @@ use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, crypto::bn254::Bn254G1Affine,
     panic_with_error, symbol_short, Address, Bytes, BytesN, Env, Map, Symbol, Vec,
 };
-use ultrahonk_soroban_verifier::{utils::load_proof, UltraHonkVerifier, PROOF_BYTES};
+use ultrahonk_soroban_verifier::{
+    types::PAIRING_POINTS_SIZE, utils::load_proof, UltraHonkVerifier, PROOF_BYTES,
+};
+
+/// Byte length of a single serialized BN254 scalar public input (big-endian).
+const PUBLIC_INPUT_FIELD_BYTES: u32 = 32;
+/// Maximum number of public-input field elements accepted on-chain (#1018).
+/// Comfortably above every circuit (including aggregate proofs) while bounding
+/// host reads and preventing DoS from oversized attacker-supplied blobs.
+const MAX_PUBLIC_INPUT_FIELDS: u32 = 1024;
+/// Maximum byte length of `public_inputs` accepted by `verify_proof`.
+const MAX_PUBLIC_INPUT_BYTES: u32 = MAX_PUBLIC_INPUT_FIELDS * PUBLIC_INPUT_FIELD_BYTES;
+
+/// BN254 scalar-field modulus `r`, big-endian. Every serialized 32-byte public
+/// input must be strictly below `r` so it represents a canonical scalar in `Fr`
+/// before reaching the verifier's scalar arithmetic routines (#1018).
+const BN254_FR_MODULUS_BE: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x01,
+];
 
 /// Byte length of the VK header (four big-endian `u64`s) that precedes the
 /// G1 commitments.
@@ -109,6 +128,52 @@ fn proof_points_on_curve(env: &Env, proof: &Bytes) -> bool {
     true
 }
 
+/// True when `public_inputs` is 32-byte aligned and within the maximum byte
+/// ceiling (#1018).
+fn public_inputs_len_within_bounds(public_inputs: &Bytes) -> bool {
+    let len = public_inputs.len();
+    len <= MAX_PUBLIC_INPUT_BYTES && len.is_multiple_of(PUBLIC_INPUT_FIELD_BYTES)
+}
+
+/// True when a 32-byte big-endian buffer encodes a canonical BN254 scalar
+/// (`0 <= x < r`) (#1018).
+fn scalar_bytes_canonical(bytes: &[u8; 32]) -> bool {
+    bytes[..] < BN254_FR_MODULUS_BE[..]
+}
+
+/// True when `public_inputs` satisfies strict byte bounds, matches the exact
+/// field count expected by the VK (excluding the 16 pairing-point fields
+/// embedded in the proof), and every 32-byte element is strictly less than the
+/// BN254 scalar field modulus `r` (#1018).
+///
+/// Running this check before `verifier.verify` prevents non-canonical scalar
+/// aliasing, deserialization panics, and wasted BN254 arithmetic on malformed
+/// inputs.
+fn public_inputs_valid_for_vk(public_inputs: &Bytes, vk_public_inputs_size: u64) -> bool {
+    if !public_inputs_len_within_bounds(public_inputs) {
+        return false;
+    }
+    let Some(expected_fields) = vk_public_inputs_size.checked_sub(PAIRING_POINTS_SIZE as u64)
+    else {
+        return false;
+    };
+    let num_fields = public_inputs.len() / PUBLIC_INPUT_FIELD_BYTES;
+    if u64::from(num_fields) != expected_fields {
+        return false;
+    }
+    for i in 0..num_fields {
+        let start = i * PUBLIC_INPUT_FIELD_BYTES;
+        let mut buf = [0u8; PUBLIC_INPUT_FIELD_BYTES as usize];
+        public_inputs
+            .slice(start..start + PUBLIC_INPUT_FIELD_BYTES)
+            .copy_into_slice(&mut buf);
+        if !scalar_bytes_canonical(&buf) {
+            return false;
+        }
+    }
+    true
+}
+
 // ── Event types ──────────────────────────────────────────────────────────────
 // Topics follow the convention: (contract, action, credential_type).
 // `contract` is always `symbol_short!("cred_ver")` for CredentialVerifier events.
@@ -146,66 +211,14 @@ pub struct EventContractUpgraded {
     pub upgraded_at: u64,
 }
 
-/// Payload emitted when a verification key update is proposed (#1011).
-/// Topics: ("cred_ver", "vk_prop", credential_type)
+/// Individual proof representation for batch verification (#1015).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkProposed {
-    pub proposer: Address,
-    pub version: u32,
-    pub proposed_at: u64,
-}
-
-/// Payload emitted when a verification key update proposal receives an approval (#1011).
-/// Topics: ("cred_ver", "vk_appr", credential_type)
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkApproved {
-    pub approver: Address,
-    pub version: u32,
-    pub approvals_count: u32,
-    pub threshold: u32,
-}
-
-/// Payload emitted when a pending verification key update proposal is cancelled (#1011).
-/// Topics: ("cred_ver", "vk_canc", credential_type)
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkCancelled {
-    pub caller: Address,
-    pub version: u32,
-}
-
-/// Payload emitted when the verification key timelock/multisig configuration is updated (#1011).
-/// Topics: ("cred_ver", "tl_cfg")
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkTimelockConfigured {
-    pub admin: Address,
-    pub threshold: u32,
-    pub delay_seconds: u64,
-}
-
-/// Multi-signature and timelock configuration for verification key updates (#1011).
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VkTimelockConfig {
-    pub signers: Vec<Address>,
-    pub threshold: u32,
-    pub delay_seconds: u64,
-}
-
-/// A pending verification key update proposal (#1011).
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VkProposal {
+pub struct ProofItem {
     pub credential_type: Symbol,
-    pub version: u32,
-    pub vk: Bytes,
-    pub proposed_by: Address,
-    pub proposed_at: u64,
-    pub approvals: Vec<Address>,
-    pub approved_at: u64,
+    pub proof: Bytes,
+    pub public_inputs: Bytes,
+    pub vk_version: Option<u32>,
 }
 
 // Verifier (root-admin) rotation phase events. Topics carry the rotation id so
@@ -587,8 +600,10 @@ impl CredentialVerifier {
         public_inputs: Bytes,
         vk_version: Option<u32>,
     ) -> bool {
-        // Proofs are fixed-length; reject early before touching the verifier.
-        if proof.len() as usize != PROOF_BYTES {
+        // Proofs are fixed-length and public inputs must be 32-byte aligned and
+        // within the configured byte ceiling; reject early before touching the
+        // verifier (#1018).
+        if proof.len() as usize != PROOF_BYTES || !public_inputs_len_within_bounds(&public_inputs) {
             return false;
         }
 
@@ -639,7 +654,8 @@ impl CredentialVerifier {
 
         match UltraHonkVerifier::new(&env, &vk) {
             Ok(verifier) => {
-                proof_points_on_curve(&env, &proof)
+                public_inputs_valid_for_vk(&public_inputs, verifier.get_vk().public_inputs_size)
+                    && proof_points_on_curve(&env, &proof)
                     && verifier.verify(&env, &proof, &public_inputs).is_ok()
             }
             Err(_) => false,
@@ -1238,6 +1254,44 @@ impl CredentialVerifier {
             .instance()
             .get(&DataKey::LastUpgradeTimestamp)
             .unwrap_or(0)
+    }
+
+    /// Batch-verify multiple credential proofs in a single atomic transaction (#1015).
+    /// Executes validation while isolating individual proof failure status.
+    pub fn batch_verify(env: Env, items: soroban_sdk::Vec<ProofItem>) -> soroban_sdk::Vec<bool> {
+        let mut results = soroban_sdk::Vec::new(&env);
+        for item in items.iter() {
+            let res = Self::verify_proof(
+                env.clone(),
+                item.credential_type,
+                item.proof,
+                item.public_inputs,
+                item.vk_version,
+            );
+            results.push_back(res);
+        }
+        results
+    }
+
+    /// Returns the active storage schema version (#1016).
+    pub fn storage_schema_version(env: Env) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&symbol_short!("schema_v"))
+            .unwrap_or(1)
+    }
+
+    /// Migration guard for upgrading storage to state schema v2 (#1016).
+    pub fn migrate_storage_v2(env: Env) -> u32 {
+        Self::require_role(&env, &symbol_short!("admin"));
+        let current = Self::storage_schema_version(env.clone());
+        if current >= 2 {
+            return current;
+        }
+        env.storage()
+            .persistent()
+            .set(&symbol_short!("schema_v"), &2u32);
+        2
     }
 }
 

@@ -139,11 +139,19 @@
         },
         "17": {
           "code": 17,
-          "name": "InvalidFeeConfig",
+          "name": "WeakNonceEntropy",
           "category": "validation",
           "retryable": false,
-          "description": "Fee tier configuration or partner verification volume parameter is invalid.",
-          "retryGuidance": "Provide non-negative base fee, positive epoch duration, strictly ascending volume tiers with discount_bps <= 10000, and positive verification counts."
+          "description": "The presentation nonce does not meet minimum 256-bit cryptographic entropy requirements.",
+          "retryGuidance": "Generate a fresh cryptographically random 32-byte (256-bit) nonce using a CSPRNG before retrying."
+        },
+        "18": {
+          "code": 18,
+          "name": "NonceAlreadyUsed",
+          "category": "validation",
+          "retryable": false,
+          "description": "The presentation nonce has already been consumed for this verification session context.",
+          "retryGuidance": "Replaying a previously used presentation nonce is rejected. Request a new session challenge and nonce."
         }
       }
     },

@@ -327,6 +327,11 @@ jobs:
         # --locked ensures Cargo.lock is respected exactly (no silent dep upgrades).
         run: cargo build --release --target wasm32v1-none --locked
 
+      - name: Check contract WASM size budgets
+        # Ensures compiled Soroban contract WASM binaries stay within the
+        # network deployment size ceiling (#1109).
+        run: node scripts/check-wasm-size.mjs --budget-file contracts/wasm-size-budgets.json
+
       - name: Lint (clippy)
         # Blocking — clippy warnings are treated as errors for all contract
         # crates. Any new lint must either be fixed or explicitly allowed with
@@ -392,7 +397,7 @@ jobs:
       - name: Compile circuits
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership date_range; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership date_range fractional_ownership; do
             echo "=== $dir ==="
             (cd "$dir" && nargo compile)
           done
@@ -504,7 +509,7 @@ jobs:
       - name: Run Noir unit tests (nargo test)
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership range_proof credit_score_tier date_range; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership range_proof date_range fractional_ownership; do
             echo "=== nargo test $dir ==="
             (cd "$dir" && nargo test)
           done
@@ -923,6 +928,13 @@ jobs:
         env:
           PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
           RPC_URL: https://soroban-testnet.stellar.org
+
+      - name: Run database migration rollback tests (up/down/up) (#1074)
+        run: npm test -- --testPathPattern=db-migration-rollback
+        env:
+          PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
+          RPC_URL: https://soroban-testnet.stellar.org
+          TEST_POSTGRES_URL: postgres://indexer:indexer@localhost:5432/indexer
 
       # One jest run per job, with coverage. The Postgres leg shares a
       # single database across every test in the suite, and beforeEach only

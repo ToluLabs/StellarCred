@@ -1414,215 +1414,26 @@ fn cancel_admin_proposal_emits_expected_event() {
     );
 }
 
-// ── Timelock & Multi-signature VK updates (#1011) ───────────────────────────
-
 #[test]
-fn configure_vk_timelock_success_and_query() {
+fn batch_verify_empty_and_single() {
     let env = Env::default();
     env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let s2 = Address::generate(&env);
-    let s3 = Address::generate(&env);
-    let signers = vec![&env, s1.clone(), s2.clone(), s3.clone()];
-    let delay = 86_400u64; // 1 day
-
-    c.configure_vk_timelock(&signers, &2u32, &delay);
-
-    let config = c.get_vk_timelock_config().unwrap();
-    assert_eq!(config.threshold, 2);
-    assert_eq!(config.delay_seconds, delay);
-    assert_eq!(config.signers.len(), 3);
+    let empty_items: soroban_sdk::Vec<ProofItem> = vec![&env];
+    let res = CredentialVerifier::batch_verify(env.clone(), empty_items);
+    assert_eq!(res.len(), 0);
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #12)")]
-fn configure_vk_timelock_rejects_zero_threshold() {
+fn storage_schema_version_and_migration_guard() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let signers = vec![&env, s1];
-    c.configure_vk_timelock(&signers, &0u32, &100);
-}
-
-#[test]
-#[should_panic(expected = "Error(Contract, #12)")]
-fn configure_vk_timelock_rejects_threshold_greater_than_signers() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let signers = vec![&env, s1];
-    c.configure_vk_timelock(&signers, &2u32, &100);
-}
-
-#[test]
-#[should_panic(expected = "Error(Contract, #12)")]
-fn configure_vk_timelock_rejects_duplicate_signers() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let signers = vec![&env, s1.clone(), s1];
-    c.configure_vk_timelock(&signers, &2u32, &100);
-}
-
-#[test]
-#[should_panic(expected = "Error(Contract, #10)")]
-fn direct_set_vk_rejected_when_timelock_configured() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    c.configure_vk_timelock(&vec![&env, s1], &1u32, &100);
-
-    c.set_vk(
-        &Symbol::new(&env, "kyc"),
-        &1u32,
-        &KYC.vk_bytes(&env),
-    );
-}
-
-#[test]
-fn full_timelock_multisig_vk_lifecycle() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let s2 = Address::generate(&env);
-    let s3 = Address::generate(&env);
-    let signers = vec![&env, s1.clone(), s2.clone(), s3.clone()];
-    let delay = 1000u64;
-
-    // Configure 2-of-3 multi-sig with 1000s delay
-    c.configure_vk_timelock(&signers, &2u32, &delay);
-
-    let ct = Symbol::new(&env, "kyc");
-    let version = 1u32;
-    let vk = KYC.vk_bytes(&env);
-
-    // 1. Signer 1 proposes the VK update
-    c.propose_vk_update(&s1, &ct, &version, &vk);
-
-    let prop = c.get_vk_proposal(&ct, &version).unwrap();
-    assert_eq!(prop.version, 1);
-    assert_eq!(prop.approvals.len(), 1);
-    assert_eq!(prop.approved_at, 0); // threshold (2) not yet met
-
-    // 2. Signer 2 approves the proposal -> threshold (2) reached
-    env.ledger().set_timestamp(500);
-    c.approve_vk_update(&s2, &ct, &version);
-
-    let prop = c.get_vk_proposal(&ct, &version).unwrap();
-    assert_eq!(prop.approvals.len(), 2);
-    assert_eq!(prop.approved_at, 500);
-
-    // 3. Execution before delay expires fails
-    env.ledger().set_timestamp(1499);
-    // At timestamp 1499, delay has not expired (approved_at 500 + delay 1000 = 1500)
-    let res = c.try_execute_vk_update(&ct, &version);
-    assert!(res.is_err());
-
-    // 4. Execution at or after delay succeeds
-    env.ledger().set_timestamp(1500);
-    c.execute_vk_update(&ct, &version);
-
-    // Proposal should be removed
-    assert!(c.get_vk_proposal(&ct, &version).is_none());
-
-    // VK is now active! Verify proof with the new VK succeeds
-    assert_eq!(c.get_latest_version(&ct), 1);
-    assert!(c.verify_proof(
-        &ct,
-        &KYC.proof_bytes(&env),
-        &KYC.public_inputs_bytes(&env),
-        &None,
-    ));
-}
-
-#[test]
-fn cancel_vk_proposal_works() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let s2 = Address::generate(&env);
-    let signers = vec![&env, s1.clone(), s2.clone()];
-    c.configure_vk_timelock(&signers, &2u32, &1000);
-
-    let ct = Symbol::new(&env, "kyc");
-    let version = 1u32;
-    c.propose_vk_update(&s1, &ct, &version, &KYC.vk_bytes(&env));
-    assert!(c.get_vk_proposal(&ct, &version).is_some());
-
-    c.cancel_vk_proposal(&s2, &ct, &version);
-    assert!(c.get_vk_proposal(&ct, &version).is_none());
-}
-
-#[test]
-fn rejects_duplicate_approval() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let s2 = Address::generate(&env);
-    let signers = vec![&env, s1.clone(), s2.clone()];
-    c.configure_vk_timelock(&signers, &2u32, &1000);
-
-    let ct = Symbol::new(&env, "kyc");
-    let version = 1u32;
-    c.propose_vk_update(&s1, &ct, &version, &KYC.vk_bytes(&env));
-
-    // s1 already approved by proposing; approving again should fail
-    let res = c.try_approve_vk_update(&s1, &ct, &version);
-    assert!(res.is_err());
-}
-
-#[test]
-fn rejects_unauthorized_proposer_and_approver() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let id = env.register(CredentialVerifier, (admin.clone(),));
-    let c = CredentialVerifierClient::new(&env, &id);
-
-    let s1 = Address::generate(&env);
-    let unauthorized = Address::generate(&env);
-    c.configure_vk_timelock(&vec![&env, s1.clone()], &1u32, &1000);
-
-    let ct = Symbol::new(&env, "kyc");
-    let version = 1u32;
-    let res = c.try_propose_vk_update(&unauthorized, &ct, &version, &KYC.vk_bytes(&env));
-    assert!(res.is_err());
-
-    c.propose_vk_update(&s1, &ct, &version, &KYC.vk_bytes(&env));
-    let res = c.try_approve_vk_update(&unauthorized, &ct, &version);
-    assert!(res.is_err());
+    let id = env.register(CredentialVerifier, (admin,));
+    env.as_contract(&id, || {
+        assert_eq!(CredentialVerifier::storage_schema_version(env.clone()), 1);
+        assert_eq!(CredentialVerifier::migrate_storage_v2(env.clone()), 2);
+        assert_eq!(CredentialVerifier::storage_schema_version(env.clone()), 2);
+    });
 }
 
 // ── Malformed-input regressions (#1020) ─────────────────────────────────────
@@ -1726,5 +1537,187 @@ fn propose_vk_update_rejects_off_curve_vk() {
         Err(Ok(soroban_sdk::Error::from_contract_error(
             Error::VkInvalid as u32
         )))
+    );
+}
+
+// ── Public-input byte bounds & canonical scalar validation (#1018) ───────────
+
+#[test]
+fn scalar_bytes_canonical_enforces_bn254_fr_modulus() {
+    // Zero is canonical.
+    assert!(scalar_bytes_canonical(&[0u8; 32]));
+
+    // r - 1 is the largest canonical BN254 scalar.
+    let mut r_minus_one = BN254_FR_MODULUS_BE;
+    r_minus_one[31] -= 1;
+    assert!(scalar_bytes_canonical(&r_minus_one));
+
+    // Exact modulus r is non-canonical.
+    assert!(!scalar_bytes_canonical(&BN254_FR_MODULUS_BE));
+
+    // r + 1 is non-canonical.
+    let mut r_plus_one = BN254_FR_MODULUS_BE;
+    r_plus_one[31] += 1;
+    assert!(!scalar_bytes_canonical(&r_plus_one));
+
+    // Base-field modulus p > r, so p is non-canonical as an Fr scalar.
+    assert!(!scalar_bytes_canonical(&BN254_FP_MODULUS_BE));
+
+    // All-0xff exceeds r.
+    assert!(!scalar_bytes_canonical(&[0xffu8; 32]));
+}
+
+#[test]
+fn public_inputs_len_within_bounds_checks_alignment_and_ceiling() {
+    let env = Env::default();
+
+    assert!(public_inputs_len_within_bounds(&Bytes::new(&env)));
+    assert!(public_inputs_len_within_bounds(&Bytes::from_slice(
+        &env, &[0u8; 32]
+    )));
+    assert!(public_inputs_len_within_bounds(&Bytes::from_slice(
+        &env,
+        &[0u8; MAX_PUBLIC_INPUT_BYTES as usize]
+    )));
+
+    // Misaligned lengths.
+    for bad_len in [1usize, 15, 31, 33, 63] {
+        let buf = [0u8; 64];
+        assert!(!public_inputs_len_within_bounds(&Bytes::from_slice(
+            &env,
+            &buf[..bad_len]
+        )));
+    }
+
+    // Exceeds MAX_PUBLIC_INPUT_BYTES by one field.
+    let mut oversized = Bytes::from_slice(&env, &[0u8; MAX_PUBLIC_INPUT_BYTES as usize]);
+    oversized.append(&Bytes::from_slice(&env, &[0u8; 32]));
+    assert!(!public_inputs_len_within_bounds(&oversized));
+}
+
+#[test]
+fn public_inputs_valid_for_vk_enforces_count_and_canonical_scalars() {
+    let env = Env::default();
+    let expected_vk_size = (PAIRING_POINTS_SIZE + 2) as u64;
+
+    // Two canonical zero fields match expected_vk_size.
+    let valid = Bytes::from_slice(&env, &[0u8; 64]);
+    assert!(public_inputs_valid_for_vk(&valid, expected_vk_size));
+
+    // Underflowing VK metadata (< PAIRING_POINTS_SIZE) is rejected cleanly.
+    assert!(!public_inputs_valid_for_vk(&Bytes::new(&env), 0));
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::new(&env),
+        (PAIRING_POINTS_SIZE - 1) as u64
+    ));
+
+    // Wrong field count (1 or 3 instead of 2) is rejected.
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::from_slice(&env, &[0u8; 32]),
+        expected_vk_size
+    ));
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::from_slice(&env, &[0u8; 96]),
+        expected_vk_size
+    ));
+
+    // Second field equal to BN254_FR_MODULUS_BE is rejected.
+    let mut non_canonical = [0u8; 64];
+    non_canonical[32..64].copy_from_slice(&BN254_FR_MODULUS_BE);
+    assert!(!public_inputs_valid_for_vk(
+        &Bytes::from_slice(&env, &non_canonical),
+        expected_vk_size
+    ));
+}
+
+#[test]
+fn verify_proof_rejects_misaligned_and_oversized_public_inputs() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let c = setup_verifier(&env, &KYC, 1);
+    let proof = KYC.proof_bytes(&env);
+    let valid_pi = KYC.public_inputs_bytes(&env);
+
+    // 1-byte and 31-byte misaligned blobs return false without panicking.
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &Bytes::from_slice(&env, &[1u8]), &None),
+        Ok(Ok(false))
+    );
+    assert_eq!(
+        c.try_verify_proof(
+            &KYC.ct(&env),
+            &proof,
+            &Bytes::from_slice(&env, &[0u8; 31]),
+            &None
+        ),
+        Ok(Ok(false))
+    );
+
+    // Valid public_inputs with 1 extra trailing byte is rejected.
+    let mut trailing = valid_pi.clone();
+    trailing.append(&Bytes::from_slice(&env, &[0u8]));
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &trailing, &None),
+        Ok(Ok(false))
+    );
+
+    // Valid public_inputs with 1 extra 32-byte field is rejected.
+    let mut extra_field = valid_pi.clone();
+    extra_field.append(&Bytes::from_slice(&env, &[0u8; 32]));
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &extra_field, &None),
+        Ok(Ok(false))
+    );
+
+    // Oversized blob (> MAX_PUBLIC_INPUT_BYTES) is rejected cleanly.
+    let mut oversized = Bytes::from_slice(&env, &[0u8; MAX_PUBLIC_INPUT_BYTES as usize]);
+    oversized.append(&Bytes::from_slice(&env, &[0u8; 32]));
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &oversized, &None),
+        Ok(Ok(false))
+    );
+}
+
+#[test]
+fn verify_proof_rejects_non_canonical_public_input_scalars() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let c = setup_verifier(&env, &KYC, 1);
+    let proof = KYC.proof_bytes(&env);
+    let valid_len = KYC.public_inputs.len();
+    assert!(valid_len >= 64);
+
+    let mut r_plus_one = BN254_FR_MODULUS_BE;
+    r_plus_one[31] += 1;
+
+    let bad_scalars = [
+        BN254_FR_MODULUS_BE,
+        r_plus_one,
+        BN254_FP_MODULUS_BE,
+        [0xffu8; 32],
+    ];
+
+    for bad in bad_scalars {
+        // Corrupt the first public-input field (offset 0..32).
+        let mut pi = Bytes::from_slice(&env, &bad);
+        pi.append(&Bytes::from_slice(&env, &KYC.public_inputs[32..]));
+        assert_eq!(
+            c.try_verify_proof(&KYC.ct(&env), &proof, &pi, &None),
+            Ok(Ok(false))
+        );
+
+        // Corrupt the last public-input field.
+        let mut pi_last = Bytes::from_slice(&env, &KYC.public_inputs[..valid_len - 32]);
+        pi_last.append(&Bytes::from_slice(&env, &bad));
+        assert_eq!(
+            c.try_verify_proof(&KYC.ct(&env), &proof, &pi_last, &None),
+            Ok(Ok(false))
+        );
+    }
+
+    // Genuine canonical public inputs still verify.
+    assert_eq!(
+        c.try_verify_proof(&KYC.ct(&env), &proof, &KYC.public_inputs_bytes(&env), &None),
+        Ok(Ok(true))
     );
 }

@@ -1,6 +1,7 @@
 import { IconLock, IconShieldCheck } from "@tabler/icons-react";
 import { Badge } from "./Badge";
 import { truncateHash } from "@/lib/format";
+import { sanitizeCardFields, sanitizeCredentialText } from "@/lib/security/credential-sanitizer";
 
 export interface CardField {
   label: string;
@@ -26,9 +27,16 @@ export function CredentialCard({
   proofHash,
   validity,
 }: Props) {
+  const safeIssuer = sanitizeCredentialText(issuer, { maxLength: 128 });
+  const safeType = sanitizeCredentialText(type, { maxLength: 128 });
+  const safeHolder = sanitizeCredentialText(holder, { maxLength: 128 });
+  const safeNetwork = sanitizeCredentialText(network, { maxLength: 64 });
+  const safeValidity = validity ? sanitizeCredentialText(validity, { maxLength: 64 }) : undefined;
+  const safeFields = sanitizeCardFields(fields);
+
   return (
     <article
-      aria-label={`${type} credential issued by ${issuer}`}
+      aria-label={`${safeType} credential issued by ${safeIssuer}`}
       style={{
         position: "relative",
         maxWidth: 400,
@@ -98,7 +106,7 @@ export function CredentialCard({
                 color: "var(--accent)",
               }}
             >
-              {issuer}
+              {safeIssuer}
             </span>
           </div>
           <Badge variant="verified" dot={false}>
@@ -106,9 +114,9 @@ export function CredentialCard({
           </Badge>
         </div>
 
-        <h2 style={{ marginBottom: "0.35rem", fontSize: "1.35rem" }}>{type}</h2>
+        <h2 style={{ marginBottom: "0.35rem", fontSize: "1.35rem" }}>{safeType}</h2>
         <div className="mono faint" style={{ marginBottom: "1.4rem", fontSize: "0.75rem" }}>
-          {holder} · {network}
+          {safeHolder} · {safeNetwork}
         </div>
 
         <dl
@@ -120,7 +128,7 @@ export function CredentialCard({
             overflow: "hidden",
           }}
         >
-          {fields.map((f, i) => (
+          {safeFields.map((f, i) => (
             <div
               key={f.label}
               style={{
@@ -161,7 +169,7 @@ export function CredentialCard({
               <span className="sr-only">Proof hash: </span>
               {proofHash ? truncateHash(proofHash) : "—"}
             </span>
-            {validity && (
+            {safeValidity && (
               <span
                 className="mono"
                 style={{
@@ -173,7 +181,7 @@ export function CredentialCard({
                   borderRadius: "999px",
                 }}
               >
-                {validity}
+                {safeValidity}
               </span>
             )}
           </div>

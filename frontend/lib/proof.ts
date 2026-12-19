@@ -25,6 +25,10 @@
 
 import type { CredentialType } from "./stellar";
 import { assertCredentialCircuitCompatible, CircuitVersionMismatchError } from "./circuit-versions";
+import {
+  fetchAndVerifyCircuitArtifact,
+  type CircuitIntegrityOptions,
+} from "./circuit-artifact-integrity";
 
 /** The compiled Noir circuit artifact emitted by circuits/scripts/build.sh to
  * /public/circuits/<type>.json.
@@ -159,11 +163,31 @@ export function backendOptions(): { threads?: number } {
   return { threads: 1 };
 }
 
+let circuitIntegrityConfig: CircuitIntegrityOptions | null = null;
+
+/**
+ * Configures client-side signed manifest verification for downloaded circuit
+ * artifacts (#1094). When set, `buildBackend` verifies the Ed25519 manifest
+ * signature and SHA-256 artifact digest before instantiating `UltraHonkBackend`.
+ * Pass `null` to disable (e.g., in local unit tests with mocked circuit JSON).
+ */
+export function configureCircuitIntegrity(options: CircuitIntegrityOptions | null): void {
+  circuitIntegrityConfig = options;
+  circuitArtifactCache.clear();
+}
+
 async function buildBackend(type: ProverCircuit): Promise<Backend> {
   let entry = circuitArtifactCache.get(type);
   if (!entry) {
     entry = {
       promise: (async () => {
+        if (circuitIntegrityConfig) {
+          const { artifact } = await fetchAndVerifyCircuitArtifact<CircuitArtifact>(
+            type,
+            circuitIntegrityConfig,
+          );
+          return artifact;
+        }
         const circuitRes = await fetch(`/circuits/${type}.json`);
         if (!circuitRes.ok) {
           throw new Error(

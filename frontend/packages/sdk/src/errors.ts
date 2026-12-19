@@ -27,6 +27,8 @@
  *   RoleHolderMismatch      = 14
  *   NoPendingAdmin          = 15
  *   NullifierAlreadyUsed    = 16
+ *   WeakNonceEntropy        = 17
+ *   NonceAlreadyUsed        = 18
  */
 export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   1: "Contracts not initialised — check that all contract IDs are set in the environment.",
@@ -45,7 +47,8 @@ export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   14: "Role holder mismatch - specified address is not the current holder of the role.",
   15: "No pending admin - accept admin called with no active admin proposal.",
   16: "Nullifier already used - this credential has already been consumed in this context.",
-  17: "Invalid fee configuration - check base fee, epoch duration, ascending tier thresholds, discount bps, and verification count.",
+  17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
+  18: "Nonce already used - presentation nonce replay rejected for this verification session.",
 };
 
 /**
@@ -70,7 +73,8 @@ export const ContractErrorCode = {
   RoleHolderMismatch: 14,
   NoPendingAdmin: 15,
   NullifierAlreadyUsed: 16,
-  InvalidFeeConfig: 17,
+  WeakNonceEntropy: 17,
+  NonceAlreadyUsed: 18,
 } as const;
 
 export type ContractErrorCodeType = (typeof ContractErrorCode)[keyof typeof ContractErrorCode];
@@ -216,6 +220,8 @@ export class ContractError extends Error {
       ContractErrorCode.InvalidExpiry,
       ContractErrorCode.NotInitialized,
       ContractErrorCode.NullifierAlreadyUsed,
+      ContractErrorCode.WeakNonceEntropy,
+      ContractErrorCode.NonceAlreadyUsed,
     ];
     return terminalCodes.includes(this.code);
   }
