@@ -1,0 +1,86 @@
+name: Contracts Lint
+
+# ── Rust formatting + clippy gate for the contract workspace (issue #599) ───
+# Fast, standalone lint gate for every crate under `contracts/`:
+#   1. `cargo fmt --all --check`  — fails on any rustfmt drift, and
+#   2. `cargo clippy --workspace --all-targets --locked -- -D warnings`
+#      — fails on any clippy warning, including in the host-only test harness
+#      (contracts/test_support), which a bare build skips.
+# Mirrors `make fmt` and `make lint-contracts` (plus --locked), without the
+# Noir/Barretenberg/pnpm setup the full contracts job in ci.yml needs.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/contracts-lint.yml"
+  push:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/contracts-lint.yml"
+
+# ── Security: top-level least-privilege ────────────────────────────────────
+# Read-only checkout; no secrets are used.
+permissions:
+  contents: read
+
+# Never queue two runs for the same branch — cancel the stale one.
+concurrency:
+  group: contracts-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Contracts rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # Same pin as rust-toolchain.toml, ci.yml and contracts-ci.yml — bump
+          # all of them together. The wasm target is listed in
+          # rust-toolchain.toml, so installing it here avoids rustup fetching it
+          # mid-step.
+          toolchain: "1.93.1"
+          targets: wasm32v1-none
+          components: rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+  clippy:
+    name: Contracts clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.93.1"
+          targets: wasm32v1-none
+          components: clippy
+
+      - name: Cache cargo registry + build products
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: contracts-lint
+
+      - name: Lint (clippy)
+        # --workspace so the host-only test harness (contracts/test_support) is
+        # linted too; --locked so Cargo.lock is respected exactly. Any new lint
+        # must be fixed or explicitly allowed inline with a documented reason.
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
