@@ -118,6 +118,125 @@ fn submit_proof(env, holder: Address, issuer_id: Address, credential_type: Symbo
 - **Notes:** verifies issuer trust via IssuerRegistry *and* forwards the proof
   to CredentialVerifier; caches `ProofRecord` only if both pass.
 
+### `is_nullifier_used`
+
+```rust
+fn is_nullifier_used(env: Env, app_context: BytesN<32>, nullifier: BytesN<32>) -> bool
+```
+
+- **Audience:** Integrator, Holder
+- **Auth:** none (public read).
+- **Stability:** Stable
+- **Parameters:**
+  - `app_context` — 32-byte application identifier / domain separator.
+  - `nullifier` — 32-byte nullifier hash to check.
+- **Returns:** `bool` — `true` if the nullifier has already been recorded in `app_context`, `false` otherwise.
+- **Panics:** none.
+- **Events:** none.
+- **Notes:** Allows clients and verifiers to check if an identity proof has already been consumed for a given application context before submitting a transaction.
+
+### `verify_nonce_entropy`
+
+```rust
+fn verify_nonce_entropy(env: Env, nonce: Bytes) -> bool
+```
+
+- **Audience:** Integrator, Holder
+- **Auth:** none (public pure check).
+- **Stability:** Stable
+- **Parameters:**
+  - `nonce` — raw presentation nonce bytes to validate.
+- **Returns:** `bool` — `true` if `nonce` is at least 32 bytes (256 bits) and passes byte-diversity, bit-balance, and non-sequential entropy checks.
+- **Panics:** none.
+- **Events:** none.
+
+### `is_presentation_nonce_used`
+
+```rust
+fn is_presentation_nonce_used(env: Env, session_context: BytesN<32>, nonce: Bytes) -> bool
+```
+
+- **Audience:** Integrator, Holder
+- **Auth:** none (public read).
+- **Stability:** Stable
+- **Parameters:**
+  - `session_context` — 32-byte verification session or verifier context identifier.
+  - `nonce` — raw presentation nonce bytes.
+- **Returns:** `bool` — `true` if `sha256(nonce)` has already been consumed under `session_context`.
+- **Panics:** none.
+- **Events:** none.
+
+### `consume_presentation_nonce`
+
+```rust
+fn consume_presentation_nonce(env: Env, session_context: BytesN<32>, nonce: Bytes)
+```
+
+- **Audience:** Integrator, Holder
+- **Auth:** none (permissionless replay guard, gated by pause state).
+- **Stability:** Stable
+- **Parameters:**
+  - `session_context` — 32-byte verification session or verifier context identifier.
+  - `nonce` — raw presentation nonce bytes (must be at least 32 bytes / 256 bits of high-entropy randomness).
+- **Returns:** —
+- **Panics:** `SubmissionsPaused (11)`, `WeakNonceEntropy (17)`, `NonceAlreadyUsed (18)`.
+- **Events:** `("proof_reg", "nonce")` → `EventPresentationNonceUsed { session_context, nonce_hash, recorded_at }`.
+- **Notes:** Enforces minimum 256-bit cryptographic entropy checks and records `sha256(nonce)` in persistent storage with `PROOF_TTL` extension to guarantee replay rejection across verification sessions (#1087).
+
+### `submit_proof_with_nullifier`
+
+```rust
+fn submit_proof_with_nullifier(
+    env: Env,
+    holder: Address,
+    issuer_id: Address,
+    credential_type: Symbol,
+    proof: Bytes,
+    public_inputs: Bytes,
+    vk_version: Option<u32>,
+    expiry: u64,
+    app_context: BytesN<32>,
+    nullifier: BytesN<32>,
+)
+```
+
+- **Audience:** Holder
+- **Auth:** `holder.require_auth()` — the holder's wallet signs.
+- **Stability:** Stable
+- **Parameters:**
+  - `holder` — address the claim will be cached for.
+  - `issuer_id` — issuer that signed the credential.
+  - `credential_type` — credential type symbol.
+  - `proof` / `public_inputs` — UltraHonk proof and public inputs bytes.
+  - `vk_version` — verifying-key version (`None` = latest).
+  - `expiry` — unix seconds; must be in the future and ≤ 1 year out.
+  - `app_context` — 32-byte application or action context identifier.
+  - `nullifier` — 32-byte unique-personhood nullifier hash.
+- **Returns:** —
+- **Panics:** `SubmissionsPaused (11)`, `NullifierAlreadyUsed (16)`,
+  `InvalidExpiry (12)`, `IssuerNotTrusted (4)`, `IssuerKeyMismatch (5)`,
+  `VerificationFailed (2)`.
+- **Events:** `("proof_reg", "nullifier")` → `EventNullifierUsed { app_context, nullifier, recorded_at }`,
+  `("proof_reg", "submitted", credential_type)` → `EventProofSubmitted { holder, issuer, verified_at, expiry }`.
+- **Notes:** atomically records the nullifier within `app_context` and calls `submit_proof`. Rejects if the nullifier has already been consumed in `app_context`.
+
+### `record_nullifier`
+
+```rust
+fn record_nullifier(env: Env, app_context: BytesN<32>, nullifier: BytesN<32>)
+```
+
+- **Audience:** Holder, Integrator
+- **Auth:** none (caller pays invocation fees).
+- **Stability:** Stable
+- **Parameters:**
+  - `app_context` — 32-byte application identifier context.
+  - `nullifier` — 32-byte unique nullifier hash.
+- **Returns:** —
+- **Panics:** `SubmissionsPaused (11)`, `NullifierAlreadyUsed (16)`.
+- **Events:** `("proof_reg", "nullifier")` → `EventNullifierUsed { app_context, nullifier, recorded_at }`.
+- **Notes:** Records a nullifier in persistent storage with `PROOF_TTL` extension to enforce Sybil resistance and prevent double-spending proofs. Panics with `NullifierAlreadyUsed (16)` if the nullifier was previously consumed in this application context.
+
 ### `submit_proofs`
 
 ```rust
@@ -161,6 +280,37 @@ fn submit_aggregate_proof(env, holder: Address, issuer_ids: Vec<Address>,
 - **Notes:** the aggregate verifying key is selected by CredentialVerifier via
   the `"aggregate"` credential type; per-credential thresholds are extracted
   from the packed public inputs (age and income/funds layouts differ).
+
+### `estimate_proof_resources`
+
+```rust
+fn estimate_proof_resources(env, holder: Address, issuer_ids: Vec<Address>,
+                            credential_types: Vec<Symbol>, proof: Bytes,
+                            public_inputs: Bytes, expiries: Vec<u64>)
+                            -> ProofResourceEstimate
+```
+
+- **Audience:** Integrator and service operator (fee and resource estimation).
+- **Auth:** None. The call is view-only, so `holder` is accepted for signature
+  parity with `submit_aggregate_proof` and is not required to authorize.
+- **Stability:** Stable
+- **Parameters:** identical to `submit_aggregate_proof` — one aggregate proof
+  covering N credential types (2 ≤ N ≤ 5), with `issuer_ids`,
+  `credential_types` and `expiries` all of length N and each `expiry`
+  validated the same way.
+- **Returns:** `ProofResourceEstimate { cpu_instructions, memory_bytes,
+  read_bytes }`. On-chain (WASM) execution cannot read the host resource meter
+  from inside the guest, so the returned struct is zeroed and the real figures
+  come from the `simulateTransaction` response envelope. Under
+  `#[cfg(any(test, feature = "testutils"))]` the struct is populated from
+  `env.cost_estimate()` so tests can assert bounds directly.
+- **Panics:** `VerificationFailed (2)`, `AggregateLayoutInvalid (10)`,
+  `InvalidExpiry (12)`, `IssuerNotTrusted (4)`, `IssuerKeyMismatch (5)` —
+  the full read and verification path runs, including VK, issuer trust and
+  issuer key checks.
+- **Events:** none.
+- **Notes:** performs no state writes; call it as a dry run before submitting a
+  real proof so gas/fee budgets are sized from a simulated call.
 
 ## 3. Reads (Integrator operations)
 
@@ -654,13 +804,94 @@ fn last_migration_timestamp(env) -> u64
 - **Panics:** never.
 - **Events:** none.
 
+### `configure_fee_tiers`
+
+Configures protocol partner verification fee tiers and the epoch window length (#1021).
+
+- **Audience:** Admin / Governance
+- **Auth:** `admin` role (`require_role("admin")`).
+- **Stability:** Operational
+- **Panics:** `RoleNotHeld` (13), `InvalidFeeConfig` (17) if `base_fee < 0`, `epoch_duration_secs == 0`, `tiers.len() > 16`, any `discount_bps > 10_000`, or `min_volume` thresholds are not strictly ascending.
+- **Events:** `("proof_reg", "fee_cfg")` → `EventFeeConfigUpdated`.
+
+### `get_fee_config`
+
+Returns the active protocol fee tier configuration, or `None` if unconfigured (#1021).
+
+- **Audience:** Integrator / Admin
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
+### `calculate_partner_fee`
+
+Computes a fee and rebate quote for `partner` performing `verification_count` verifications in the active epoch (#1021).
+
+- **Audience:** Integrator
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** `InvalidFeeConfig` (17) on arithmetic overflow.
+- **Events:** none.
+
+### `record_partner_verification`
+
+Records `count` protocol verifications for `partner` in the active epoch, updates cumulative partner volume, and accrues any earned rebate (#1021).
+
+- **Audience:** Integrator
+- **Auth:** `partner.require_auth()`.
+- **Stability:** Operational
+- **Panics:** `SubmissionsPaused` (11), `InvalidFeeConfig` (17) if `count == 0` or on arithmetic overflow.
+- **Events:** `("proof_reg", "fee_rec", partner)` → `EventPartnerVerificationRecorded`.
+
+### `get_partner_volume`
+
+Returns `partner`'s cumulative verification count, fees charged, and rebates accrued for the current epoch (#1021).
+
+- **Audience:** Integrator
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
+### `get_claimable_rebate`
+
+Returns the unclaimed rebate balance accrued by `partner` for `epoch` (#1021).
+
+- **Audience:** Integrator
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
+### `claim_partner_rebate`
+
+Claims and zeroes out `partner`'s unclaimed rebate balance for `epoch` (#1021).
+
+- **Audience:** Integrator
+- **Auth:** `partner.require_auth()`.
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** `("proof_reg", "rebate", partner)` → `EventRebateClaimed` (when claimed amount > 0).
+
+### `derive_storage_key`
+
+Deterministically derives a collision-resistant, domain-separated storage key (`NamespacedKey`) for nested credential registries using explicit 4-byte domain prefixes and length-prefixed SHA-256 hashing (#1022).
+
+- **Audience:** Integrator / Indexer
+- **Auth:** none (public read).
+- **Stability:** Operational
+- **Panics:** never.
+- **Events:** none.
+
 ## 8. Stable integration surface vs operation surface
 
 **Build on these — treat as ABI-frozen:**
 
 | Operation | Function(s) | Audience |
 |-----------|-------------|----------|
-| Submit / refresh claims | `submit_proof`, `submit_proofs`, `submit_aggregate_proof` | Holder |
+| Submit / refresh claims | `submit_proof`, `submit_proof_with_nullifier`, `submit_proofs`, `submit_aggregate_proof` | Holder |
+| Nullifier checks & recording | `record_nullifier`, `is_nullifier_used` | Holder / Integrator |
 | Verify a claim | `is_verified`, `check_claim`, `get_record`, `claim_expiry` | Integrator |
 | Consent-scoped reads | `grant_verification`, `revoke_verification`, `check_delegated_verification` | Holder / Integrator |
 | Revoke | `revoke_proof`, `revoke_all` (holder), `revoke` (issuer) | Holder / Issuer |
@@ -676,7 +907,9 @@ introspection views in §7.
 
 | Topics | Payload | Emitted by |
 |--------|---------|------------|
-| `("proof_reg", "submitted", credential_type)` | `EventProofSubmitted { holder, issuer, verified_at, expiry }` | `submit_proof`, `submit_proofs`, `submit_aggregate_proof` |
+| `("proof_reg", "submitted", credential_type)` | `EventProofSubmitted { holder, issuer, verified_at, expiry }` | `submit_proof`, `submit_proof_with_nullifier`, `submit_proofs`, `submit_aggregate_proof` |
+| `("proof_reg", "nullifier")` | `EventNullifierUsed { app_context, nullifier, recorded_at }` | `record_nullifier`, `submit_proof_with_nullifier` |
+| `("proof_reg", "nonce")` | `EventPresentationNonceUsed { session_context, nonce_hash, recorded_at }` | `consume_presentation_nonce` |
 | `("proof_reg", "revoked", credential_type)` | `EventProofRevoked { holder, issuer, revoked_at }` | `revoke` |
 | `("proof_reg", "paused")` | `EventPaused { admin, paused_at }` | `pause` |
 | `("proof_reg", "unpaused")` | `EventUnpaused { admin, unpaused_at }` | `unpause` |
@@ -686,6 +919,9 @@ introspection views in §7.
 | `("proof_reg", "adm_canc")` | unit | `cancel_admin_proposal` |
 | `("proof_reg", "dlg_grant", credential_type)` | `EventVerificationGranted { holder, verifier, expiry }` | `grant_verification` |
 | `("proof_reg", "dlg_revok", credential_type)` | `EventVerificationRevoked { holder, verifier }` | `revoke_verification` |
+| `("proof_reg", "fee_cfg")` | `EventFeeConfigUpdated { admin, base_fee, epoch_duration_secs, tier_count }` | `configure_fee_tiers` |
+| `("proof_reg", "fee_rec", partner)` | `EventPartnerVerificationRecorded { partner, epoch, volume, net_fee, rebate_amount, discount_bps }` | `record_partner_verification` |
+| `("proof_reg", "rebate", partner)` | `EventRebateClaimed { partner, epoch, amount }` | `claim_partner_rebate` |
 
 Full payload/field documentation: [EVENTS.md](EVENTS.md).
 
@@ -708,6 +944,9 @@ Full payload/field documentation: [EVENTS.md](EVENTS.md).
 | 13 | `RoleNotHeld` | The required role has no holder (or the caller is not its holder). |
 | 14 | `RoleHolderMismatch` | `revoke_role` named an address that is not the current role holder. |
 | 15 | `NoPendingAdmin` | `accept_admin` called without a pending `propose_admin`. |
+| 16 | `NullifierAlreadyUsed` | The nullifier has already been consumed in this application context (#395). |
+| 17 | `WeakNonceEntropy` | The presentation nonce failed minimum 256-bit cryptographic entropy checks (#1087). |
+| 18 | `NonceAlreadyUsed` | The presentation nonce has already been consumed for this verification session (#1087). |
 
 Client-side friendly messages: `frontend/lib/contract-errors.ts`
 (`PROOF_REGISTRY_ERRORS`). Cross-contract failures can also surface
