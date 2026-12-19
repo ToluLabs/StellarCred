@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+
+concurrency:
+  group: conventional-commits-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   commitlint:
     runs-on: ubuntu-latest
@@ -18,3 +23,4 @@ jobs:
         with:
           node-version: 20
       - run: npx --yes commitlint@19 --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}" --verbose
+

@@ -1,0 +1,74 @@
+name: Synthetic canary
+
+# ── Synthetic uptime monitoring (#1107) ─────────────────────────────────────
+# Runs the canary script on a schedule every 5 minutes to verify that all
+# critical services (frontend, RPC, indexer, issue route, on-chain contracts)
+# are reachable and responding correctly.
+#
+# Alert channels:
+#   CANARY_SLACK_WEBHOOK   — Slack incoming webhook (org secret)
+#   CANARY_PAGERDUTY_KEY   — PagerDuty Events API v2 routing key (org secret)
+#
+# Skip alerting by omitting those secrets.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to probe (production / staging)"
+        required: false
+        default: "production"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "20"
+
+jobs:
+  canary:
+    name: Synthetic end-to-end canary
+    runs-on: ubuntu-latest
+    # Only run on the default branch or manual dispatch
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Run canary checks
+        env:
+          CANARY_APP_URL: ${{ secrets.CANARY_APP_URL || vars.CANARY_APP_URL }}
+          CANARY_RPC_URL: ${{ secrets.CANARY_RPC_URL || vars.CANARY_RPC_URL || 'https://soroban-testnet.stellar.org' }}
+          CANARY_INDEXER_URL: ${{ secrets.CANARY_INDEXER_URL || vars.CANARY_INDEXER_URL }}
+          CANARY_PROOF_REGISTRY_ID: ${{ secrets.CANARY_PROOF_REGISTRY_ID || vars.CANARY_PROOF_REGISTRY_ID }}
+          CANARY_SLACK_WEBHOOK: ${{ secrets.CANARY_SLACK_WEBHOOK }}
+          CANARY_PAGERDUTY_KEY: ${{ secrets.CANARY_PAGERDUTY_KEY }}
+          CANARY_TIMEOUT_MS: "15000"
+          CANARY_ENVIRONMENT: ${{ inputs.environment || 'production' }}
+        run: node scripts/canary/canary.mjs
+
+  # ── Canary unit tests (run on every PR/push, not on schedule) ───────────────
+  canary-tests:
+    name: Canary unit tests
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Run canary unit tests
+        run: node --test scripts/canary/canary.test.mjs
