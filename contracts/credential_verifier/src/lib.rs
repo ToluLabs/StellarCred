@@ -283,6 +283,7 @@ const VK_TTL: u32 = 180 * DAY_IN_LEDGERS;
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 90 * 86_400;
 
 #[contracttype]
+    /// Enumerates the contract's stored keys or supported actions.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
@@ -317,8 +318,11 @@ pub enum DataKey {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
+    /// Indicates that the corresponding contract operation cannot be completed.
     NotInitialized = 1,
+    /// Indicates that the corresponding contract operation cannot be completed.
     VkNotSet = 2,
+    /// Indicates that the corresponding contract operation cannot be completed.
     VkInvalid = 3,
     /// The requested VK version has been deprecated by the admin; new
     /// submissions against it are rejected.
@@ -357,6 +361,16 @@ pub struct CredentialVerifier;
 
 #[contractimpl]
 impl CredentialVerifier {
+    /// Initializes the contract with the supplied administrator.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` — value used by this operation.
+    /// * `admin` — value used by this operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
     pub fn __constructor(env: Env, admin: Address) {
         env.storage().instance().set(&DataKey::Admin, &admin);
         // Seed the admin role with the deployer so the contract works out of the
@@ -383,6 +397,18 @@ impl CredentialVerifier {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
+    /// Registers an immutable verification key for a credential type and version.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` — value used by this operation.
+    /// * `credential_type` — value used by this operation.
+    /// * `version` — value used by this operation.
+    /// * `vk` — value used by this operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
     pub fn set_vk(env: Env, credential_type: Symbol, version: u32, vk: Bytes) {
         let admin = Self::require_role(&env, &symbol_short!("admin"));
         if env.storage().instance().has(&DataKey::VkTimelockConfig) {
