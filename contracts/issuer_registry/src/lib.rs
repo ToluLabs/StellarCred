@@ -132,7 +132,7 @@ const ENTRY_TTL: u32 = 120 * DAY_IN_LEDGERS;
 
 #[contracttype]
 #[derive(Clone)]
-    /// Public data structure used by the contract interface.
+/// Registered issuer state, including its active signing key and credential permissions.
 pub struct Issuer {
     /// secp256k1 public key (x || y, 32 bytes each) the issuer signs credentials
     /// with. A proof carries this key as a public input; ProofRegistry checks it
@@ -169,7 +169,9 @@ pub struct IssuerKey {
 
 #[contracttype]
 #[derive(Clone)]
-    /// Public data structure used by the contract interface.
+/// Optional public profile information stored for an issuer.
+///
+/// Each field is independently optional; unset values are represented as `None`.
 pub struct IssuerMetadata {
     pub name: Option<String>,
     pub url: Option<String>,
@@ -177,7 +179,7 @@ pub struct IssuerMetadata {
 }
 
 #[contracttype]
-    /// Enumerates the contract's stored keys or supported actions.
+/// Keys used to address the registry's instance and persistent storage entries.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
@@ -261,7 +263,7 @@ const MAX_URL_LEN: u32 = 256;
 const MAX_LOGO_LEN: u32 = 256;
 
 #[contract]
-    /// Public data structure used by the contract interface.
+/// Soroban contract that manages trusted credential issuers and their signing keys.
 pub struct IssuerRegistry;
 
 #[contractimpl]
@@ -291,13 +293,17 @@ impl IssuerRegistry {
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
     /// Registers an issuer and the credential types it is trusted to attest.
+    /// The issuer address must not already be registered.
     ///
     /// # Arguments
-    ///
+    /// * `env` — Soroban execution environment.
+    /// * `issuer_id` — address identifying the issuer.
+    /// * `pubkey` — 64-byte secp256k1 public key encoded as `x || y`.
+    /// * `credential_types` — credential type symbols the issuer may attest.
     ///
     /// # Errors
-    ///
-    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
+    /// Panics if the caller lacks the admin role, the issuer is already registered,
+    /// or the supplied key/credential configuration is invalid.
     pub fn register_issuer(
         env: Env,
         issuer_id: Address,
@@ -364,16 +370,15 @@ impl IssuerRegistry {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
-    /// Revokes an issuer so it can no longer issue trusted credentials.
+    /// Revokes a registered issuer so it can no longer issue trusted credentials.
+    /// The issuer record is retained for lookup and audit purposes.
     ///
     /// # Arguments
-    ///
-    /// * `env` — value used by this operation.
-    /// * `issuer_id` — value used by this operation.
+    /// * `env` — Soroban execution environment.
+    /// * `issuer_id` — address of the issuer to revoke.
     ///
     /// # Errors
-    ///
-    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
+    /// Panics if the caller lacks the admin role or the issuer is not registered.
     pub fn revoke_issuer(env: Env, issuer_id: Address) {
         Self::require_role(&env, &symbol_short!("admin"));
         let key = DataKey::Issuer(issuer_id.clone());
@@ -516,14 +521,19 @@ impl IssuerRegistry {
     // `#[contractevent]`; the rest of the codebase uses value-based publish, so
     // we suppress the warning for consistency.
     #[allow(deprecated)]
-    /// Rotates an issuer signing key while preserving the configured validity window for the old key.
+    /// Rotates an issuer's signing key while preserving a bounded validity window for the old key.
+    /// The new key becomes current immediately; the previous key may remain valid through
+    /// `old_key_valid_until` unless it was already revoked.
     ///
     /// # Arguments
-    ///
+    /// * `env` — Soroban execution environment.
+    /// * `issuer_id` — address of the issuer whose key is being rotated.
+    /// * `new_pubkey` — replacement 64-byte secp256k1 public key (`x || y`).
+    /// * `old_key_valid_until` — inclusive ledger timestamp through which the old key remains valid.
     ///
     /// # Errors
-    ///
-    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
+    /// Panics if the caller lacks the admin role, the issuer is missing, the new key is invalid,
+    /// or the requested old-key validity window is outside the allowed bounds.
     pub fn rotate_issuer_key(
         env: Env,
         issuer_id: Address,
@@ -606,6 +616,16 @@ impl IssuerRegistry {
     /// Retiring a key normally and then discovering it was compromised is the
     /// exact case this exists for.
     #[allow(deprecated)]
+    /// Immediately revokes a specific issuer signing key, including a retired key.
+    /// Unlike normal rotation expiry, emergency revocation takes effect immediately.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `issuer_id` — address of the issuer that owns the key.
+    /// * `pubkey` — 64-byte public key to revoke.
+    ///
+    /// # Errors
+    /// Panics if the caller lacks the admin role, the issuer/key is unknown, or the key is already revoked.
     pub fn revoke_issuer_key(env: Env, issuer_id: Address, pubkey: BytesN<64>) {
         Self::require_role(&env, &symbol_short!("admin"));
         let issuer: Issuer = env
@@ -765,6 +785,19 @@ impl IssuerRegistry {
         out
     }
     /// Admin-role only. Pass `None` for fields you don't want to set.
+    /// Sets or updates an issuer's optional public metadata. Pass `None` to clear a field.
+    /// Only an address holding the admin role may call this method.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `issuer` — registered issuer whose metadata is being changed.
+    /// * `name` — optional display name.
+    /// * `url` — optional issuer website URL.
+    /// * `logo` — optional logo URL or reference.
+    ///
+    /// # Errors
+    /// Panics if the caller lacks the admin role, the issuer is not registered,
+    /// or a metadata field exceeds its configured length limit.
     pub fn set_issuer_metadata(
         env: Env,
         issuer: Address,
@@ -819,11 +852,16 @@ impl IssuerRegistry {
     ///
     /// # Returns
     ///
-    /// The result produced by this operation.
+    /// Returns the root administrator address set during contract construction.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Returns
+    /// The current root administrator address.
     ///
     /// # Errors
-    ///
-    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
+    /// Panics if the contract has not been initialized.
     pub fn admin(env: Env) -> Address {
         env.storage()
             .instance()
@@ -835,6 +873,15 @@ impl IssuerRegistry {
     /// pending proposal. Emits `("iss_reg", "adm_prop")` with the proposed
     /// address as the payload (#342).
     #[allow(deprecated)]
+    /// Proposes a new root administrator. Only the current root admin may call this.
+    /// A subsequent proposal replaces the existing pending candidate.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `new_admin` — address proposed as the next root administrator.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the current root admin.
     pub fn propose_admin(env: Env, new_admin: Address) {
         Self::require_admin(&env);
         env.storage()
@@ -855,6 +902,15 @@ impl IssuerRegistry {
     /// Fine-grained delegation afterwards uses `grant_role` / `revoke_role`.
     /// Emits `("iss_reg", "adm_acc")` with the new admin as the payload (#342).
     #[allow(deprecated)]
+    /// Accepts the pending root-admin proposal.
+    /// Only the address named by the current proposal can authenticate this call.
+    /// On success, the new admin inherits the outgoing admin's roles.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if there is no pending proposal or the proposed address did not authenticate.
     pub fn accept_admin(env: Env) {
         let pending: Address = env
             .storage()
@@ -890,6 +946,14 @@ impl IssuerRegistry {
     /// Cancel a pending admin proposal. Root-admin only. Emits
     /// `("iss_reg", "adm_canc")` with an empty payload (#342).
     #[allow(deprecated)]
+    /// Cancels the pending root-admin proposal without changing the current admin.
+    /// Only the root administrator may call this method.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the root administrator.
     pub fn cancel_admin_proposal(env: Env) {
         Self::require_admin(&env);
         env.storage().instance().remove(&DataKey::PendingAdmin);
@@ -899,6 +963,13 @@ impl IssuerRegistry {
     }
 
     /// Read the current pending admin proposal, if any (#342).
+    /// Returns the address of the pending root-admin candidate, if one exists.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Returns
+    /// `Some(address)` for an active proposal, otherwise `None`.
     pub fn pending_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::PendingAdmin)
     }
@@ -935,6 +1006,15 @@ impl IssuerRegistry {
     }
 
     /// True iff `address` currently holds `role`.
+    /// Checks whether `address` is the current holder of `role`.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `role` — role identifier to check.
+    /// * `address` — address whose role membership is queried.
+    ///
+    /// # Returns
+    /// `true` only when the stored holder of the role equals `address`.
     pub fn has_role(env: Env, role: Symbol, address: Address) -> bool {
         match env
             .storage()
@@ -1077,6 +1157,16 @@ pub struct PendingTrustUpdate {
 /// existing pending proposal (matching `propose_admin` semantics). Emits
 /// `("iss_reg", "trust_prop")` with the proposer, action summary and
 /// rationale so the indexer can record the intent even before approval.
+/// Proposes an issuer-trust operation for a second admin to approve.
+/// The caller must hold the `admin` role; a new proposal replaces any existing one.
+///
+/// # Arguments
+/// * `env` — Soroban execution environment.
+/// * `action` — registration, revocation, key rotation, or metadata change to stage.
+/// * `rationale` — human-readable reason, bounded by `MAX_RATIONALE_LEN`.
+///
+/// # Errors
+/// Panics if the caller lacks the admin role or the rationale exceeds the configured limit.
 pub fn propose_trust_update(env: Env, action: TrustAction, rationale: String) {
     Self::require_role(&env, &symbol_short!("admin"));
     if rationale.len() > MAX_RATIONALE_LEN {
@@ -1109,6 +1199,15 @@ pub fn propose_trust_update(env: Env, action: TrustAction, rationale: String) {
 /// underlying operation is executed (which itself emits the canonical
 /// `register` / `revoked` / `key_rot` / `metadata` event) and the pending
 /// proposal is cleared. Emits `("iss_reg", "trust_appr")`.
+/// Approves and executes the pending issuer-trust operation.
+/// The approving admin must differ from the proposer; the pending proposal is removed
+/// before the underlying operation is dispatched.
+///
+/// # Arguments
+/// * `env` — Soroban execution environment.
+///
+/// # Errors
+/// Panics if no proposal exists, the caller lacks the admin role, or the caller is the proposer.
 pub fn approve_trust_update(env: Env) {
     Self::require_role(&env, &symbol_short!("admin"));
     let pending: PendingTrustUpdate = env
@@ -1156,6 +1255,14 @@ pub fn approve_trust_update(env: Env) {
 /// Cancel the pending trust update without executing it. Admin role
 /// required (proposer or a different admin). Emits
 /// `("iss_reg", "trust_canc")`.
+/// Cancels the pending issuer-trust operation without executing it.
+/// Any admin-role holder may cancel the pending proposal.
+///
+/// # Arguments
+/// * `env` — Soroban execution environment.
+///
+/// # Errors
+/// Panics if the caller lacks the admin role or no proposal is pending.
 pub fn cancel_trust_update(env: Env) {
     Self::require_role(&env, &symbol_short!("admin"));
     let _: PendingTrustUpdate = env
@@ -1171,6 +1278,14 @@ pub fn cancel_trust_update(env: Env) {
 /// Reject the pending trust update with a reason. Admin role required.
 /// Emits `("iss_reg", "trust_rej")` with the reason so the audit trail
 /// records why the update was blocked.
+/// Rejects the pending issuer-trust operation and records the rejection reason in an event.
+///
+/// # Arguments
+/// * `env` — Soroban execution environment.
+/// * `reason` — explanation for rejecting the proposed operation.
+///
+/// # Errors
+/// Panics if the caller lacks the admin role, no proposal is pending, or the reason is too long.
 pub fn reject_trust_update(env: Env, reason: String) {
     Self::require_role(&env, &symbol_short!("admin"));
     let _: PendingTrustUpdate = env
@@ -1189,6 +1304,13 @@ pub fn reject_trust_update(env: Env, reason: String) {
 }
 
 /// Read the current pending trust update, if any (#901).
+/// Returns the currently pending issuer-trust operation, if any.
+///
+/// # Arguments
+/// * `env` — Soroban execution environment.
+///
+/// # Returns
+/// `Some(PendingTrustUpdate)` while a proposal is pending, otherwise `None`.
 pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate> {
     env.storage().instance().get(&DataKey::PendingTrustUpdate)
 }
