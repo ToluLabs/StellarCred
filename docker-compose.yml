@@ -55,6 +55,12 @@ services:
       # Indexer URL accessible inside the Next.js server (same docker network)
       NEXT_PUBLIC_INDEXER_URL: ${NEXT_PUBLIC_INDEXER_URL:-http://indexer:3001}
       ISSUER_PRIVATE_KEY: ${ISSUER_PRIVATE_KEY:-}
+      # Vault-backed secrets provider (#851). When VAULT_ADDR and VAULT_TOKEN
+      # are set, issuer signing keys are read from Vault KV instead of env.
+      VAULT_ADDR: ${VAULT_ADDR:-}
+      VAULT_TOKEN: ${VAULT_TOKEN:-}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      VAULT_MOUNT_PATH: ${VAULT_MOUNT_PATH:-secret}
       PERSONA_API_KEY: ${PERSONA_API_KEY:-}
       PERSONA_KYC_TEMPLATE_ID: ${PERSONA_KYC_TEMPLATE_ID:-}
       PLAID_CLIENT_ID: ${PLAID_CLIENT_ID:-}

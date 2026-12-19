@@ -342,11 +342,12 @@ async function executeRequest(
     }
   }
 
-  let customIssuerClient: ReturnType<typeof createIssuerClient> | undefined;
-  if (tenant) {
-    const signingKey = await resolveIssuerSigningKey(tenant.config.signingKeySecretRef);
-    customIssuerClient = createIssuerClient(signingKey);
-  }
+  // Issuer signing keys always resolve through the secrets provider
+  // abstraction (Vault KV in production, env fallback locally) — never a
+  // direct environment read. Tenants resolve their own secret reference.
+  const signingIssuerClient = createIssuerClient(
+    await resolveIssuerSigningKey(tenant?.config.signingKeySecretRef),
+  );
 
   if (env.NEXT_PUBLIC_ISSUER_REGISTRY_ID) {
     const registered = await fetchIssuerPubkey(issuerId, SIM_ACCOUNT);
@@ -358,13 +359,13 @@ async function executeRequest(
         ),
       );
     }
-    const localKey = localIssuerPubkeyBytes(customIssuerClient);
+    const localKey = localIssuerPubkeyBytes(signingIssuerClient);
     if (!Buffer.from(registered).equals(localKey)) {
       return sendResponse(
         NextResponse.json(
           {
             error:
-              "ISSUER_PRIVATE_KEY does not match the selected issuer's registered public key on IssuerRegistry. Choose the issuer that matches your server key, or update ISSUER_PRIVATE_KEY.",
+              "The resolved issuer signing key does not match the selected issuer's registered public key on IssuerRegistry. Choose the issuer that matches the key stored in the secrets provider, or update the stored secret.",
           },
           { status: 403 },
         ),
@@ -543,7 +544,7 @@ async function executeRequest(
       attributes,
       claimParams,
       requestId,
-      issuerClient: customIssuerClient,
+      issuerClient: signingIssuerClient,
     });
     // Stamp the deployment and the circuit version on every credential at mint
     // time (#545, #633). The circuit version is what lets the holder's device

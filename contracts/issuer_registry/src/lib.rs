@@ -34,14 +34,14 @@
 //! Each issuer therefore keeps a *key set*: one current signing key plus a
 //! bounded history of retired keys, each with a validity window.
 //!
-//! * [`rotate_issuer_key`] retires the current key with a validity window long
+//! * [`IssuerRegistry::rotate_issuer_key`] retires the current key with a validity window long
 //!   enough for outstanding credentials to reach their natural expiry, and
 //!   installs the new key as current. Rotation never invalidates existing
 //!   credentials on its own — a retired key keeps verifying submissions until
 //!   its window closes.
-//! * [`revoke_issuer_key`] is the emergency path for compromise: it kills a key
+//! * [`IssuerRegistry::revoke_issuer_key`] is the emergency path for compromise: it kills a key
 //!   immediately instead of waiting out a window.
-//! * [`is_valid_issuer_key`] is the single verification query ProofRegistry uses
+//! * [`IssuerRegistry::is_valid_issuer_key`] is the single verification query ProofRegistry uses
 //!   instead of comparing against a single registered pubkey.
 //!
 //! Re-registering an existing issuer with a *different* pubkey is rejected
@@ -375,7 +375,7 @@ impl IssuerRegistry {
     ///
     /// # Warning
     /// This returns the full list in a single Vec. For production deployments
-    /// with a large number of issuers, prefer [`get_issuers_page`] to bound
+    /// with a large number of issuers, prefer [`IssuerRegistry::get_issuers_page`] to bound
     /// the per-call read footprint and avoid hitting Soroban resource limits.
     pub fn get_issuers(env: Env) -> Vec<Address> {
         env.storage()
@@ -390,7 +390,7 @@ impl IssuerRegistry {
     /// `limit` is capped at 20 to bound the per-call read footprint; passing a
     /// larger value silently uses 20 instead.
     ///
-    /// Use [`issuer_count`] to determine how many pages are needed:
+    /// Use [`IssuerRegistry::issuer_count`] to determine how many pages are needed:
     /// ```text
     /// pages = ceil(issuer_count() / limit)
     /// ```
@@ -421,7 +421,7 @@ impl IssuerRegistry {
     }
 
     /// Total number of registered issuers (including revoked).
-    /// Use this together with [`get_issuers_page`] to iterate the full set
+    /// Use this together with [`IssuerRegistry::get_issuers_page`] to iterate the full set
     /// without loading it all at once.
     pub fn issuer_count(env: Env) -> u32 {
         env.storage()
@@ -439,7 +439,7 @@ impl IssuerRegistry {
     ///
     /// This is the *current* signing key only. To check the key carried by a
     /// proof — which may have been signed by a retired key that is still inside
-    /// its validity window — use [`is_valid_issuer_key`].
+    /// its validity window — use [`IssuerRegistry::is_valid_issuer_key`].
     pub fn get_issuer_pubkey(env: Env, issuer_id: Address) -> BytesN<64> {
         Self::load_issuer(&env, &issuer_id).pubkey
     }
@@ -449,7 +449,7 @@ impl IssuerRegistry {
     ///
     /// A false result also covers an issuer whose current signing key was
     /// emergency-revoked: it cannot issue anything until an admin rotates it to
-    /// a new key. Use [`is_valid_issuer_key`] to check a specific proof's key.
+    /// a new key. Use [`IssuerRegistry::is_valid_issuer_key`] to check a specific proof's key.
     pub fn is_valid_issuer(env: Env, issuer_id: Address, credential_type: Symbol) -> bool {
         match env
             .storage()
@@ -486,7 +486,7 @@ impl IssuerRegistry {
     ///
     /// If the old key was emergency-revoked, rotating installs the replacement
     /// and the revoked key stays dead in the history. To kill a key
-    /// immediately instead, use [`revoke_issuer_key`].
+    /// immediately instead, use [`IssuerRegistry::revoke_issuer_key`].
     // NOTE: `env.events().publish` is deprecated in Soroban v26 in favour of
     // `#[contractevent]`; the rest of the codebase uses value-based publish, so
     // we suppress the warning for consistency.

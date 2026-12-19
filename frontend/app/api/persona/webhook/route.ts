@@ -187,7 +187,7 @@ export async function POST(req: NextRequest) {
     if (dob) attributes.date_of_birth = dob;
     if (alpha2) attributes.country_code = alpha2ToNumeric(alpha2);
 
-    const signer = getIssuerSigner();
+    const signer = await getIssuerSigner();
     const credentials = await signer.issueCredentials(credentialTypes, {
       holder,
       issuerId,
