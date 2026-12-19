@@ -110,3 +110,4 @@ jobs:
           name: stellarcred-e2e-log
           path: e2e.log
           retention-days: 7
+
