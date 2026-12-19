@@ -22,6 +22,11 @@ env:
   BB_VERSION: "0.87.0"
   NODE_VERSION: "20"
 
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── Dependency review: advisories, licenses, maintenance ──────────────────
   # Runs early in the matrix to fail fast on dependency violations.
@@ -134,6 +139,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+      - name: Verify CSP and security-header configuration (#1085)
+        run: node .github/scripts/check-csp-config.mjs
 
   # ── Docs: component ownership matrix agrees with CODEOWNERS ───────────────
   # The matrix in docs/COMPONENT_OWNERSHIP.md is only useful if its paths,
@@ -1202,3 +1210,4 @@ jobs:
           name: coverage-summary-${{ github.sha }}
           path: coverage-artifacts
           retention-days: 14
+
