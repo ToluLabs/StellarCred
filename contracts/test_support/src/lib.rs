@@ -552,15 +552,15 @@ impl Contracts {
 /// [`Contracts::aggregate_call`]; submit it with [`AggregateCall::submit`].
 pub struct AggregateCall {
     /// One issuer per slot, in slot order.
-    issuer_ids: Vec<Address>,
+    pub issuer_ids: Vec<Address>,
     /// One credential type per slot, in slot order.
-    credential_types: Vec<Symbol>,
+    pub credential_types: Vec<Symbol>,
     /// The real aggregate proof.
-    proof: Bytes,
+    pub proof: Bytes,
     /// The real aggregate public inputs.
-    public_inputs: Bytes,
+    pub public_inputs: Bytes,
     /// One expiry per slot.
-    expiries: Vec<u64>,
+    pub expiries: Vec<u64>,
 }
 
 impl AggregateCall {
