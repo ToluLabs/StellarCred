@@ -222,6 +222,39 @@ pub fn derive_nullifier(secret: Field, app_context: Field) -> Field {
     Poseidon2::hash([secret, app_context], 2)
 }
 
+/// Domain separation tag ("SC_NULLIFIER" in ASCII) for cross-dApp replay-resistant
+/// nullifiers (#1027). Ensures outputs can never collide with credential
+/// commitments or legacy 2-input nullifiers.
+pub global SCOPED_NULLIFIER_DOMAIN: Field = 0x53435f4e554c4c4946494552;
+
+/// Derives a domain-separated nullifier bound to a holder's private key,
+/// a designated recipient dApp scope, and a per-proof nonce (#1027):
+///   Poseidon2([SCOPED_NULLIFIER_DOMAIN, private_key, dapp_scope, nonce], 4)
+///
+/// Rejects zero `private_key` or zero `dapp_scope` so degenerate unscoped
+/// nullifiers cannot be forged.
+pub fn derive_scoped_nullifier(
+    private_key: Field,
+    dapp_scope: Field,
+    nonce: Field,
+) -> Field {
+    assert(private_key != 0);
+    assert(dapp_scope != 0);
+    Poseidon2::hash([SCOPED_NULLIFIER_DOMAIN, private_key, dapp_scope, nonce], 4)
+}
+
+/// Asserts that `expected_nullifier` matches the domain-separated nullifier for
+/// `(private_key, dapp_scope, nonce)`.
+pub fn assert_scoped_nullifier(
+    private_key: Field,
+    dapp_scope: Field,
+    nonce: Field,
+    expected_nullifier: Field,
+) {
+    let computed = derive_scoped_nullifier(private_key, dapp_scope, nonce);
+    assert(computed == expected_nullifier);
+}
+
 // --- Tests -------------------------------------------------------------------
 
 #[test]
@@ -251,4 +284,65 @@ fn test_nullifier_different_secrets_in_same_context() {
     let n1 = derive_nullifier(secret_1, app_context);
     let n2 = derive_nullifier(secret_2, app_context);
     assert(n1 != n2);
+}
+
+#[test]
+fn test_scoped_nullifier_deterministic() {
+    let pk: Field = 0x1122334455667788;
+    let scope: Field = 0x646170705f61;
+    let nonce: Field = 7;
+    let n1 = derive_scoped_nullifier(pk, scope, nonce);
+    let n2 = derive_scoped_nullifier(pk, scope, nonce);
+    assert(n1 == n2);
+    assert(n1 != 0);
+    assert_scoped_nullifier(pk, scope, nonce, n1);
+}
+
+#[test]
+fn test_scoped_nullifier_prevents_cross_dapp_replay() {
+    let pk: Field = 0x1122334455667788;
+    let dapp_a: Field = 0x1001;
+    let dapp_b: Field = 0x1002;
+    let nonce: Field = 42;
+    let n_a = derive_scoped_nullifier(pk, dapp_a, nonce);
+    let n_b = derive_scoped_nullifier(pk, dapp_b, nonce);
+    assert(n_a != n_b);
+}
+
+#[test]
+fn test_scoped_nullifier_changes_with_nonce() {
+    let pk: Field = 0x1122334455667788;
+    let scope: Field = 0x1001;
+    let n1 = derive_scoped_nullifier(pk, scope, 1);
+    let n2 = derive_scoped_nullifier(pk, scope, 2);
+    assert(n1 != n2);
+}
+
+#[test]
+fn test_scoped_nullifier_domain_separated() {
+    let pk: Field = 0x9999;
+    let scope: Field = 0x8888;
+    let nonce: Field = 0x7777;
+    let scoped = derive_scoped_nullifier(pk, scope, nonce);
+    let raw_3 = Poseidon2::hash([pk, scope, nonce], 3);
+    let legacy_2 = derive_nullifier(pk, scope);
+    assert(scoped != raw_3);
+    assert(scoped != legacy_2);
+}
+
+#[test(should_fail)]
+fn test_scoped_nullifier_rejects_zero_private_key() {
+    let _ = derive_scoped_nullifier(0, 0x1001, 1);
+}
+
+#[test(should_fail)]
+fn test_scoped_nullifier_rejects_zero_dapp_scope() {
+    let _ = derive_scoped_nullifier(0x112233, 0, 1);
+}
+
+#[test(should_fail)]
+fn test_assert_scoped_nullifier_rejects_mismatched_scope() {
+    let pk: Field = 0x112233;
+    let n_dapp_a = derive_scoped_nullifier(pk, 0x1001, 5);
+    assert_scoped_nullifier(pk, 0x1002, 5, n_dapp_a);
 }
