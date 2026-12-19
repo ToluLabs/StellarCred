@@ -211,6 +211,68 @@ pub struct EventContractUpgraded {
     pub upgraded_at: u64,
 }
 
+/// Payload emitted when a verification key update is proposed (#1011).
+/// Topics: ("cred_ver", "vk_prop", credential_type)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkProposed {
+    pub proposer: Address,
+    pub version: u32,
+    pub proposed_at: u64,
+}
+
+/// Payload emitted when a verification key update proposal receives an approval (#1011).
+/// Topics: ("cred_ver", "vk_appr", credential_type)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkApproved {
+    pub approver: Address,
+    pub version: u32,
+    pub approvals_count: u32,
+    pub threshold: u32,
+}
+
+/// Payload emitted when a pending verification key update proposal is cancelled (#1011).
+/// Topics: ("cred_ver", "vk_canc", credential_type)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkCancelled {
+    pub caller: Address,
+    pub version: u32,
+}
+
+/// Payload emitted when the verification key timelock/multisig configuration is updated (#1011).
+/// Topics: ("cred_ver", "tl_cfg")
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkTimelockConfigured {
+    pub admin: Address,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+/// Multi-signature and timelock configuration for verification key updates (#1011).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VkTimelockConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+/// A pending verification key update proposal (#1011).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VkProposal {
+    pub credential_type: Symbol,
+    pub version: u32,
+    pub vk: Bytes,
+    pub proposed_by: Address,
+    pub proposed_at: u64,
+    pub approvals: Vec<Address>,
+    pub approved_at: u64,
+}
+
 /// Individual proof representation for batch verification (#1015).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
