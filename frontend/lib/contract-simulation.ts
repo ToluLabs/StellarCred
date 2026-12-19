@@ -59,7 +59,13 @@ export type ClaimResult =
 
 /** Outcome of {@link isVerified}. */
 export type VerificationResult =
-  | { status: "verified" | "unverified"; valid: boolean; verifiedAt: number; expiry: number; issue?: undefined }
+  | {
+      status: "verified" | "unverified";
+      valid: boolean;
+      verifiedAt: number;
+      expiry: number;
+      issue?: undefined;
+    }
   | { status: "unknown"; valid?: undefined; verifiedAt: 0; expiry: 0; issue: RpcIssue };
 
 /** Reason a read could not be attempted at all. */
@@ -128,7 +134,7 @@ export async function checkClaim(
         : nativeToScVal(null, { type: "void" }),
     );
     const tx = new TransactionBuilder(account, {
-      fee: BASE_FEE,
+      fee: (BigInt(BASE_FEE) * 2n).toString(),
       networkPassphrase: NETWORK_PASSPHRASE,
     })
       .addOperation(op)
@@ -195,7 +201,7 @@ export async function isVerified(
         : nativeToScVal(null, { type: "void" }),
     );
     const tx = new TransactionBuilder(account, {
-      fee: BASE_FEE,
+      fee: (BigInt(BASE_FEE) * 2n).toString(),
       networkPassphrase: NETWORK_PASSPHRASE,
     })
       .addOperation(op)

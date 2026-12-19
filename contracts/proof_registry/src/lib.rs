@@ -7,6 +7,12 @@
 #![allow(clippy::too_many_arguments)]
 //! ProofRegistry
 //!
+//! v1 public-surface freeze: the canonical compatibility page listing each frozen
+//! surface (contract ABI, events, errors, circuit layouts, version promises) and its
+//! source of truth lives at `docs/v1-public-surface.md`. Changes touching any frozen
+//! surface require sign-off from the contract, circuits, and SDK maintainers per the
+//! release-scope review checklist in that document.
+//!
 //! Caches successful verifications so protocols don't re-run the (expensive)
 //! UltraHonk verifier on every interaction. A holder proves once; the registry
 //! records "this address satisfies credential X until ledger time T". Any gated
@@ -43,6 +49,12 @@
 use soroban_sdk::{
     contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error,
     symbol_short, Address, Bytes, BytesN, Env, Map, Symbol, Val, Vec,
+};
+
+pub mod storage_keys;
+pub use storage_keys::{
+    derive_namespaced_key, BillingKey, DomainKey, NamespacedKey, RevocationKey, SchemaKey,
+    StorageDomain, VerifierKey,
 };
 
 // ── Contract versioning ──────────────────────────────────────────────────────
@@ -168,6 +180,34 @@ pub struct EventVerificationRevoked {
     pub verifier: Address,
 }
 
+/// Payload emitted when a nullifier is seen and recorded for an application context (#395).
+/// Topics: ("proof_reg", "nullifier")
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventNullifierUsed {
+    pub app_context: BytesN<32>,
+    pub nullifier: BytesN<32>,
+    pub recorded_at: u64,
+}
+
+/// Payload emitted when a presentation nonce passes entropy checks and is consumed (#1087).
+/// Topics: ("proof_reg", "nonce")
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventPresentationNonceUsed {
+    pub session_context: BytesN<32>,
+    pub nonce_hash: BytesN<32>,
+    pub recorded_at: u64,
+}
+
+/// Minimum presentation nonce byte length (32 bytes = 256 bits, #1087).
+const MIN_NONCE_BYTES: u32 = 32;
+/// Minimum distinct byte values required in the leading 32 bytes of a presentation nonce (#1087).
+const MIN_NONCE_DISTINCT_BYTES: u32 = 16;
+/// Allowed 1-bit popcount bounds across the leading 256 bits (~8 sigma around 128, #1087).
+const MIN_NONCE_POPCOUNT: u32 = 64;
+const MAX_NONCE_POPCOUNT: u32 = 192;
+
 // Persistent-entry lifetime management
 const DAY_IN_LEDGERS: u32 = 17280;
 const SECONDS_PER_LEDGER: u64 = 5;
@@ -259,6 +299,15 @@ pub struct ProofSubmission {
     pub vk_version: Option<u32>,
 }
 
+/// Resource consumption bounds estimated for recursive / aggregate proof verification.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofResourceEstimate {
+    pub cpu_instructions: u64,
+    pub memory_bytes: u64,
+    pub read_bytes: u64,
+}
+
 #[contracttype]
 pub enum DataKey {
     Admin,
@@ -280,6 +329,12 @@ pub enum DataKey {
     /// scoped, time-boxed grant letting `verifier` read `holder`'s
     /// `credential_type` result via `check_delegated_verification` (#396).
     Delegation(Address, Address, Symbol),
+    /// (app_context, nullifier) -> bool. Stores whether a nullifier has been
+    /// consumed within an application context to enforce Sybil resistance (#395).
+    Nullifier(BytesN<32>, BytesN<32>),
+    /// (session_context, sha256(nonce)) -> bool. Tracks consumed presentation
+    /// nonces to guarantee replay rejection across verification sessions (#1087).
+    PresentationNonce(BytesN<32>, BytesN<32>),
 }
 
 #[contracterror]
@@ -305,6 +360,12 @@ pub enum Error {
     RoleHolderMismatch = 14,
     /// `accept_admin` was called with no pending proposal (#343).
     NoPendingAdmin = 15,
+    /// The nullifier has already been consumed in this application context (#395).
+    NullifierAlreadyUsed = 16,
+    /// The presentation nonce failed minimum 256-bit cryptographic entropy checks (#1087).
+    WeakNonceEntropy = 17,
+    /// The presentation nonce has already been consumed for this verification session (#1087).
+    NonceAlreadyUsed = 18,
 }
 
 #[contract]
@@ -316,6 +377,43 @@ fn vec_u32_to_bytes(env: &Env, vec: &Vec<u32>) -> Bytes {
         bytes.append(&Bytes::from_array(env, &val.to_be_bytes()));
     }
     bytes
+}
+
+/// Verify that a presentation nonce provides at least 256 bits of
+/// cryptographic entropy and rejects weak or predictable patterns (#1087).
+fn has_minimum_nonce_entropy(nonce: &Bytes) -> bool {
+    if nonce.len() < MIN_NONCE_BYTES {
+        return false;
+    }
+
+    let mut sample = [0u8; 32];
+    nonce.slice(0..32).copy_into_slice(&mut sample);
+
+    let mut seen = [false; 256];
+    let mut distinct: u32 = 0;
+    let mut popcount: u32 = 0;
+
+    for &b in &sample {
+        if !seen[usize::from(b)] {
+            seen[usize::from(b)] = true;
+            distinct += 1;
+        }
+        popcount += b.count_ones();
+    }
+
+    if distinct < MIN_NONCE_DISTINCT_BYTES {
+        return false;
+    }
+    if !(MIN_NONCE_POPCOUNT..=MAX_NONCE_POPCOUNT).contains(&popcount) {
+        return false;
+    }
+
+    // Reject constant-stride arithmetic sequences (e.g. 0,1,2..31 or 31,30..0).
+    let first_delta = sample[1].wrapping_sub(sample[0]);
+    let constant_stride = sample
+        .windows(2)
+        .all(|w| w[1].wrapping_sub(w[0]) == first_delta);
+    !constant_stride
 }
 
 #[contractimpl]
@@ -585,6 +683,117 @@ impl ProofRegistry {
         );
     }
 
+    /// Checks if a nullifier has already been recorded for a specific application context (#395).
+    pub fn is_nullifier_used(env: Env, app_context: BytesN<32>, nullifier: BytesN<32>) -> bool {
+        let key = DataKey::Nullifier(app_context, nullifier);
+        env.storage().persistent().has(&key)
+    }
+
+    /// Records a nullifier for a specific application context to enforce one-per-person / Sybil resistance.
+    /// Rejects a second submission/recording with the same nullifier for that context (#395).
+    #[allow(deprecated)]
+    pub fn record_nullifier(env: Env, app_context: BytesN<32>, nullifier: BytesN<32>) {
+        Self::ensure_not_paused(&env);
+        if Self::is_nullifier_used(env.clone(), app_context.clone(), nullifier.clone()) {
+            panic_with_error!(&env, Error::NullifierAlreadyUsed);
+        }
+        let key = DataKey::Nullifier(app_context.clone(), nullifier.clone());
+        env.storage().persistent().set(&key, &true);
+        env.storage().persistent().extend_ttl(&key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+
+        env.events().publish(
+            (
+                symbol_short!("proof_reg"),
+                symbol_short!("nullifier"),
+            ),
+            EventNullifierUsed {
+                app_context,
+                nullifier,
+                recorded_at: env.ledger().timestamp(),
+            },
+        );
+    }
+
+    /// Submits a proof and atomically binds and records a per-app nullifier (#395).
+    /// Rejects on-chain if the nullifier has already been used in this app_context.
+    #[allow(deprecated)]
+    pub fn submit_proof_with_nullifier(
+        env: Env,
+        holder: Address,
+        issuer_id: Address,
+        credential_type: Symbol,
+        proof: Bytes,
+        public_inputs: Bytes,
+        vk_version: Option<u32>,
+        expiry: u64,
+        app_context: BytesN<32>,
+        nullifier: BytesN<32>,
+    ) {
+        Self::record_nullifier(env.clone(), app_context, nullifier);
+        Self::submit_proof(
+            env,
+            holder,
+            issuer_id,
+            credential_type,
+            proof,
+            public_inputs,
+            vk_version,
+            expiry,
+        );
+    }
+
+    /// Returns true if `nonce` satisfies minimum 256-bit cryptographic entropy
+    /// requirements for presentation exchanges (#1087).
+    pub fn verify_nonce_entropy(_env: Env, nonce: Bytes) -> bool {
+        has_minimum_nonce_entropy(&nonce)
+    }
+
+    /// Returns true if `nonce` has already been consumed within `session_context` (#1087).
+    pub fn is_presentation_nonce_used(
+        env: Env,
+        session_context: BytesN<32>,
+        nonce: Bytes,
+    ) -> bool {
+        let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
+        let key = DataKey::PresentationNonce(session_context, nonce_hash);
+        env.storage().persistent().has(&key)
+    }
+
+    /// Validates minimum 256-bit cryptographic entropy on `nonce` and records it
+    /// in persistent state under `session_context` to prevent replay across
+    /// verification sessions (#1087).
+    #[allow(deprecated)]
+    pub fn consume_presentation_nonce(
+        env: Env,
+        session_context: BytesN<32>,
+        nonce: Bytes,
+    ) {
+        Self::ensure_not_paused(&env);
+        if !has_minimum_nonce_entropy(&nonce) {
+            panic_with_error!(&env, Error::WeakNonceEntropy);
+        }
+
+        let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
+        let key = DataKey::PresentationNonce(session_context.clone(), nonce_hash.clone());
+        if env.storage().persistent().has(&key) {
+            panic_with_error!(&env, Error::NonceAlreadyUsed);
+        }
+
+        env.storage().persistent().set(&key, &true);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+
+        env.events().publish(
+            (symbol_short!("proof_reg"), symbol_short!("nonce")),
+            EventPresentationNonceUsed {
+                session_context,
+                nonce_hash,
+                recorded_at: env.ledger().timestamp(),
+            },
+        );
+    }
+
     /// Batch submission - one event per credential.
     #[allow(deprecated)]
     pub fn submit_proofs(
@@ -683,6 +892,59 @@ impl ProofRegistry {
         results
     }
 
+    fn verify_aggregate_proof_internal(
+        env: &Env,
+        issuer_ids: &Vec<Address>,
+        credential_types: &Vec<Symbol>,
+        proof: &Bytes,
+        public_inputs: &Bytes,
+        expiries: &Vec<u64>,
+    ) {
+        Self::ensure_not_paused(env);
+
+        let verifier = VerifierClient::new(env, &Self::verifier(env));
+        if !verifier.verify_proof(&symbol_short!("aggregate"), proof, public_inputs, &None) {
+            panic_with_error!(env, Error::VerificationFailed);
+        }
+
+        let num = Self::read_u64_field(public_inputs, AGG_FIELD_NUM_CREDENTIALS);
+        if num != credential_types.len() as u64
+            || num < 2
+            || num > MAX_BATCH_SIZE as u64
+            || issuer_ids.len() != credential_types.len()
+            || expiries.len() != credential_types.len()
+        {
+            panic_with_error!(env, Error::AggregateLayoutInvalid);
+        }
+
+        for expiry in expiries.iter() {
+            Self::validate_expiry(env, expiry);
+        }
+
+        let registry = IssuerClient::new(env, &Self::issuer_registry(env));
+
+        let mut field_offset: u32 = 0;
+        for i in 0..credential_types.len() {
+            let ct = credential_types.get(i).unwrap();
+            let issuer = issuer_ids.get(i).unwrap();
+
+            if !registry.is_valid_issuer(&issuer, &ct) {
+                panic_with_error!(env, Error::IssuerNotTrusted);
+            }
+
+            let presented = Self::pubkey_from_public_inputs(
+                env,
+                public_inputs,
+                field_offset + PUBKEY_START_FIELD,
+            );
+            if !registry.is_valid_issuer_key(&issuer, &presented) {
+                panic_with_error!(env, Error::IssuerKeyMismatch);
+            }
+
+            field_offset += Self::aggregate_field_count(&ct);
+        }
+    }
+
     /// Aggregate proof submission with per-credential expiries.
     #[allow(deprecated)]
     pub fn submit_aggregate_proof(
@@ -695,28 +957,15 @@ impl ProofRegistry {
         expiries: Vec<u64>,
     ) {
         holder.require_auth();
-        Self::ensure_not_paused(&env);
+        Self::verify_aggregate_proof_internal(
+            &env,
+            &issuer_ids,
+            &credential_types,
+            &proof,
+            &public_inputs,
+            &expiries,
+        );
 
-        let verifier = VerifierClient::new(&env, &Self::verifier(&env));
-        if !verifier.verify_proof(&symbol_short!("aggregate"), &proof, &public_inputs, &None) {
-            panic_with_error!(&env, Error::VerificationFailed);
-        }
-
-        let num = Self::read_u64_field(&public_inputs, AGG_FIELD_NUM_CREDENTIALS);
-        if num != credential_types.len() as u64
-            || num < 2
-            || num > MAX_BATCH_SIZE as u64
-            || issuer_ids.len() != credential_types.len()
-            || expiries.len() != credential_types.len()
-        {
-            panic_with_error!(&env, Error::AggregateLayoutInvalid);
-        }
-
-        for expiry in expiries.iter() {
-            Self::validate_expiry(&env, expiry);
-        }
-
-        let registry = IssuerClient::new(&env, &Self::issuer_registry(&env));
         let now = env.ledger().timestamp();
 
         let mut field_offset: u32 = 0;
@@ -724,22 +973,17 @@ impl ProofRegistry {
             let ct = credential_types.get(i).unwrap();
             let issuer = issuer_ids.get(i).unwrap();
 
-            if !registry.is_valid_issuer(&issuer, &ct) {
-                panic_with_error!(&env, Error::IssuerNotTrusted);
-            }
-
-            let presented = Self::pubkey_from_public_inputs(
-                &env,
-                &public_inputs,
-                field_offset + PUBKEY_START_FIELD,
-            );
-            if !registry.is_valid_issuer_key(&issuer, &presented) {
-                panic_with_error!(&env, Error::IssuerKeyMismatch);
-            }
-
             let threshold =
                 Self::extract_threshold_from_aggregate(&ct, &public_inputs, field_offset);
-            Self::store_claim(&env, &holder, &ct, now, expiries.get(i).unwrap(), threshold, issuer.clone());
+            Self::store_claim(
+                &env,
+                &holder,
+                &ct,
+                now,
+                expiries.get(i).unwrap(),
+                threshold,
+                issuer.clone(),
+            );
 
             env.events().publish(
                 (
@@ -756,6 +1000,68 @@ impl ProofRegistry {
             );
 
             field_offset += Self::aggregate_field_count(&ct);
+        }
+    }
+
+    // view-only: no state writes permitted
+    /// Dry-run simulation entry point for estimating resource consumption of recursive/aggregate proof verification.
+    ///
+    /// Runs the complete read and verification path — validating credential layout, verifying
+    /// the cryptographic UltraHonk proof against the registered verification key, and checking
+    /// issuer trust and public keys — without performing any state writes or emitting events.
+    ///
+    /// In on-chain WASM execution, contracts cannot query host resource meters from within the guest runtime;
+    /// this function intentionally returns a zeroed `ProofResourceEstimate` as the on-chain return value.
+    /// The actual resource consumption (CPU instructions, memory bytes, read bytes) is measured externally
+    /// by the Soroban host and returned in the RPC `simulateTransaction` response envelope.
+    ///
+    /// In the native test environment (`#[cfg(any(test, feature = "testutils"))]`), the struct is
+    /// populated using `env.cost_estimate()` so unit and integration tests can inspect simulated bounds directly.
+    pub fn estimate_proof_resources(
+        env: Env,
+        holder: Address,
+        issuer_ids: Vec<Address>,
+        credential_types: Vec<Symbol>,
+        proof: Bytes,
+        public_inputs: Bytes,
+        expiries: Vec<u64>,
+    ) -> ProofResourceEstimate {
+        let _ = holder;
+        Self::verify_aggregate_proof_internal(
+            &env,
+            &issuer_ids,
+            &credential_types,
+            &proof,
+            &public_inputs,
+            &expiries,
+        );
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let budget = env.cost_estimate().budget();
+            let cpu_instructions = budget.cpu_instruction_cost();
+            let memory_bytes = budget.memory_bytes_cost();
+            let read_bytes = match env.host().get_last_invocation_resources() {
+                Some(res) if res.disk_read_bytes > 0 => res.disk_read_bytes as u64,
+                _ => {
+                    let input_bytes =
+                        (proof.len() as u64).saturating_add(public_inputs.len() as u64);
+                    input_bytes.saturating_add(256)
+                }
+            };
+            ProofResourceEstimate {
+                cpu_instructions,
+                memory_bytes,
+                read_bytes,
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            ProofResourceEstimate {
+                cpu_instructions: 0,
+                memory_bytes: 0,
+                read_bytes: 0,
+            }
         }
     }
 
@@ -1151,6 +1457,264 @@ impl ProofRegistry {
         // For now, this serves as a checkpoint for audit trail
     }
 
+    // ── Partner fee tiering & rebate hooks (#1021) ───────────────────────────
+
+    /// Admin-only: configure protocol partner fee tiers and epoch window (#1021).
+    ///
+    /// Tiers must be sorted strictly ascending by `min_volume`, contain at most
+    /// `MAX_FEE_TIERS` entries, and keep `discount_bps <= 10_000`.
+    #[allow(deprecated)]
+    pub fn configure_fee_tiers(
+        env: Env,
+        base_fee: i128,
+        epoch_duration_secs: u64,
+        tiers: Vec<FeeTier>,
+    ) {
+        let admin = Self::require_role(&env, &symbol_short!("admin"));
+
+        if base_fee < 0 || epoch_duration_secs == 0 || tiers.len() > MAX_FEE_TIERS {
+            panic_with_error!(&env, Error::InvalidFeeConfig);
+        }
+
+        let mut prev_min: Option<u64> = None;
+        for tier in tiers.iter() {
+            if tier.discount_bps > MAX_DISCOUNT_BPS {
+                panic_with_error!(&env, Error::InvalidFeeConfig);
+            }
+            if let Some(prev) = prev_min {
+                if tier.min_volume <= prev {
+                    panic_with_error!(&env, Error::InvalidFeeConfig);
+                }
+            }
+            prev_min = Some(tier.min_volume);
+        }
+
+        let tier_count = tiers.len();
+        let config = FeeConfig {
+            base_fee,
+            epoch_duration_secs,
+            tiers,
+        };
+        let key = DataKey::Domain(DomainKey::Billing(BillingKey::FeeConfig));
+        env.storage().instance().set(&key, &config);
+
+        env.events().publish(
+            (symbol_short!("proof_reg"), symbol_short!("fee_cfg")),
+            EventFeeConfigUpdated {
+                admin,
+                base_fee,
+                epoch_duration_secs,
+                tier_count,
+            },
+        );
+    }
+
+    /// Public view: returns the current partner fee tier configuration, if set (#1021).
+    pub fn get_fee_config(env: Env) -> Option<FeeConfig> {
+        let key = DataKey::Domain(DomainKey::Billing(BillingKey::FeeConfig));
+        env.storage().instance().get(&key)
+    }
+
+    /// Public view: calculates the fee and rebate quote for `partner` performing
+    /// `verification_count` verifications in the current epoch (#1021).
+    pub fn calculate_partner_fee(env: Env, partner: Address, verification_count: u64) -> FeeQuote {
+        Self::compute_fee_quote(&env, &partner, verification_count)
+    }
+
+    /// Records `count` protocol verifications for `partner`, applying the active
+    /// epoch's fee tier and accruing any earned rebate (#1021).
+    #[allow(deprecated)]
+    pub fn record_partner_verification(env: Env, partner: Address, count: u64) -> FeeQuote {
+        partner.require_auth();
+        Self::ensure_not_paused(&env);
+
+        if count == 0 {
+            panic_with_error!(&env, Error::InvalidFeeConfig);
+        }
+
+        let quote = Self::compute_fee_quote(&env, &partner, count);
+        let vol_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerVolume(
+            partner.clone(),
+        )));
+
+        let mut volume = Self::load_partner_volume(&env, &partner, quote.epoch);
+        volume.verification_count = volume.verification_count.saturating_add(count);
+        volume.total_fees_charged = volume
+            .total_fees_charged
+            .checked_add(quote.net_fee)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidFeeConfig));
+        volume.total_rebates_accrued = volume
+            .total_rebates_accrued
+            .checked_add(quote.rebate_amount)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidFeeConfig));
+
+        env.storage().persistent().set(&vol_key, &volume);
+        env.storage()
+            .persistent()
+            .extend_ttl(&vol_key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+
+        if quote.rebate_amount > 0 {
+            let rebate_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerRebate(
+                partner.clone(),
+                quote.epoch,
+            )));
+            let existing: i128 = env.storage().persistent().get(&rebate_key).unwrap_or(0);
+            let updated = existing
+                .checked_add(quote.rebate_amount)
+                .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidFeeConfig));
+            env.storage().persistent().set(&rebate_key, &updated);
+            env.storage()
+                .persistent()
+                .extend_ttl(&rebate_key, PROOF_BUMP_THRESHOLD, PROOF_TTL);
+        }
+
+        env.events().publish(
+            (
+                symbol_short!("proof_reg"),
+                symbol_short!("fee_rec"),
+                partner.clone(),
+            ),
+            EventPartnerVerificationRecorded {
+                partner,
+                epoch: quote.epoch,
+                volume: volume.verification_count,
+                net_fee: quote.net_fee,
+                rebate_amount: quote.rebate_amount,
+                discount_bps: quote.discount_bps,
+            },
+        );
+
+        quote
+    }
+
+    /// Public view: returns `partner`'s verification volume and fee totals for
+    /// the active epoch (#1021).
+    pub fn get_partner_volume(env: Env, partner: Address) -> PartnerVolume {
+        let Some(cfg) = Self::get_fee_config(env.clone()) else {
+            return PartnerVolume {
+                epoch: 0,
+                verification_count: 0,
+                total_fees_charged: 0,
+                total_rebates_accrued: 0,
+            };
+        };
+        let current_epoch = env.ledger().timestamp() / cfg.epoch_duration_secs;
+        Self::load_partner_volume(&env, &partner, current_epoch)
+    }
+
+    /// Public view: returns the unclaimed rebate balance accrued by `partner`
+    /// in `epoch` (#1021).
+    pub fn get_claimable_rebate(env: Env, partner: Address, epoch: u64) -> i128 {
+        let rebate_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerRebate(
+            partner, epoch,
+        )));
+        env.storage().persistent().get(&rebate_key).unwrap_or(0)
+    }
+
+    /// Claims and zeroes out `partner`'s accrued rebate balance for `epoch` (#1021).
+    #[allow(deprecated)]
+    pub fn claim_partner_rebate(env: Env, partner: Address, epoch: u64) -> i128 {
+        partner.require_auth();
+        let rebate_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerRebate(
+            partner.clone(),
+            epoch,
+        )));
+        let amount: i128 = env.storage().persistent().get(&rebate_key).unwrap_or(0);
+        if amount > 0 {
+            env.storage().persistent().remove(&rebate_key);
+            env.events().publish(
+                (
+                    symbol_short!("proof_reg"),
+                    symbol_short!("rebate"),
+                    partner.clone(),
+                ),
+                EventRebateClaimed {
+                    partner,
+                    epoch,
+                    amount,
+                },
+            );
+        }
+        amount
+    }
+
+    // ── Domain-separated storage key derivation (#1022) ──────────────────────
+
+    /// Public view: deterministically derives a collision-resistant,
+    /// domain-separated storage key for nested credential registries (#1022).
+    pub fn derive_storage_key(
+        env: Env,
+        domain: StorageDomain,
+        namespace: Bytes,
+        raw_id: Bytes,
+    ) -> NamespacedKey {
+        derive_namespaced_key(&env, domain, &namespace, &raw_id)
+    }
+
+    fn load_partner_volume(env: &Env, partner: &Address, current_epoch: u64) -> PartnerVolume {
+        let vol_key = DataKey::Domain(DomainKey::Billing(BillingKey::PartnerVolume(
+            partner.clone(),
+        )));
+        match env.storage().persistent().get::<_, PartnerVolume>(&vol_key) {
+            Some(vol) if vol.epoch == current_epoch => vol,
+            _ => PartnerVolume {
+                epoch: current_epoch,
+                verification_count: 0,
+                total_fees_charged: 0,
+                total_rebates_accrued: 0,
+            },
+        }
+    }
+
+    fn compute_fee_quote(env: &Env, partner: &Address, verification_count: u64) -> FeeQuote {
+        let Some(cfg) = Self::get_fee_config(env.clone()) else {
+            return FeeQuote {
+                base_fee: 0,
+                discount_bps: 0,
+                rebate_amount: 0,
+                net_fee: 0,
+                tier_index: 0,
+                epoch: 0,
+                epoch_volume: 0,
+            };
+        };
+
+        let current_epoch = env.ledger().timestamp() / cfg.epoch_duration_secs;
+        let current_vol = Self::load_partner_volume(env, partner, current_epoch);
+        let projected_volume = current_vol
+            .verification_count
+            .saturating_add(verification_count);
+
+        let mut discount_bps: u32 = 0;
+        let mut tier_index: u32 = 0;
+        for (idx, tier) in cfg.tiers.iter().enumerate() {
+            if projected_volume >= tier.min_volume {
+                discount_bps = tier.discount_bps;
+                tier_index = idx as u32;
+            }
+        }
+
+        let total_base = cfg
+            .base_fee
+            .checked_mul(i128::from(verification_count))
+            .unwrap_or_else(|| panic_with_error!(env, Error::InvalidFeeConfig));
+        let rebate_amount = total_base
+            .checked_mul(i128::from(discount_bps))
+            .unwrap_or_else(|| panic_with_error!(env, Error::InvalidFeeConfig))
+            / i128::from(MAX_DISCOUNT_BPS);
+        let net_fee = total_base - rebate_amount;
+
+        FeeQuote {
+            base_fee: total_base,
+            discount_bps,
+            rebate_amount,
+            net_fee,
+            tier_index,
+            epoch: current_epoch,
+            epoch_volume: projected_volume,
+        }
+    }
+
     fn validate_expiry(env: &Env, expiry: u64) {
         let now = env.ledger().timestamp();
         if expiry <= now {
@@ -1329,6 +1893,9 @@ impl ProofRegistry {
         admin.require_auth();
     }
 }
+
+#[cfg(not(target_family = "wasm"))]
+pub mod sim;
 
 #[cfg(test)]
 mod test;

@@ -11,6 +11,7 @@ import { IconArrowLeft, IconKey, IconAlertTriangle, IconShieldCheck } from "@tab
 import type { CredentialPreviewData } from "@/lib/credential-preview";
 import { formatAttributeDisplay } from "@/lib/credential-preview";
 import { truncateAddress } from "@/lib/format";
+import { sanitizeCredentialText } from "@/lib/security/credential-sanitizer";
 
 interface CredentialPreviewProps {
   data: CredentialPreviewData;
@@ -69,17 +70,22 @@ function PreviewRow({
   );
 }
 
-export function CredentialPreview({
-  data,
-  onConfirm,
-  onBack,
-  busy,
-}: CredentialPreviewProps) {
+export function CredentialPreview({ data, onConfirm, onBack, busy }: CredentialPreviewProps) {
   const displayValue = formatAttributeDisplay(
     data.type,
     data.attributeValue ?? "",
     data.attributeLabel,
   );
+  const safeTitle = sanitizeCredentialText(data.title);
+  const safeClaimLabel = sanitizeCredentialText(data.claimLabel);
+  const safeAttributeLabel = data.attributeLabel
+    ? sanitizeCredentialText(data.attributeLabel, { maxLength: 128 })
+    : null;
+  const safeDisplayValue = displayValue ? sanitizeCredentialText(displayValue) : null;
+  const safeHolder = sanitizeCredentialText(data.holder, { maxLength: 128 });
+  const safeIssuerName = sanitizeCredentialText(data.issuerName, { maxLength: 128 });
+  const safeIssuerId = sanitizeCredentialText(data.issuerId, { maxLength: 128 });
+  const safeExpiry = sanitizeCredentialText(data.expiry, { maxLength: 64 });
 
   return (
     <div className="card reveal" style={{ maxWidth: 560, margin: "0 auto" }}>
@@ -88,9 +94,7 @@ export function CredentialPreview({
         <span className="eyebrow" style={{ marginBottom: "0.4rem", display: "block" }}>
           Confirm before signing
         </span>
-        <h2 style={{ fontSize: "1.35rem", margin: 0 }}>
-          Review the attestation
-        </h2>
+        <h2 style={{ fontSize: "1.35rem", margin: 0 }}>Review the attestation</h2>
         <p
           style={{
             fontSize: "0.8125rem",
@@ -99,8 +103,7 @@ export function CredentialPreview({
             lineHeight: 1.55,
           }}
         >
-          Once you sign, the commitment is irrevocable. Check every field
-          before proceeding.
+          Once you sign, the commitment is irrevocable. Check every field before proceeding.
         </p>
       </div>
 
@@ -113,22 +116,22 @@ export function CredentialPreview({
           marginBottom: "1.25rem",
         }}
       >
-        <PreviewRow label="Credential type" value={data.title} />
-        <PreviewRow label="Claim / threshold" value={data.claimLabel} />
-        {data.attributeLabel && displayValue && (
-          <PreviewRow label={data.attributeLabel} value={displayValue} />
+        <PreviewRow label="Credential type" value={safeTitle} />
+        <PreviewRow label="Claim / threshold" value={safeClaimLabel} />
+        {safeAttributeLabel && safeDisplayValue && (
+          <PreviewRow label={safeAttributeLabel} value={safeDisplayValue} />
         )}
-        <PreviewRow label="Holder" value={data.holder} mono />
-        <PreviewRow label="Issuer" value={data.issuerName} />
+        <PreviewRow label="Holder" value={safeHolder} mono />
+        <PreviewRow label="Issuer" value={safeIssuerName} />
         <PreviewRow
           label="Issuer address"
           value={
-            <span className="mono" title={data.issuerId}>
-              {truncateAddress(data.issuerId)}
+            <span className="mono" title={safeIssuerId}>
+              {truncateAddress(safeIssuerId)}
             </span>
           }
         />
-        <PreviewRow label="Expiry" value={data.expiry} />
+        <PreviewRow label="Expiry" value={safeExpiry} />
       </div>
 
       {/* Privacy notice */}
@@ -145,20 +148,21 @@ export function CredentialPreview({
       >
         <IconKey size={16} style={{ color: "var(--faint)", flexShrink: 0, marginTop: 1 }} />
         <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)", lineHeight: 1.55 }}>
-          {data.attributeLabel
-            ? <>
-                This <strong style={{ color: "var(--text)" }}>{data.attributeLabel.toLowerCase()}</strong> is
-                hashed into a Poseidon2 commitment. The issuance service stores
-                only that commitment in its audit log, not the raw attribute.
-                The signed credential retains proof material on the holder&apos;s
-                device so they can later prove this claim.
-              </>
-            : <>
-                A fresh random secret is hashed into a Poseidon2 commitment.
-                The issuance service stores only that commitment in its audit
-                log; the signed credential retains the proof material needed to
-                prove the binary claim.
-              </>}
+          {data.attributeLabel ? (
+            <>
+              This{" "}
+              <strong style={{ color: "var(--text)" }}>{data.attributeLabel.toLowerCase()}</strong>{" "}
+              is hashed into a Poseidon2 commitment. The issuance service stores only that
+              commitment in its audit log, not the raw attribute. The signed credential retains
+              proof material on the holder&apos;s device so they can later prove this claim.
+            </>
+          ) : (
+            <>
+              A fresh random secret is hashed into a Poseidon2 commitment. The issuance service
+              stores only that commitment in its audit log; the signed credential retains the proof
+              material needed to prove the binary claim.
+            </>
+          )}
         </p>
       </div>
 
@@ -175,11 +179,14 @@ export function CredentialPreview({
           marginBottom: "1.5rem",
         }}
       >
-        <IconAlertTriangle size={16} style={{ color: "var(--warn)", flexShrink: 0, marginTop: 1 }} />
+        <IconAlertTriangle
+          size={16}
+          style={{ color: "var(--warn)", flexShrink: 0, marginTop: 1 }}
+        />
         <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)", lineHeight: 1.55 }}>
-          Signing is <strong style={{ color: "var(--text)" }}>irrevocable</strong>.
-          A wrong threshold or expiry can only be fixed by revoking and
-          re-issuing the credential. Use the Back button to correct any field.
+          Signing is <strong style={{ color: "var(--text)" }}>irrevocable</strong>. A wrong
+          threshold or expiry can only be fixed by revoking and re-issuing the credential. Use the
+          Back button to correct any field.
         </p>
       </div>
 

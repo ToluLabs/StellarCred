@@ -7,11 +7,8 @@
 // or opens.
 
 import { parseCredential, type Credential } from "./credential";
-import {
-  encryptWithPassphrase,
-  decryptWithPassphrase,
-  DecryptionError,
-} from "./credential-crypto";
+import { filterCredentialForExport } from "./export-visibility";
+import { encryptWithPassphrase, decryptWithPassphrase, DecryptionError } from "./credential-crypto";
 
 export { DecryptionError };
 
@@ -30,14 +27,18 @@ export async function buildTransferUrl(
   passphrase: string,
   origin: string = BASE_URL,
 ): Promise<string> {
-  const payload = await encryptWithPassphrase(JSON.stringify(cred), passphrase);
+  const exportableCredential = filterCredentialForExport(cred);
+  const payload = await encryptWithPassphrase(JSON.stringify(exportableCredential), passphrase);
   const url = new URL("/holder", origin);
   url.searchParams.set(IMPORT_PARAM, payload);
   return url.toString();
 }
 
 /** Reverses buildTransferUrl's encryption. Throws DecryptionError on a wrong passphrase. */
-export async function decryptTransferPayload(payload: string, passphrase: string): Promise<Credential> {
+export async function decryptTransferPayload(
+  payload: string,
+  passphrase: string,
+): Promise<Credential> {
   const json = await decryptWithPassphrase(payload, passphrase);
   return parseCredential(json);
 }

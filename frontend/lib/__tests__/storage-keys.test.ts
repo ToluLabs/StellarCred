@@ -18,12 +18,16 @@ describe("storage-keys", () => {
   describe("STORAGE_KEYS enumeration", () => {
     it("exports all expected storage keys", () => {
       expect(STORAGE_KEYS.CREDENTIALS).toBe("stellarcred:credentials");
+      expect(STORAGE_KEYS.EXPORT_VISIBILITY).toBe("stellarcred:export-visibility");
       expect(STORAGE_KEYS.PROOF_CACHE).toBe("stellarcred:proof-cache");
       expect(STORAGE_KEYS.PROOF_TIMELINE_PREFIX).toBe("proofTimeline:");
       expect(STORAGE_KEYS.ONBOARDING).toBe("stellarcred:onboarding");
       expect(STORAGE_KEYS.ONBOARDING_LEGACY).toBe("stellarcred_onboarding_seen");
       expect(STORAGE_KEYS.WALLET_ID).toBe("stellarcred:wallet-id");
       expect(STORAGE_KEYS.THEME).toBe("theme");
+      expect(STORAGE_KEYS.ONBOARDING_NUDGE_DISMISSED).toBe(
+        "stellarcred:onboarding-nudge-dismissed",
+      );
     });
   });
 
@@ -64,15 +68,17 @@ describe("storage-keys", () => {
       localStorage.setItem(STORAGE_KEYS.THEME, "light");
 
       const allKeys = getAllStorageKeys();
-      
+
       // Should include all static keys
       expect(allKeys).toContain(STORAGE_KEYS.CREDENTIALS);
+      expect(allKeys).toContain(STORAGE_KEYS.EXPORT_VISIBILITY);
       expect(allKeys).toContain(STORAGE_KEYS.PROOF_CACHE);
       expect(allKeys).toContain(STORAGE_KEYS.ONBOARDING);
       expect(allKeys).toContain(STORAGE_KEYS.ONBOARDING_LEGACY);
       expect(allKeys).toContain(STORAGE_KEYS.WALLET_ID);
       expect(allKeys).toContain(STORAGE_KEYS.THEME);
-      
+      expect(allKeys).toContain(STORAGE_KEYS.ONBOARDING_NUDGE_DISMISSED);
+
       // Should include dynamic timeline keys
       expect(allKeys).toContain("proofTimeline:c1");
       expect(allKeys).toContain("proofTimeline:c2");
@@ -81,22 +87,26 @@ describe("storage-keys", () => {
     it("includes keys even when they don't exist in storage", () => {
       // getAllStorageKeys returns the enumerated keys, not just what's in storage
       const allKeys = getAllStorageKeys();
-      
+
       expect(allKeys).toContain(STORAGE_KEYS.CREDENTIALS);
+      expect(allKeys).toContain(STORAGE_KEYS.EXPORT_VISIBILITY);
       expect(allKeys).toContain(STORAGE_KEYS.PROOF_CACHE);
       expect(allKeys).toContain(STORAGE_KEYS.ONBOARDING);
       expect(allKeys).toContain(STORAGE_KEYS.WALLET_ID);
       expect(allKeys).toContain(STORAGE_KEYS.THEME);
+      expect(allKeys).toContain(STORAGE_KEYS.ONBOARDING_NUDGE_DISMISSED);
     });
   });
 
   describe("isStellarCredKey", () => {
     it("identifies static StellarCred keys", () => {
       expect(isStellarCredKey(STORAGE_KEYS.CREDENTIALS)).toBe(true);
+      expect(isStellarCredKey(STORAGE_KEYS.EXPORT_VISIBILITY)).toBe(true);
       expect(isStellarCredKey(STORAGE_KEYS.PROOF_CACHE)).toBe(true);
       expect(isStellarCredKey(STORAGE_KEYS.ONBOARDING)).toBe(true);
       expect(isStellarCredKey(STORAGE_KEYS.WALLET_ID)).toBe(true);
       expect(isStellarCredKey(STORAGE_KEYS.THEME)).toBe(true);
+      expect(isStellarCredKey(STORAGE_KEYS.ONBOARDING_NUDGE_DISMISSED)).toBe(true);
     });
 
     it("identifies timeline keys by prefix", () => {

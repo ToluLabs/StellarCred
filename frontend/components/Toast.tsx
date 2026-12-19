@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useTranslations } from "next-intl";
 import {
   IconCheck,
   IconX,
@@ -18,6 +19,7 @@ import {
   IconLoader2,
 } from "@tabler/icons-react";
 import { EXPLORER_TX } from "@/lib/stellar";
+import { truncateTxHash } from "@/lib/format";
 
 type ToastVariant = "info" | "success" | "error";
 
@@ -87,11 +89,20 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           resultId = last.id;
           const timer = timers.current.get(last.id);
           if (timer) clearTimeout(timer);
-          timers.current.set(last.id, setTimeout(() => dismiss(last.id), AUTO_DISMISS_MS));
+          timers.current.set(
+            last.id,
+            setTimeout(() => dismiss(last.id), AUTO_DISMISS_MS),
+          );
           return [...prev.slice(0, -1), { ...last, count: last.count + 1 }];
         }
 
-        const entry: ToastEntry = { id: resultId, variant, message, txHash: opts?.txHash, count: 1 };
+        const entry: ToastEntry = {
+          id: resultId,
+          variant,
+          message,
+          txHash: opts?.txHash,
+          count: 1,
+        };
         const next = [...prev, entry];
         const removed = next.length > MAX_VISIBLE_TOASTS ? next.slice(0, -MAX_VISIBLE_TOASTS) : [];
         removed.forEach((toast) => {
@@ -99,7 +110,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           if (timer) clearTimeout(timer);
           timers.current.delete(toast.id);
         });
-        timers.current.set(resultId, setTimeout(() => dismiss(resultId), AUTO_DISMISS_MS));
+        timers.current.set(
+          resultId,
+          setTimeout(() => dismiss(resultId), AUTO_DISMISS_MS),
+        );
         return next.slice(-MAX_VISIBLE_TOASTS);
       });
       return resultId;
@@ -120,8 +134,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {mounted &&
-        createPortal(<ToastStack toasts={toasts} onDismiss={dismiss} />, document.body)}
+      {mounted && createPortal(<ToastStack toasts={toasts} onDismiss={dismiss} />, document.body)}
     </ToastContext.Provider>
   );
 }
@@ -150,13 +163,14 @@ function ToastStack({
 }
 
 function ToastItem({ toast, onDismiss }: { toast: ToastEntry; onDismiss: () => void }) {
+  const t = useTranslations();
   const icon =
     toast.variant === "success" ? (
       <IconCheck size={13} stroke={2.5} />
     ) : toast.variant === "error" ? (
       <IconAlertTriangle size={13} stroke={2} />
     ) : (
-      <IconLoader2 size={13} stroke={2} className="spin" />
+      <IconLoader2 size={13} stroke={2} className="spin" aria-hidden="true" />
     );
 
   return (
@@ -174,12 +188,12 @@ function ToastItem({ toast, onDismiss }: { toast: ToastEntry; onDismiss: () => v
             rel="noreferrer"
             className="toast-link"
           >
-            {toast.txHash.slice(0, 8)}...{toast.txHash.slice(-6)}
+            {truncateTxHash(toast.txHash)}
             <IconExternalLink size={11} />
           </a>
         )}
       </div>
-      <button className="toast-close" onClick={onDismiss} aria-label="Dismiss notification">
+      <button className="toast-close" onClick={onDismiss} aria-label={t("common.dismiss")}>
         <IconX size={13} />
       </button>
     </div>
