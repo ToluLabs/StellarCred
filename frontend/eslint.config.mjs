@@ -1,7 +1,6 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
-import tseslint from "@typescript-eslint/eslint-plugin";
 import tsParser from "@typescript-eslint/parser";
 
 // Flat-config replacement for the legacy .eslintrc.json that used to back
@@ -40,7 +39,6 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-floating-promises": ["error", { ignoreVoid: true }],
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
     },
-    plugins: { "@typescript-eslint": tseslint },
   },
   globalIgnores([
     // Default ignores of eslint-config-next (re-declared because globalIgnores
