@@ -23,7 +23,7 @@ PNPM_MAJOR      := 9
         ci-cache-setup ci-cache-save build-contracts-fast \
         compile-circuits check-circuits \
         build-frontend test-frontend lint-frontend test-sdk docs-sdk test-example test-a11y \
-        build-indexer test-indexer lint-indexer run-indexer \
+        build-indexer test-indexer lint-indexer run-indexer dev \
         backfill backfill-resume
 
 # ------------------------------------------------------------------------------
@@ -64,6 +64,7 @@ help:
 	@echo "  make test-indexer    - Run Jest test suite for indexer"
 	@echo "  make lint-indexer    - Run ESLint on indexer service code"
 	@echo "  make run-indexer     - Start local indexer service"
+	@echo "  make dev             - Start frontend + indexer together (checks ports first)"
 	@echo "  make backfill        - Backfill a bounded ledger range (FROM=, TO=; TO defaults to head)"
 	@echo "  make backfill-resume - Resume an interrupted backfill from its checkpoint"
 
@@ -305,6 +306,13 @@ lint-indexer:
 ## run-indexer: Start the indexer service locally
 run-indexer:
 	cd services/indexer && npm start
+
+## dev: Start frontend and indexer together for local development
+## Checks that ports 3000 (frontend) and 3001 (indexer) are free before
+## launching. Override with PORT= and INDEXER_PORT= if the defaults are taken:
+##   make dev PORT=3002 INDEXER_PORT=3003
+dev:
+	bash ./scripts/dev.sh
 
 # ------------------------------------------------------------------------------
 # Indexer Backfill (bounded, resumable, separate from the live poll loop)
