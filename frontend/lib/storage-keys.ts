@@ -16,7 +16,11 @@
  * All localStorage keys used by StellarCred, organized by category.
  */
 export const STORAGE_KEYS = {
-  /** Encrypted credential wallet (lib/credential.ts) */
+  /**
+   * Encrypted credential wallet (lib/credential.ts).
+   * Stores encrypted credential values and salts; the persistent target of
+   * explicit credential erasure (`eraseCredentials`).
+   */
   CREDENTIALS: "stellarcred:credentials",
 
   /** Per-field PII visibility preferences for credential exports */
@@ -100,4 +104,31 @@ export function isStellarCredKey(key: string): boolean {
     Object.values(STORAGE_KEYS).some((k) => k === key) ||
     key.startsWith(STORAGE_KEYS.PROOF_TIMELINE_PREFIX)
   );
+}
+
+/**
+ * Persistent localStorage keys that hold credential values and salts.
+ * Deliberately excludes wallet connection, theme, onboarding, export
+ * preferences, proof cache, timelines, and portfolio metadata.
+ */
+export const CREDENTIAL_STORAGE_KEYS = [STORAGE_KEYS.CREDENTIALS] as const;
+
+/**
+ * Transient sessionStorage keys that may hold cached credential data.
+ * Excludes wallet session and verification nonce/session keys.
+ */
+export const TRANSIENT_CREDENTIAL_SESSION_KEYS = ["stellarcred:credential-cache"] as const;
+
+/**
+ * Enumerate the persistent localStorage keys targeted by explicit credential erasure.
+ */
+export function getCredentialStorageKeys(): string[] {
+  return [...CREDENTIAL_STORAGE_KEYS];
+}
+
+/**
+ * Type-safe check for whether a localStorage key holds credential material.
+ */
+export function isCredentialStorageKey(key: string): boolean {
+  return (CREDENTIAL_STORAGE_KEYS as readonly string[]).includes(key);
 }
