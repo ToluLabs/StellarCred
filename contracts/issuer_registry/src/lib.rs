@@ -132,6 +132,7 @@ const ENTRY_TTL: u32 = 120 * DAY_IN_LEDGERS;
 
 #[contracttype]
 #[derive(Clone)]
+    /// Public data structure used by the contract interface.
 pub struct Issuer {
     /// secp256k1 public key (x || y, 32 bytes each) the issuer signs credentials
     /// with. A proof carries this key as a public input; ProofRegistry checks it
@@ -168,6 +169,7 @@ pub struct IssuerKey {
 
 #[contracttype]
 #[derive(Clone)]
+    /// Public data structure used by the contract interface.
 pub struct IssuerMetadata {
     pub name: Option<String>,
     pub url: Option<String>,
@@ -175,6 +177,7 @@ pub struct IssuerMetadata {
 }
 
 #[contracttype]
+    /// Enumerates the contract's stored keys or supported actions.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
@@ -205,8 +208,11 @@ pub enum DataKey {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
+    /// Indicates that the corresponding contract operation cannot be completed.
     NotInitialized = 1,
+    /// Indicates that the corresponding contract operation cannot be completed.
     IssuerNotFound = 2,
+    /// Indicates that the corresponding contract operation cannot be completed.
     MetadataTooLong = 3,
     /// The caller is not the holder of the role required by this function.
     RoleNotHeld = 4,
@@ -255,6 +261,7 @@ const MAX_URL_LEN: u32 = 256;
 const MAX_LOGO_LEN: u32 = 256;
 
 #[contract]
+    /// Public data structure used by the contract interface.
 pub struct IssuerRegistry;
 
 #[contractimpl]
@@ -283,6 +290,14 @@ impl IssuerRegistry {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
+    /// Registers an issuer and the credential types it is trusted to attest.
+    ///
+    /// # Arguments
+    ///
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
     pub fn register_issuer(
         env: Env,
         issuer_id: Address,
@@ -349,6 +364,16 @@ impl IssuerRegistry {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
+    /// Revokes an issuer so it can no longer issue trusted credentials.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` — value used by this operation.
+    /// * `issuer_id` — value used by this operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
     pub fn revoke_issuer(env: Env, issuer_id: Address) {
         Self::require_role(&env, &symbol_short!("admin"));
         let key = DataKey::Issuer(issuer_id.clone());
@@ -491,6 +516,14 @@ impl IssuerRegistry {
     // `#[contractevent]`; the rest of the codebase uses value-based publish, so
     // we suppress the warning for consistency.
     #[allow(deprecated)]
+    /// Rotates an issuer signing key while preserving the configured validity window for the old key.
+    ///
+    /// # Arguments
+    ///
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
     pub fn rotate_issuer_key(
         env: Env,
         issuer_id: Address,
@@ -778,6 +811,19 @@ impl IssuerRegistry {
         env.storage().persistent().get(&key)
     }
 
+    /// Returns the current root administrator address.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` — value used by this operation.
+    ///
+    /// # Returns
+    ///
+    /// The result produced by this operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when the caller is unauthorized or the requested state is invalid.
     pub fn admin(env: Env) -> Address {
         env.storage()
             .instance()
@@ -994,6 +1040,7 @@ mod test;
 
 #[contracttype]
 #[derive(Clone)]
+    /// Enumerates the contract's stored keys or supported actions.
 pub enum TrustAction {
     RegisterIssuer {
         issuer_id: Address,
@@ -1018,6 +1065,7 @@ pub enum TrustAction {
 
 #[contracttype]
 #[derive(Clone)]
+    /// Public data structure used by the contract interface.
 pub struct PendingTrustUpdate {
     pub proposer: Address,
     pub action: TrustAction,
