@@ -18,6 +18,7 @@ NODE_MAJOR      := 20
 PNPM_MAJOR      := 9
 
 .PHONY: help all build test lint fmt clean check-api-reference doctor \
+        dev-setup bootstrap e2e-local \
         verify-deployment \
         build-contracts test-contracts lint-contracts \
         ci-cache-setup ci-cache-save build-contracts-fast \
@@ -37,6 +38,8 @@ help:
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Top-Level Targets:"
+	@echo "  make dev-setup       - Start the local Standalone network and seed a development environment"
+	@echo "  make e2e-local       - Run the complete happy-path E2E suite against the local Standalone network"
 	@echo "  make doctor          - Check that every pinned toolchain version is installed correctly"
 	@echo "  make verify-deployment - Verify contract IDs, versions, WASM hashes, and VKs end to end (NETWORK=testnet|mainnet)"
 	@echo "  make all             - Run build, test, and lint across all workspaces"
@@ -66,6 +69,17 @@ help:
 	@echo "  make run-indexer     - Start local indexer service"
 	@echo "  make backfill        - Backfill a bounded ledger range (FROM=, TO=; TO defaults to head)"
 	@echo "  make backfill-resume - Resume an interrupted backfill from its checkpoint"
+
+## dev-setup: Bootstrap the complete local development environment
+dev-setup:
+	bash ./scripts/dev-bootstrap.sh
+
+## bootstrap: Alias for dev-setup
+bootstrap: dev-setup
+
+## e2e-local: Run deterministic E2E tests against local Stellar Standalone
+e2e-local:
+	bash ./scripts/e2e-local.sh
 
 ## all: Run build, test, and lint across all workspaces (CI mirror)
 all: build test lint
