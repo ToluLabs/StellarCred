@@ -405,7 +405,7 @@ jobs:
       - name: Compile circuits
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership date_range fractional_ownership; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range; do
             echo "=== $dir ==="
             (cd "$dir" && nargo compile)
           done
@@ -517,7 +517,7 @@ jobs:
       - name: Run Noir unit tests (nargo test)
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership range_proof date_range fractional_ownership; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range; do
             echo "=== nargo test $dir ==="
             (cd "$dir" && nargo test)
           done

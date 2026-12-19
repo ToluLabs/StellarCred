@@ -15,5 +15,5 @@ members = [
     "employment_proof",
     "aggregate_proof",
     "set_membership",
-    "fractional_ownership",
+    "non_revocation",
 ]
