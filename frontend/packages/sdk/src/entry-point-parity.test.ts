@@ -15,8 +15,8 @@ import * as fromClaims from "./claims";
 import * as fromCapabilities from "./capabilities";
 import * as fromChallenge from "./challenge";
 import * as fromUniqueness from "./uniqueness";
-import * as fromErrors from "./errors";
 import * as fromPresentationToken from "./presentation-token";
+import * as fromErrors from "./errors";
 
 // ── Claim-checking functions (sourced from claims.ts) ────────────────────────
 
@@ -117,16 +117,19 @@ describe("entry-point parity (issue #609 / #522)", () => {
       expect(fromIndexValue).toBe(fromUniquenessValue);
     });
   }
+
+  // ── errors.ts exports re-exported identically by index.ts ─────────────────
+
   for (const name of ERRORS_EXPORTS) {
-    it("index.ts re-exports errors.ts reference", () => {
+    it(`index.ts re-exports the same ${name} reference as errors.ts`, () => {
       const fromIndexValue = (fromIndex as Record<string, unknown>)[name];
       const fromErrorsValue = (fromErrors as Record<string, unknown>)[name];
+
       expect(fromIndexValue).toBeDefined();
       expect(fromErrorsValue).toBeDefined();
       expect(fromIndexValue).toBe(fromErrorsValue);
     });
   }
-  
 
   // ── StellarCred namespace holds same references ────────────────────────────
 
@@ -163,6 +166,16 @@ describe("entry-point parity (issue #609 / #522)", () => {
     expect(ns.verifyWalletClaim).toBe(fromChallenge.verifyWalletClaim);
   });
 
+  it("StellarCred namespace members are the same references as uniqueness.ts exports", () => {
+    const ns = fromIndex.StellarCred;
+
+    expect(ns.canonicalizeUniquenessPayload).toBe(
+      fromUniqueness.canonicalizeUniquenessPayload,
+    );
+    expect(ns.createUniquenessAttestation).toBe(fromUniqueness.createUniquenessAttestation);
+    expect(ns.sameUniquenessSubject).toBe(fromUniqueness.sameUniquenessSubject);
+  });
+
   it("StellarCred namespace members are the same references as presentation-token.ts exports", () => {
     const ns = fromIndex.StellarCred;
 
@@ -184,20 +197,11 @@ describe("entry-point parity (issue #609 / #522)", () => {
   });
 
   it("StellarCred namespace members are the same references as capabilities.ts exports", () => {
-  const ns = fromIndex.StellarCred;
-    expect(ns.applyCapabilities).toBe(fromCapabilities.applyCapabilities);
-    expect(ns.fetchCapabilities).toBe(fromCapabilities.fetchCapabilities);
-    expect(ns.bootstrap).toBe(fromCapabilities.bootstrap);
-  });
-  
-  it("StellarCred namespace members are the same references as uniqueness.ts exports", () => {
     const ns = fromIndex.StellarCred;
 
-    expect(ns.canonicalizeUniquenessPayload).toBe(
-      fromUniqueness.canonicalizeUniquenessPayload,
-    );
-    expect(ns.createUniquenessAttestation).toBe(fromUniqueness.createUniquenessAttestation);
-    expect(ns.sameUniquenessSubject).toBe(fromUniqueness.sameUniquenessSubject);
+    expect(ns.bootstrap).toBe(fromCapabilities.bootstrap);
+    expect(ns.fetchCapabilities).toBe(fromCapabilities.fetchCapabilities);
+    expect(ns.validateCapabilitiesDescriptor).toBe(fromCapabilities.validateCapabilitiesDescriptor);
   });
 
   it("default export equals the StellarCred named export", () => {

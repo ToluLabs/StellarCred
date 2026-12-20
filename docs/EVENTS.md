@@ -763,8 +763,6 @@ handling, and stale/invalid cursor rules those cursors must follow, see
 1. **Immutable Topic Schemas**: Topic position and symbol values are guaranteed stable across contract upgrades.
 2. **Deterministic Payload Schema**: Field names and types in `#[contracttype]` structs are preserved. Serialized structs are XDR maps; consumers must address fields by name rather than rely on map iteration order.
 3. **Continuous Drift Protection**: `contracts/test_support/tests/event_conformance.rs` parses the catalog and Rust payload structs in this file at test runtime, executes representative calls against all four contracts, and compares the emitted topic tuples and decoded payload field names/types with this specification. CI runs it with `cargo test -p test_support --locked`. Missing catalog entries, undocumented emitted events, changed topic arity, renamed payload fields, and type changes fail with expected/actual diagnostics. Keep this file as the single event schema; do not duplicate it in tests.
-2. **Deterministic Payload Layout**: Field names, types, and ordering in `#[contracttype]` structs are preserved.
-3. **Continuous Drift Protection**: The event-shape suites added for issue #429 — `contracts/proof_registry/src/test.rs`, `contracts/issuer_registry/src/test.rs`, and `contracts/credential_verifier/src/test.rs` — assert the exact topic tuples and serialized payload structures documented here on every `cargo test` and CI run. The assertions hardcode the shapes from this file rather than reading it from disk, so a contract-side event change fails CI while a doc-side change is caught only in review. Point new event tests at the single `docs/EVENTS.md` copy, never a second one.
 
 ---
 

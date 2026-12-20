@@ -40,6 +40,7 @@ import { PreviewWalletBanner } from "@/components/holder/PreviewWalletBanner";
 import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
 import { CredentialSearchFilter } from "@/components/holder/CredentialSearchFilter";
 import { ExpiryBanner } from "@/components/holder/ExpiryBanner";
+import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSwitcher";
 
 import type { PageView, BulkAction } from "./types";
 
@@ -93,7 +94,7 @@ function HolderInner() {
   const [confirmBulkAction, setConfirmBulkAction] = useState<BulkAction | null>(null);
   const [filteredCreds, setFilteredCreds] = useState<Credential[] | null>(null);
 
-  // Prompt for passphrase if transfer payload is in URL
+  // Prompt for transfer QR imports immediately and strip ciphertext from URL history.
   useTransferImportParam(setImportPayload);
 
   const portfolio = usePortfolioFilter(creds, isPreview, address);
@@ -180,11 +181,11 @@ function HolderInner() {
           <h1 style={{ fontSize: "2rem", marginTop: "0.35rem" }}>Your credentials</h1>
         </div>
         <div className="row" style={{ gap: "0.75rem", alignItems: "center" }}>
-          {portfolioAccounts.length > 0 && (
+          {portfolio.accounts.length > 0 && (
             <AccountPortfolioSwitcher
-              accounts={portfolioAccounts}
-              activeAddress={activeAccountFilter}
-              onSelectAccount={handleSelectPortfolioAccount}
+              accounts={portfolio.accounts}
+              activeAddress={portfolio.activeAddress}
+              onSelectAccount={portfolio.selectAccount}
             />
           )}
           {/* Selective disclosure presets (#386): a named, shareable bundle

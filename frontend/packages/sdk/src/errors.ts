@@ -295,10 +295,6 @@ export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   14: "Role holder mismatch — the authorised role belongs to a different wallet.",
   15: "No pending admin — there is no admin transfer proposal to accept or cancel.",
   16: "Nullifier already used — this proof has already been recorded for the application context.",
- 
- 
- 
- 
   17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
   18: "Nonce already used - presentation nonce replay rejected for this verification session.",
 };
