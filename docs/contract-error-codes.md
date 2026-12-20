@@ -106,6 +106,7 @@ Contract ID Env: `NEXT_PUBLIC_GATED_POOL_ID`
 | 2 | NotKycVerified | validation | No | Caller does not possess a valid verified claim in ProofRegistry. | Complete credential verification and submit proof to ProofRegistry before joining the pool. |
 | 3 | InvalidAmount | validation | No | Deposit or withdrawal amount must be greater than zero. | Specify a positive non-zero token amount. |
 | 4 | InsufficientBalance | operational | No | Withdrawal amount exceeds caller deposited balance. | Request an amount less than or equal to current deposited balance. |
+| 5 | Unauthorized | authorization | No | Caller is not the configured pool administrator. | Use the configured administrator address to update the pool gate. |
 
 ---
 
