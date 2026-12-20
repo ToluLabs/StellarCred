@@ -15,19 +15,19 @@ command -v node >/dev/null || { echo "Node.js is required" >&2; exit 1; }
 $COMPOSE config >/dev/null
 
 echo "==> Starting ephemeral Stellar Standalone"
-if ! $COMPOSE up -d --wait; then
-  echo "Stellar Standalone failed to start; container state and logs:" >&2
+if ! $COMPOSE up -d --wait --wait-timeout 300; then
+  # Healthcheck may lag/flake while Horizon+RPC are actually up; the
+  # explicit readiness probe below is authoritative. Only fail there.
+  echo "Compose healthcheck not green yet; probing Horizon/RPC directly" >&2
   $COMPOSE ps -a >&2 || true
-  $COMPOSE logs --no-color --tail=200 >&2 || true
-  exit 1
 fi
 
 HORIZON_URL="${HORIZON_URL:-http://127.0.0.1:${STANDALONE_HORIZON_PORT:-8000}}"
 RPC_URL="${RPC_URL:-http://127.0.0.1:${STANDALONE_RPC_PORT:-8000}/rpc}"
 
 echo "==> Waiting for Horizon and Soroban RPC"
-for _ in $(seq 1 60); do
-  if curl -fsS "$HORIZON_URL/friendbot" >/dev/null 2>&1 &&
+for _ in $(seq 1 120); do
+  if curl -fsS "$HORIZON_URL/" >/dev/null 2>&1 &&
      curl -fsS -X POST "$RPC_URL" \
        -H 'Content-Type: application/json' \
        -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null 2>&1; then
@@ -35,7 +35,7 @@ for _ in $(seq 1 60); do
   fi
   sleep 1
 done
-curl -fsS "$HORIZON_URL/friendbot" >/dev/null || { echo "Horizon did not become ready" >&2; exit 1; }
+curl -fsS "$HORIZON_URL/" >/dev/null || { echo "Horizon did not become ready; container logs:" >&2; $COMPOSE logs --no-color --tail=200 >&2 || true; exit 1; }
 if ! curl -fsS -X POST "$RPC_URL" \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null 2>&1; then

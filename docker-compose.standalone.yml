@@ -9,17 +9,24 @@ services:
       - "${STANDALONE_HORIZON_PORT:-8000}:8000"
       - "${STANDALONE_RPC_PORT:-8001}:8001"
     healthcheck:
+      # Probe Horizon root (200) -- NOT /friendbot, which returns 400
+      # without an addr param and made curl -f fail forever, marking a
+      # healthy container unhealthy. RPC getHealth via current /rpc,
+      # legacy /soroban/rpc, or the standalone RPC port.
       test:
         - CMD-SHELL
         - |
-          curl -fsS http://localhost:8000/friendbot >/dev/null &&
+          curl -fsS http://localhost:8000/ >/dev/null &&
           (curl -fsS -X POST http://localhost:8000/rpc \
             -H 'Content-Type: application/json' \
             -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null ||
            curl -fsS -X POST http://localhost:8000/soroban/rpc \
             -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null ||
+           curl -fsS -X POST http://localhost:8001/ \
+            -H 'Content-Type: application/json' \
             -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null)
       interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 60s
