@@ -1074,12 +1074,7 @@ impl CredentialVerifier {
     /// Approve an existing VK update proposal (#1011).
     /// Callable by an authorized signer who has not yet approved.
     #[allow(deprecated)]
-    pub fn approve_vk_update(
-        env: Env,
-        approver: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn approve_vk_update(env: Env, approver: Address, credential_type: Symbol, version: u32) {
         approver.require_auth();
 
         let config: VkTimelockConfig = env
@@ -1134,12 +1129,7 @@ impl CredentialVerifier {
     /// Cancel an active VK update proposal (#1011).
     /// Callable by an authorized signer or root admin.
     #[allow(deprecated)]
-    pub fn cancel_vk_proposal(
-        env: Env,
-        caller: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn cancel_vk_proposal(env: Env, caller: Address, credential_type: Symbol, version: u32) {
         caller.require_auth();
 
         let config: VkTimelockConfig = env
@@ -1163,10 +1153,7 @@ impl CredentialVerifier {
                 symbol_short!("vk_canc"),
                 credential_type,
             ),
-            EventVkCancelled {
-                caller,
-                version,
-            },
+            EventVkCancelled { caller, version },
         );
     }
 
@@ -1260,11 +1247,7 @@ impl CredentialVerifier {
         }
     }
 
-    fn verify_authorized_signer_or_admin(
-        env: &Env,
-        config: &VkTimelockConfig,
-        address: &Address,
-    ) {
+    fn verify_authorized_signer_or_admin(env: &Env, config: &VkTimelockConfig, address: &Address) {
         let root_admin: Address = env
             .storage()
             .instance()

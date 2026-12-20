@@ -181,7 +181,7 @@ export function ExportDataModal({
   useEffect(() => {
     if (isOpen) {
       setLoadingJobs(true);
-      fetchJobs().finally(() => setLoadingJobs(false));
+      void fetchJobs().finally(() => setLoadingJobs(false));
     }
   }, [isOpen, fetchJobs]);
 
@@ -193,7 +193,7 @@ export function ExportDataModal({
     if (!hasActive) return;
 
     const interval = setInterval(() => {
-      fetchJobs();
+      void fetchJobs();
     }, 2000);
 
     return () => clearInterval(interval);

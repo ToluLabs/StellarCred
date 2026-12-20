@@ -14,7 +14,7 @@
       "maxBytes": 65536
     },
     "proof_registry": {
-      "maxBytes": 65536
+      "maxBytes": 98304
     }
   }
 }

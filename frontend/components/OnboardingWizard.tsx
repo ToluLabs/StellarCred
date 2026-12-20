@@ -778,7 +778,7 @@ export function OnboardingWizard() {
   useEffect(() => setMounted2(true), []);
 
   const refreshCredential = useCallback(() => {
-    loadCredentials().then((creds) => {
+    void loadCredentials().then((creds) => {
       setCredential(creds.find((c) => c.type === "age") ?? creds[0] ?? null);
     });
   }, []);
