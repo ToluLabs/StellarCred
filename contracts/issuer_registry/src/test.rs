@@ -494,6 +494,90 @@ fn revoke_issuer_emits_expected_event() {
     );
 }
 
+/// Revoking an already-revoked issuer is deterministic and idempotent (#1347).
+///
+/// Unlike `revoke_issuer_key` — which rejects a repeat with
+/// `Error::KeyAlreadyRevoked` (code 7) — `revoke_issuer` carries no
+/// "already revoked" error. A second call must therefore not revert: it
+/// re-sets `revoked = true` on a record that is already revoked, leaves every
+/// other field untouched, keeps the issuer untrusted, and re-publishes the same
+/// `revoked` event. Pinning the exact behaviour here means any future change to
+/// that guard is a deliberate one.
+#[test]
+fn revoke_issuer_twice_is_idempotent() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[1u8; 64]);
+    let types = vec![&env, symbol_short!("kyc"), symbol_short!("age")];
+    client.register_issuer(&issuer, &pubkey, &types);
+
+    // First revocation: the record is stored revoked and stops validating.
+    client.revoke_issuer(&issuer);
+
+    // Events are recorded per invocation, so capture this one before any other
+    // client call replaces it.
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: issuer.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+
+    let after_first = client.get_issuer(&issuer);
+    assert!(after_first.revoked);
+    assert_eq!(after_first.pubkey, pubkey);
+    assert_eq!(after_first.credential_types, types);
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("age")));
+
+    // Second revocation: the call succeeds (no error variant exists for this),
+    // and the observable state is identical to the state after the first call.
+    assert!(
+        client.try_revoke_issuer(&issuer).is_ok(),
+        "revoking an already-revoked issuer must not revert"
+    );
+
+    // The repeat call re-publishes the canonical event, so an indexer sees one
+    // event per admin call rather than a silent no-op.
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: issuer.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+
+    let after_second = client.get_issuer(&issuer);
+    assert!(after_second.revoked);
+    assert_eq!(after_second.pubkey, pubkey);
+    assert_eq!(after_second.credential_types, types);
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("age")));
+
+    // Enumeration is untouched by a repeat: revocation never removes the
+    // issuer from the list, and re-revoking must not append a duplicate.
+    assert_eq!(client.issuer_count(), 1);
+    assert_eq!(client.get_issuers(), vec![&env, issuer]);
+}
+
 /// Off-chain indexers decode revocation events from their raw XDR form, so pin
 /// the exact wire shape `revoke_issuer` publishes (Issue #1355): one contract
 /// event from the registry whose topics are exactly
