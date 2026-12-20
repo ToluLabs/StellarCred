@@ -445,6 +445,14 @@
           "retryable": false,
           "description": "Withdrawal amount exceeds caller deposited balance.",
           "retryGuidance": "Request an amount less than or equal to current deposited balance."
+        },
+        "5": {
+          "code": 5,
+          "name": "Unauthorized",
+          "category": "authorization",
+          "retryable": false,
+          "description": "Caller is not the configured pool administrator.",
+          "retryGuidance": "Use the configured administrator address to update the pool gate."
         }
       }
     }
