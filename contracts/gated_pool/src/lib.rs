@@ -142,6 +142,11 @@ impl GatedPool {
     ///   are tracked as an internal reference ledger only.
     ///
     /// Runs at deployment; no caller authorization is required.
+    ///
+    /// Panics with [`Error::NotInitialized`] if the contract has already been
+    /// initialized (i.e. `DataKey::Registry` is present in instance storage),
+    /// preventing a second constructor call from overwriting the registry
+    /// address that depositors' funds depend on.
     pub fn __constructor(
         env: Env,
         registry: Address,
@@ -149,6 +154,9 @@ impl GatedPool {
         min_threshold: Option<u64>,
         token: Option<Address>,
     ) {
+        if env.storage().instance().has(&DataKey::Registry) {
+            panic_with_error!(&env, Error::NotInitialized);
+        }
         env.storage().instance().set(&DataKey::Registry, &registry);
         env.storage()
             .instance()

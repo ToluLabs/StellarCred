@@ -483,3 +483,35 @@ fn deposit_that_would_overflow_balance_is_rejected() {
     );
     assert_eq!(h.pool.get_balance(&user), i128::MAX);
 }
+
+// ── Issue #1364: re-initialization protection ─────────────────────────────────
+
+/// A second call to the constructor (re-initialization) must be rejected.
+///
+/// `GatedPool.__constructor` guards against overwriting the registry address
+/// that existing depositors depend on: if `DataKey::Registry` is already
+/// present in instance storage, the constructor panics with `NotInitialized`.
+/// This test drives that path by calling `env.register_at` on an already-
+/// deployed pool address and asserting the second constructor invocation fails.
+#[test]
+#[should_panic]
+fn double_initialize_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    // The pool is already initialized. Attempting to register it again at the
+    // same address re-invokes the constructor, which must panic because
+    // DataKey::Registry is already set.
+    let attacker_registry = Address::generate(&env);
+    env.register_at(
+        &h.pool.address,
+        GatedPool,
+        (
+            attacker_registry,
+            symbol_short!("kyc"),
+            None::<Option<u64>>,
+            None::<Address>,
+        ),
+    );
+}
