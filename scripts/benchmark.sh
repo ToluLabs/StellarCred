@@ -38,6 +38,11 @@
 #
 set -euo pipefail
 
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  sed -n '1,38p' "$0" | sed 's/^# \?//'
+  exit 0
+fi
+
 # ─── Configuration ────────────────────────────────────────────────────────────
 SOURCE="${SOURCE:-benchmarker}"
 NETWORK="${NETWORK:-testnet}"

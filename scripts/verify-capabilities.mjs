@@ -26,10 +26,25 @@
 import { readFileSync } from "node:fs";
 import { argv, exit } from "node:process";
 
+function usage() {
+  return [
+    usage(),
+    "",
+    "Compare a deployment's live capability descriptor with its deployment manifest.",
+    "  --url <url>       Deployment base URL or /api/capabilities URL",
+    "  --manifest <path> Deployment manifest JSON file",
+    "  --help, -h        Show this help message",
+  ].join("\n");
+}
+
 function parseArgs(args) {
   const parsed = {};
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
+    if (flag === "--help" || flag === "-h") {
+      parsed.help = true;
+      continue;
+    }
     if (flag === "--url" || flag === "--manifest") {
       const value = args[i + 1];
       if (!value || value.startsWith("--")) {
@@ -44,6 +59,10 @@ function parseArgs(args) {
 }
 
 const args = parseArgs(argv.slice(2));
+if (args.help) {
+  console.log(usage());
+  exit(0);
+}
 if (!args.url || !args.manifest) {
   console.error(
     "Usage: node scripts/verify-capabilities.mjs --url <deployment URL> --manifest <deployment-*.json>",
