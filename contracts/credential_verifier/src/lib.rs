@@ -27,10 +27,152 @@
 //! or cleared with `cancel_admin_proposal`.
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address,
-    Bytes, BytesN, Env, Map, Symbol, Vec,
+    contract, contracterror, contractimpl, contracttype, crypto::bn254::Bn254G1Affine,
+    panic_with_error, symbol_short, Address, Bytes, BytesN, Env, Map, Symbol, Vec,
 };
-use ultrahonk_soroban_verifier::{UltraHonkVerifier, PROOF_BYTES};
+use ultrahonk_soroban_verifier::{
+    types::PAIRING_POINTS_SIZE, utils::load_proof, UltraHonkVerifier, PROOF_BYTES,
+};
+
+/// Byte length of a single serialized BN254 scalar public input (big-endian).
+const PUBLIC_INPUT_FIELD_BYTES: u32 = 32;
+/// Maximum number of public-input field elements accepted on-chain (#1018).
+/// Comfortably above every circuit (including aggregate proofs) while bounding
+/// host reads and preventing DoS from oversized attacker-supplied blobs.
+const MAX_PUBLIC_INPUT_FIELDS: u32 = 1024;
+/// Maximum byte length of `public_inputs` accepted by `verify_proof`.
+const MAX_PUBLIC_INPUT_BYTES: u32 = MAX_PUBLIC_INPUT_FIELDS * PUBLIC_INPUT_FIELD_BYTES;
+
+/// BN254 scalar-field modulus `r`, big-endian. Every serialized 32-byte public
+/// input must be strictly below `r` so it represents a canonical scalar in `Fr`
+/// before reaching the verifier's scalar arithmetic routines (#1018).
+const BN254_FR_MODULUS_BE: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x01,
+];
+
+/// Byte length of the VK header (four big-endian `u64`s) that precedes the
+/// G1 commitments.
+const VK_HEADER_BYTES: u32 = 32;
+/// Number of G1 commitments in a VK, and the serialized size of each.
+const VK_NUM_POINTS: u32 = 27;
+const VK_POINT_BYTES: u32 = 64;
+
+/// BN254 base-field modulus, big-endian. A serialized coordinate must be
+/// strictly below it (which also guarantees the two host flag bits are clear).
+const BN254_FP_MODULUS_BE: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x97, 0x81, 0x6a, 0x91, 0x68, 0x71, 0xca, 0x8d, 0x3c, 0x20, 0x8c, 0x16, 0xd8, 0x7c, 0xfd, 0x47,
+];
+
+/// True when `point` is a valid BN254 G1 point (point at infinity included).
+///
+/// `Bn254::g1_is_on_curve` only returns `false` for a canonical encoding that
+/// is off the curve; for a non-canonical coordinate (>= the field modulus, or
+/// flag bits set) the host fails the whole call with `Crypto/InvalidInput`.
+/// Canonicality is therefore checked first so that no byte string can reach
+/// the host check in a form that would abort the invocation.
+fn g1_point_valid(env: &Env, point: &Bn254G1Affine) -> bool {
+    let bytes = point.to_array();
+    bytes[..32] < BN254_FP_MODULUS_BE[..]
+        && bytes[32..] < BN254_FP_MODULUS_BE[..]
+        && env.crypto().bn254().g1_is_on_curve(point)
+}
+
+/// True when every G1 commitment in the VK blob is a valid BN254 point.
+///
+/// The verifier crate parses VK commitments without validating them, and the
+/// host's BN254 operations reject an off-curve point by failing the whole
+/// call with an opaque host error. Checking at registration turns that into a
+/// clean `VkInvalid` and keeps a corrupt key from ever being stored.
+/// Callers must have already established the blob length (`UltraHonkVerifier::new`).
+fn vk_points_on_curve(env: &Env, vk: &Bytes) -> bool {
+    (0..VK_NUM_POINTS).all(|i| {
+        let start = VK_HEADER_BYTES + i * VK_POINT_BYTES;
+        let mut buf = [0u8; VK_POINT_BYTES as usize];
+        vk.slice(start..start + VK_POINT_BYTES)
+            .copy_into_slice(&mut buf);
+        g1_point_valid(env, &Bn254G1Affine::from_array(env, &buf))
+    })
+}
+
+/// True when `proof` has the canonical layout and every G1 commitment in it
+/// is a valid BN254 point.
+///
+/// Proofs are attacker-controlled. The verifier crate decodes commitments
+/// without validating them and the host's BN254 operations fail the whole
+/// call on an off-curve point, so a malformed proof would surface as a host
+/// error rather than the documented `false`. Rejecting here keeps
+/// `verify_proof` total over arbitrary proof bytes.
+fn proof_points_on_curve(env: &Env, proof: &Bytes) -> bool {
+    let Ok(p) = load_proof(env, proof) else {
+        return false;
+    };
+    let singles = [
+        &p.w1,
+        &p.w2,
+        &p.w3,
+        &p.w4,
+        &p.lookup_read_counts,
+        &p.lookup_read_tags,
+        &p.lookup_inverses,
+        &p.z_perm,
+        &p.shplonk_q,
+        &p.kzg_quotient,
+    ];
+    for g in singles.into_iter().chain(p.gemini_fold_comms.iter()) {
+        if !g1_point_valid(env, &g.0) {
+            return false;
+        }
+    }
+    true
+}
+
+/// True when `public_inputs` is 32-byte aligned and within the maximum byte
+/// ceiling (#1018).
+fn public_inputs_len_within_bounds(public_inputs: &Bytes) -> bool {
+    let len = public_inputs.len();
+    len <= MAX_PUBLIC_INPUT_BYTES && len.is_multiple_of(PUBLIC_INPUT_FIELD_BYTES)
+}
+
+/// True when a 32-byte big-endian buffer encodes a canonical BN254 scalar
+/// (`0 <= x < r`) (#1018).
+fn scalar_bytes_canonical(bytes: &[u8; 32]) -> bool {
+    bytes[..] < BN254_FR_MODULUS_BE[..]
+}
+
+/// True when `public_inputs` satisfies strict byte bounds, matches the exact
+/// field count expected by the VK (excluding the 16 pairing-point fields
+/// embedded in the proof), and every 32-byte element is strictly less than the
+/// BN254 scalar field modulus `r` (#1018).
+///
+/// Running this check before `verifier.verify` prevents non-canonical scalar
+/// aliasing, deserialization panics, and wasted BN254 arithmetic on malformed
+/// inputs.
+fn public_inputs_valid_for_vk(public_inputs: &Bytes, vk_public_inputs_size: u64) -> bool {
+    if !public_inputs_len_within_bounds(public_inputs) {
+        return false;
+    }
+    let Some(expected_fields) = vk_public_inputs_size.checked_sub(PAIRING_POINTS_SIZE as u64)
+    else {
+        return false;
+    };
+    let num_fields = public_inputs.len() / PUBLIC_INPUT_FIELD_BYTES;
+    if u64::from(num_fields) != expected_fields {
+        return false;
+    }
+    for i in 0..num_fields {
+        let start = i * PUBLIC_INPUT_FIELD_BYTES;
+        let mut buf = [0u8; PUBLIC_INPUT_FIELD_BYTES as usize];
+        public_inputs
+            .slice(start..start + PUBLIC_INPUT_FIELD_BYTES)
+            .copy_into_slice(&mut buf);
+        if !scalar_bytes_canonical(&buf) {
+            return false;
+        }
+    }
+    true
+}
 
 // ── Event types ──────────────────────────────────────────────────────────────
 // Topics follow the convention: (contract, action, credential_type).
@@ -69,66 +211,49 @@ pub struct EventContractUpgraded {
     pub upgraded_at: u64,
 }
 
-/// Payload emitted when a verification key update is proposed (#1011).
-/// Topics: ("cred_ver", "vk_prop", credential_type)
+/// Individual proof representation for batch verification (#1015).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkProposed {
-    pub proposer: Address,
-    pub version: u32,
-    pub proposed_at: u64,
-}
-
-/// Payload emitted when a verification key update proposal receives an approval (#1011).
-/// Topics: ("cred_ver", "vk_appr", credential_type)
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkApproved {
-    pub approver: Address,
-    pub version: u32,
-    pub approvals_count: u32,
-    pub threshold: u32,
-}
-
-/// Payload emitted when a pending verification key update proposal is cancelled (#1011).
-/// Topics: ("cred_ver", "vk_canc", credential_type)
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkCancelled {
-    pub caller: Address,
-    pub version: u32,
-}
-
-/// Payload emitted when the verification key timelock/multisig configuration is updated (#1011).
-/// Topics: ("cred_ver", "tl_cfg")
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkTimelockConfigured {
-    pub admin: Address,
-    pub threshold: u32,
-    pub delay_seconds: u64,
-}
-
-/// Multi-signature and timelock configuration for verification key updates (#1011).
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VkTimelockConfig {
-    pub signers: Vec<Address>,
-    pub threshold: u32,
-    pub delay_seconds: u64,
-}
-
-/// A pending verification key update proposal (#1011).
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VkProposal {
+pub struct ProofItem {
     pub credential_type: Symbol,
-    pub version: u32,
-    pub vk: Bytes,
-    pub proposed_by: Address,
+    pub proof: Bytes,
+    pub public_inputs: Bytes,
+    pub vk_version: Option<u32>,
+}
+
+// Verifier (root-admin) rotation phase events. Topics carry the rotation id so
+// indexers can correlate the phases of a single rotation:
+// ("cred_ver", phase, rotation_id). Emitted in addition to the legacy
+// `adm_prop` / `adm_acc` events.
+
+/// Phase 1: rotation proposed. Topics: ("cred_ver", "rot_prop", rotation_id)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVerifierRotationProposed {
+    /// Current admin that authorized the proposal.
+    pub proposer: Address,
+    /// Candidate that would become admin.
+    pub proposed_admin: Address,
     pub proposed_at: u64,
-    pub approvals: Vec<Address>,
+}
+
+/// Phase 2: rotation approved by the incoming admin.
+/// Topics: ("cred_ver", "rot_appr", rotation_id)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVerifierRotationApproved {
+    /// The incoming admin that signed the acceptance.
+    pub approver: Address,
     pub approved_at: u64,
+}
+
+/// Phase 3: rotation enacted. Topics: ("cred_ver", "rot_enac", rotation_id)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVerifierRotationEnacted {
+    pub previous_admin: Address,
+    pub new_admin: Address,
+    pub enacted_at: u64,
 }
 
 // ── Contract versioning ──────────────────────────────────────────────────────
@@ -158,11 +283,17 @@ const VK_TTL: u32 = 180 * DAY_IN_LEDGERS;
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 90 * 86_400;
 
 #[contracttype]
+    /// Enumerates the contract's stored keys or supported actions.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
     /// `accept_admin` (#342).
     PendingAdmin,
+    /// Monotonic counter of rotation proposals; the latest value is the id of
+    /// the most recent proposal.
+    RotationCounter,
+    /// Id of the currently pending rotation, if any.
+    PendingRotationId,
     /// RBAC: role name (Symbol) → current holder (Address).
     Roles,
     /// Verification key bytes, keyed by (credential-type symbol, version).
@@ -187,8 +318,11 @@ pub enum DataKey {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
+    /// Indicates that the corresponding contract operation cannot be completed.
     NotInitialized = 1,
+    /// Indicates that the corresponding contract operation cannot be completed.
     VkNotSet = 2,
+    /// Indicates that the corresponding contract operation cannot be completed.
     VkInvalid = 3,
     /// The requested VK version has been deprecated by the admin; new
     /// submissions against it are rejected.
@@ -227,6 +361,16 @@ pub struct CredentialVerifier;
 
 #[contractimpl]
 impl CredentialVerifier {
+    /// Initializes the verifier and assigns the deploy-time administrator.
+    ///
+    /// The administrator is also seeded as the initial `admin` role holder.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `admin` — address that will control verifier administration.
+    ///
+    /// # Errors
+    /// This constructor writes the initial administrator and role state.
     pub fn __constructor(env: Env, admin: Address) {
         env.storage().instance().set(&DataKey::Admin, &admin);
         // Seed the admin role with the deployer so the contract works out of the
@@ -253,6 +397,17 @@ impl CredentialVerifier {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
+    /// Registers an immutable verification key for a credential type and version.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `credential_type` — credential family the key verifies.
+    /// * `version` — positive version identifier for the verification key.
+    /// * `vk` — serialized UltraHonk verification-key bytes.
+    ///
+    /// # Errors
+    /// Panics if the caller lacks the admin role, timelock governance is enabled,
+    /// the key is empty/invalid, or the `(credential_type, version)` already exists.
     pub fn set_vk(env: Env, credential_type: Symbol, version: u32, vk: Bytes) {
         let admin = Self::require_role(&env, &symbol_short!("admin"));
         if env.storage().instance().has(&DataKey::VkTimelockConfig) {
@@ -284,7 +439,7 @@ impl CredentialVerifier {
         {
             panic_with_error!(&env, Error::VersionDeprecated);
         }
-        if UltraHonkVerifier::new(&env, &vk).is_err() {
+        if UltraHonkVerifier::new(&env, &vk).is_err() || !vk_points_on_curve(&env, &vk) {
             panic_with_error!(&env, Error::VkInvalid);
         }
         env.storage().persistent().set(&key, &vk);
@@ -373,6 +528,16 @@ impl CredentialVerifier {
     /// support window defined in SUPPORT_POLICY.md. `prune_version` will
     /// revert with `VkStillReferenceable` until that delay has elapsed.
     #[allow(deprecated)]
+    /// Removes a deprecated verification key after its proof-reference window has elapsed.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `credential_type` — credential family associated with the key.
+    /// * `version` — deprecated version to remove.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the root admin, the key is absent, the version
+    /// is not deprecated, or the maximum proof-validity window has not elapsed.
     pub fn prune_version(env: Env, credential_type: Symbol, version: u32) {
         let admin = Self::require_admin(&env);
         let vk_key = DataKey::Vk(credential_type.clone(), version);
@@ -470,8 +635,10 @@ impl CredentialVerifier {
         public_inputs: Bytes,
         vk_version: Option<u32>,
     ) -> bool {
-        // Proofs are fixed-length; reject early before touching the verifier.
-        if proof.len() as usize != PROOF_BYTES {
+        // Proofs are fixed-length and public inputs must be 32-byte aligned and
+        // within the configured byte ceiling; reject early before touching the
+        // verifier (#1018).
+        if proof.len() as usize != PROOF_BYTES || !public_inputs_len_within_bounds(&public_inputs) {
             return false;
         }
 
@@ -499,14 +666,33 @@ impl CredentialVerifier {
             panic_with_error!(&env, Error::VersionDeprecated);
         }
 
+        let vk_key = DataKey::Vk(credential_type.clone(), version);
         let vk: Bytes = env
             .storage()
             .persistent()
-            .get(&DataKey::Vk(credential_type, version))
+            .get(&vk_key)
             .unwrap_or_else(|| panic_with_error!(&env, Error::VkNotSet));
 
+        // Automatic rent management: every verification of an active schema
+        // extends the VK blob and the latest-version pointer, so actively
+        // used credential types never expire. extend_ttl is a no-op until
+        // the TTL falls below VK_BUMP_THRESHOLD.
+        env.storage()
+            .persistent()
+            .extend_ttl(&vk_key, VK_BUMP_THRESHOLD, VK_TTL);
+        let latest_key = DataKey::LatestVersion(credential_type);
+        if env.storage().persistent().has(&latest_key) {
+            env.storage()
+                .persistent()
+                .extend_ttl(&latest_key, VK_BUMP_THRESHOLD, VK_TTL);
+        }
+
         match UltraHonkVerifier::new(&env, &vk) {
-            Ok(verifier) => verifier.verify(&env, &proof, &public_inputs).is_ok(),
+            Ok(verifier) => {
+                public_inputs_valid_for_vk(&public_inputs, verifier.get_vk().public_inputs_size)
+                    && proof_points_on_curve(&env, &proof)
+                    && verifier.verify(&env, &proof, &public_inputs).is_ok()
+            }
             Err(_) => false,
         }
     }
@@ -566,15 +752,50 @@ impl CredentialVerifier {
     /// pending proposal. Emits `("cred_ver", "adm_prop")` with the proposed
     /// address as the payload (#342).
     #[allow(deprecated)]
+    /// Proposes a new root administrator. Only the current root admin may call this.
+    /// A later call replaces the existing proposal; the candidate must call
+    /// [`CredentialVerifier::accept_admin`] to complete the transfer.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `new_admin` — address proposed as the next root administrator.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the current root admin.
     pub fn propose_admin(env: Env, new_admin: Address) {
-        Self::require_admin(&env);
+        let proposer = Self::require_admin(&env);
         env.storage()
             .instance()
             .set(&DataKey::PendingAdmin, &new_admin);
 
+        let rotation_id: u64 = env
+            .storage()
+            .instance()
+            .get::<_, u64>(&DataKey::RotationCounter)
+            .unwrap_or(0)
+            + 1;
+        env.storage()
+            .instance()
+            .set(&DataKey::RotationCounter, &rotation_id);
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingRotationId, &rotation_id);
+
         env.events().publish(
             (symbol_short!("cred_ver"), symbol_short!("adm_prop")),
-            new_admin,
+            new_admin.clone(),
+        );
+        env.events().publish(
+            (
+                symbol_short!("cred_ver"),
+                symbol_short!("rot_prop"),
+                rotation_id,
+            ),
+            EventVerifierRotationProposed {
+                proposer,
+                proposed_admin: new_admin,
+                proposed_at: env.ledger().timestamp(),
+            },
         );
     }
 
@@ -586,6 +807,17 @@ impl CredentialVerifier {
     /// Fine-grained delegation afterwards uses `grant_role` / `revoke_role`.
     /// Emits `("cred_ver", "adm_acc")` with the new admin as the payload (#342).
     #[allow(deprecated)]
+    /// Accepts the pending root-admin proposal.
+    ///
+    /// Only the proposed address can authorize this call. On success, the new
+    /// administrator inherits the outgoing administrator's roles and the pending
+    /// proposal is cleared.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if there is no pending proposal or the proposed address did not authenticate.
     pub fn accept_admin(env: Env) {
         let pending: Address = env
             .storage()
@@ -612,18 +844,58 @@ impl CredentialVerifier {
         env.storage().instance().set(&DataKey::Admin, &pending);
         env.storage().instance().remove(&DataKey::PendingAdmin);
 
+        let rotation_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingRotationId)
+            .unwrap_or(0);
+        env.storage().instance().remove(&DataKey::PendingRotationId);
+        let now = env.ledger().timestamp();
+
         env.events().publish(
             (symbol_short!("cred_ver"), symbol_short!("adm_acc")),
-            pending,
+            pending.clone(),
+        );
+        env.events().publish(
+            (
+                symbol_short!("cred_ver"),
+                symbol_short!("rot_appr"),
+                rotation_id,
+            ),
+            EventVerifierRotationApproved {
+                approver: pending.clone(),
+                approved_at: now,
+            },
+        );
+        env.events().publish(
+            (
+                symbol_short!("cred_ver"),
+                symbol_short!("rot_enac"),
+                rotation_id,
+            ),
+            EventVerifierRotationEnacted {
+                previous_admin: old_admin,
+                new_admin: pending,
+                enacted_at: now,
+            },
         );
     }
 
     /// Cancel a pending admin proposal. Root-admin only. Emits
     /// `("cred_ver", "adm_canc")` with an empty payload (#342).
     #[allow(deprecated)]
+    /// Cancels the pending root-admin proposal without changing the administrator.
+    /// Only the current root admin may call this method.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the current root admin.
     pub fn cancel_admin_proposal(env: Env) {
         Self::require_admin(&env);
         env.storage().instance().remove(&DataKey::PendingAdmin);
+        env.storage().instance().remove(&DataKey::PendingRotationId);
 
         env.events()
             .publish((symbol_short!("cred_ver"), symbol_short!("adm_canc")), ());
@@ -671,6 +943,16 @@ impl CredentialVerifier {
     /// - `threshold`: Minimum number of unique signer approvals required before a proposal can be executed.
     /// - `delay_seconds`: Mandatory delay (in seconds) between reaching the threshold and executing the update.
     #[allow(deprecated)]
+    /// Configures signer-threshold and delay requirements for future VK updates.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `signers` — unique addresses authorized to propose, approve, or cancel updates.
+    /// * `threshold` — minimum number of distinct approvals required for execution.
+    /// * `delay_seconds` — mandatory wait after the threshold is reached.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the root admin or the signer/threshold configuration is invalid.
     pub fn configure_vk_timelock(
         env: Env,
         signers: Vec<Address>,
@@ -723,6 +1005,18 @@ impl CredentialVerifier {
     /// Callable by an authorized signer or root admin.
     /// The proposer's signature automatically counts as the first approval.
     #[allow(deprecated)]
+    /// Creates a verification-key update proposal under the configured multisig and timelock.
+    /// The proposer's approval is counted automatically.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `proposer` — address submitting the proposal; must be an authorized signer.
+    /// * `credential_type` — credential family whose verification key will change.
+    /// * `version` — version identifier for the proposed key.
+    /// * `vk` — serialized verification-key bytes.
+    ///
+    /// # Errors
+    /// Panics if the signer is unauthorized, a proposal already exists, or the key/configuration is invalid.
     pub fn propose_vk_update(
         env: Env,
         proposer: Address,
@@ -766,7 +1060,9 @@ impl CredentialVerifier {
             panic_with_error!(&env, Error::ProposalAlreadyExists);
         }
 
-        if UltraHonkVerifier::new(&env, &vk).is_err() {
+        // Same screening as `set_vk`: a key that reaches storage through the
+        // timelock path must not be able to trap the host later (#1020).
+        if UltraHonkVerifier::new(&env, &vk).is_err() || !vk_points_on_curve(&env, &vk) {
             panic_with_error!(&env, Error::VkInvalid);
         }
 
@@ -812,6 +1108,17 @@ impl CredentialVerifier {
     /// Approve an existing VK update proposal (#1011).
     /// Callable by an authorized signer who has not yet approved.
     #[allow(deprecated)]
+    /// Records an approval for an existing verification-key proposal.
+    /// Each authorized signer may approve a proposal only once.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `approver` — signer whose authorization is being recorded.
+    /// * `credential_type` — credential family associated with the proposal.
+    /// * `version` — proposed key version.
+    ///
+    /// # Errors
+    /// Panics if the signer is unauthorized, the proposal is absent, or the signer already approved it.
     pub fn approve_vk_update(
         env: Env,
         approver: Address,
@@ -872,6 +1179,17 @@ impl CredentialVerifier {
     /// Cancel an active VK update proposal (#1011).
     /// Callable by an authorized signer or root admin.
     #[allow(deprecated)]
+    /// Cancels an active verification-key proposal before it is executed.
+    /// An authorized signer or the root admin may cancel it.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `caller` — address requesting cancellation.
+    /// * `credential_type` — credential family associated with the proposal.
+    /// * `version` — proposed key version.
+    ///
+    /// # Errors
+    /// Panics if the caller is unauthorized or no matching proposal exists.
     pub fn cancel_vk_proposal(
         env: Env,
         caller: Address,
@@ -911,6 +1229,15 @@ impl CredentialVerifier {
     /// Execute an approved VK update whose timelock delay has expired (#1011).
     /// Requires that the approval threshold was reached and the mandatory delay has passed.
     #[allow(deprecated)]
+    /// Executes an approved verification-key proposal after its timelock expires.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `credential_type` — credential family associated with the proposal.
+    /// * `version` — proposed key version.
+    ///
+    /// # Errors
+    /// Panics if the proposal is absent, its approval threshold is unmet, or its delay has not elapsed.
     pub fn execute_vk_update(env: Env, credential_type: Symbol, version: u32) {
         let config: VkTimelockConfig = env
             .storage()
@@ -1018,6 +1345,15 @@ impl CredentialVerifier {
 
     /// Admin-only: upgrade contract to new WASM, emitting an upgrade event.
     #[allow(deprecated)]
+    /// Upgrades the deployed contract WASM and records the upgrade timestamp.
+    /// Only the root administrator may invoke this operation.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `new_wasm_hash` — 32-byte hash of the replacement contract WASM.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the root administrator or the deployment fails.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         let admin = Self::require_admin(&env);
 
@@ -1044,6 +1380,55 @@ impl CredentialVerifier {
             .instance()
             .get(&DataKey::LastUpgradeTimestamp)
             .unwrap_or(0)
+    }
+
+    /// Batch-verify multiple credential proofs in a single atomic transaction (#1015).
+    /// Executes validation while isolating individual proof failure status.
+    pub fn batch_verify(env: Env, items: soroban_sdk::Vec<ProofItem>) -> soroban_sdk::Vec<bool> {
+        let mut results = soroban_sdk::Vec::new(&env);
+        for item in items.iter() {
+            let res = Self::verify_proof(
+                env.clone(),
+                item.credential_type,
+                item.proof,
+                item.public_inputs,
+                item.vk_version,
+            );
+            results.push_back(res);
+        }
+        results
+    }
+
+    /// Returns the active storage schema version (#1016).
+    pub fn storage_schema_version(env: Env) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&symbol_short!("schema_v"))
+            .unwrap_or(1)
+    }
+
+    /// Migration guard for upgrading storage to state schema v2 (#1016).
+    /// Advances the persisted storage schema to version 2 when migration is required.
+    /// Returns the current schema version without changing state when already migrated.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Returns
+    /// The resulting storage schema version.
+    ///
+    /// # Errors
+    /// Panics if the caller does not hold the admin role.
+    pub fn migrate_storage_v2(env: Env) -> u32 {
+        Self::require_role(&env, &symbol_short!("admin"));
+        let current = Self::storage_schema_version(env.clone());
+        if current >= 2 {
+            return current;
+        }
+        env.storage()
+            .persistent()
+            .set(&symbol_short!("schema_v"), &2u32);
+        2
     }
 }
 

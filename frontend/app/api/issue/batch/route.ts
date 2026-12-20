@@ -276,11 +276,12 @@ async function executeBatchRequest(
     );
   }
 
-  let customIssuerClient: ReturnType<typeof createIssuerClient> | undefined;
-  if (tenant) {
-    const signingKey = await resolveIssuerSigningKey(tenant.config.signingKeySecretRef);
-    customIssuerClient = createIssuerClient(signingKey);
-  }
+  // Issuer signing keys always resolve through the secrets provider
+  // abstraction (Vault KV in production, env fallback locally) — never a
+  // direct environment read. Tenants resolve their own secret reference.
+  const signingIssuerClient = createIssuerClient(
+    await resolveIssuerSigningKey(tenant?.config.signingKeySecretRef),
+  );
 
   // Pre-validate issuer registration if configured
   const cachedIssuerKeyCheck = new Map<string, boolean>();
@@ -418,7 +419,7 @@ async function executeBatchRequest(
         attributes,
         claimParams: item.claimParams,
         requestId: `${requestId}-${i}`,
-        issuerClient: customIssuerClient,
+        issuerClient: signingIssuerClient,
       });
 
       results.push({

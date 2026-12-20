@@ -22,6 +22,11 @@ env:
   BB_VERSION: "0.87.0"
   NODE_VERSION: "20"
 
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── Dependency review: advisories, licenses, maintenance ──────────────────
   # Runs early in the matrix to fail fast on dependency violations.
@@ -106,6 +111,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Check API reference against contract source
         run: node .github/scripts/check-api-reference.mjs
+      - name: Verify contract error codes compatibility (#967)
+        run: node scripts/verify-contract-errors.mjs
 
   # ── SDK: one canonical package (issue #970) ──────────────────────────────
   sdk-layout:
@@ -149,6 +156,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+      - name: Verify CSP and security-header configuration (#1085)
+        run: node .github/scripts/check-csp-config.mjs
 
   # ── Docs: component ownership matrix agrees with CODEOWNERS ───────────────
   # The matrix in docs/COMPONENT_OWNERSHIP.md is only useful if its paths,
@@ -342,6 +352,11 @@ jobs:
         # --locked ensures Cargo.lock is respected exactly (no silent dep upgrades).
         run: cargo build --release --target wasm32v1-none --locked
 
+      - name: Check contract WASM size budgets
+        # Ensures compiled Soroban contract WASM binaries stay within the
+        # network deployment size ceiling (#1109).
+        run: node scripts/check-wasm-size.mjs --budget-file contracts/wasm-size-budgets.json
+
       - name: Lint (clippy)
         # Blocking — clippy warnings are treated as errors for all contract
         # crates. Any new lint must either be fixed or explicitly allowed with
@@ -407,7 +422,7 @@ jobs:
       - name: Compile circuits
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership date_range; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range; do
             echo "=== $dir ==="
             (cd "$dir" && nargo compile)
           done
@@ -490,6 +505,17 @@ jobs:
         # would be checked against a version nobody declared (#633).
         run: node scripts/stamp-circuit-version.js check-all ../frontend/public/circuits
 
+      - name: Check circuit release consistency
+        run: node ../scripts/check-circuit-release-consistency.mjs
+
+      - name: Upload circuit release consistency report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: circuit-release-report-${{ github.sha }}
+          path: circuits/release-consistency-report.json
+          if-no-files-found: ignore
+
       - name: Check verify-wasm.sh syntax
         run: bash -n ../scripts/verify-wasm.sh
 
@@ -508,7 +534,7 @@ jobs:
       - name: Run Noir unit tests (nargo test)
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership range_proof date_range; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range; do
             echo "=== nargo test $dir ==="
             (cd "$dir" && nargo test)
           done
@@ -928,6 +954,13 @@ jobs:
           PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
           RPC_URL: https://soroban-testnet.stellar.org
 
+      - name: Run database migration rollback tests (up/down/up) (#1074)
+        run: npm test -- --testPathPattern=db-migration-rollback
+        env:
+          PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
+          RPC_URL: https://soroban-testnet.stellar.org
+          TEST_POSTGRES_URL: postgres://indexer:indexer@localhost:5432/indexer
+
       # One jest run per job, with coverage. The Postgres leg shares a
       # single database across every test in the suite, and beforeEach only
       # clears claims/cursor — a second jest invocation in the same job would
@@ -1184,7 +1217,7 @@ jobs:
           # coverage-improvement PRs.
           MIN_LINES: "21"
           MIN_FUNCTIONS: "70"
-          MIN_BRANCHES: "70"
+          MIN_BRANCHES: "85"
           MIN_STATEMENTS: "21"
 
       - name: Upload merged coverage summary
@@ -1194,3 +1227,4 @@ jobs:
           name: coverage-summary-${{ github.sha }}
           path: coverage-artifacts
           retention-days: 14
+

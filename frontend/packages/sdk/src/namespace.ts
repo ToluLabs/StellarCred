@@ -78,7 +78,6 @@ import {
   CredentialValidationError,
 } from "./validateCredential";
 import { getIssuer, isValidIssuer, listIssuerIds, listIssuers } from "./issuers";
-import { telemetry } from "./telemetry";
 import {
   clearWasmCache,
   compileWasm,
@@ -89,6 +88,12 @@ import {
   isWasmSupported,
   WasmLoadError,
 } from "./wasm";
+import { telemetry } from "./telemetry";
+import {
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
+} from "./uniqueness";
 
 export const StellarCred = {
   configure,
@@ -141,6 +146,9 @@ export const StellarCred = {
   verifyWalletClaim,
   createPresentationToken,
   verifyPresentationToken,
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
   CLAIM_TYPES,
   deriveNullifier,
   isNullifierUsed,
@@ -165,7 +173,6 @@ export const StellarCred = {
   safeVerificationMessage,
   CredentialValidationError,
   parseContractError,
-  telemetry,
   // Universal WASM helpers
   initWasm,
   compileWasm,
@@ -175,6 +182,7 @@ export const StellarCred = {
   clearWasmCache,
   getWasmCacheSize,
   WasmLoadError,
+  telemetry,
 };
 
 export default StellarCred;

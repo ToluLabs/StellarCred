@@ -494,6 +494,79 @@ fn revoke_issuer_emits_expected_event() {
     );
 }
 
+/// Off-chain indexers decode revocation events from their raw XDR form, so pin
+/// the exact wire shape `revoke_issuer` publishes (Issue #1355): one contract
+/// event from the registry whose topics are exactly
+/// `[Symbol("iss_reg"), Symbol("revoked")]` and whose data is the
+/// `EventIssuerRevoked` map holding only `issuer -> <revoked address>`.
+#[test]
+fn revoke_issuer_event_has_exact_topics_and_payload() {
+    extern crate std;
+    use soroban_sdk::xdr::{
+        ContractEventBody, ContractEventType, ScAddress, ScMap, ScMapEntry, ScSymbol, ScVal,
+    };
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    // A second, untouched issuer proves the payload names the revoked one.
+    let kept = Address::generate(&env);
+    let revoked = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[3u8; 64]);
+    let types = vec![&env, symbol_short!("kyc")];
+    client.register_issuer(&kept, &pubkey, &types);
+    client.register_issuer(&revoked, &pubkey, &types);
+
+    client.revoke_issuer(&revoked);
+
+    // Revocation emits exactly one event, and it comes from the registry.
+    let all = env.events().all();
+    assert_eq!(all.events().len(), 1);
+    assert_eq!(all.filter_by_contract(&client.address).events().len(), 1);
+
+    let event = &all.events()[0];
+    assert_eq!(event.type_, ContractEventType::Contract);
+    let ContractEventBody::V0(body) = &event.body;
+
+    let symbol = |s: &str| ScVal::Symbol(ScSymbol(s.try_into().unwrap()));
+
+    // Topics: exactly ("iss_reg", "revoked"), no credential-type third topic.
+    assert_eq!(
+        body.topics.as_slice(),
+        &[symbol("iss_reg"), symbol("revoked")]
+    );
+
+    // Data: EventIssuerRevoked { issuer } encoded as a one-entry map.
+    let expected_data = ScVal::Map(Some(ScMap(
+        std::vec![ScMapEntry {
+            key: symbol("issuer"),
+            val: ScVal::Address(ScAddress::from(&revoked)),
+        }]
+        .try_into()
+        .unwrap(),
+    )));
+    assert_eq!(body.data, expected_data);
+
+    // The same event, compared through the SDK's typed view.
+    assert_eq!(
+        all.filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: revoked.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+    assert!(client.get_issuer(&revoked).revoked);
+    assert!(!client.get_issuer(&kept).revoked);
+}
+
 #[test]
 fn set_issuer_metadata_emits_no_events() {
     let env = Env::default();
@@ -1636,4 +1709,170 @@ fn prop_retired_key_is_valid_only_within_its_window() {
             Ok(())
         })
         .unwrap();
+}
+
+// ── Two-step credential trust update tests (#901) ──────────────────────
+
+#[test]
+fn propose_trust_update_by_non_admin_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::<64>::random(&env);
+
+    let res = h.registry.mock_auths(&[]).try_propose_trust_update(
+        &TrustAction::RevokeIssuer { issuer_id: issuer },
+        &String::from_str(&env, "attempted by non-admin"),
+    );
+    assert!(res.is_err());
+}
+
+#[test]
+fn approve_trust_update_without_pending_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    let res = h.registry.try_approve_trust_update();
+    assert!(res.is_err());
+}
+
+#[test]
+fn propose_then_approve_executes_underlying_action() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    // Proposal alone does not mutate state.
+    h.registry.propose_trust_update(
+        TrustAction::RevokeIssuer { issuer_id: issuer.clone() },
+        String::from_str(&env, "routine cleanup"),
+    );
+    assert!(h.registry.pending_trust_update().is_some());
+
+    // Approve from a *different* admin address.
+    let other_admin = Address::generate(&env);
+    h.registry
+        .mock_auths(&[MockAuth {
+            address: &other_admin,
+            invoke: &MockAuthInvoke {
+                contract: &h.registry.address,
+                fn_name: "approve_trust_update",
+                args: ().into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_approve_trust_update()
+        .unwrap();
+
+    assert!(h.registry.pending_trust_update().is_none());
+}
+
+#[test]
+fn self_approval_is_forbidden() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        TrustAction::RevokeIssuer { issuer_id: issuer },
+        String::from_str(&env, "self-approval attempt"),
+    );
+
+    // Same admin (the proposer) tries to approve.
+    let res = h.registry.try_approve_trust_update();
+    assert!(res.is_err());
+
+    // Proposal still pending.
+    assert!(h.registry.pending_trust_update().is_some());
+}
+
+#[test]
+fn cancel_trust_update_clears_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        TrustAction::RevokeIssuer { issuer_id: issuer },
+        String::from_str(&env, "will be cancelled"),
+    );
+    assert!(h.registry.pending_trust_update().is_some());
+
+    h.registry.cancel_trust_update();
+    assert!(h.registry.pending_trust_update().is_none());
+
+    // Approve after cancel must fail.
+    let res = h.registry.try_approve_trust_update();
+    assert!(res.is_err());
+}
+
+#[test]
+fn reject_trust_update_clears_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        TrustAction::RevokeIssuer { issuer_id: issuer },
+        String::from_str(&env, "will be rejected"),
+    );
+
+    h.registry.reject_trust_update(String::from_str(&env, "not authorised"));
+    assert!(h.registry.pending_trust_update().is_none());
+}
+
+#[test]
+fn propose_trust_update_overwrites_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer_a = Address::generate(&env);
+    let issuer_b = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        TrustAction::RevokeIssuer { issuer_id: issuer_a },
+        String::from_str(&env, "first"),
+    );
+    h.registry.propose_trust_update(
+        TrustAction::RevokeIssuer { issuer_id: issuer_b },
+        String::from_str(&env, "second overwrites first"),
+    );
+
+    // Only the second is pending.
+    let pending = h.registry.pending_trust_update().unwrap();
+    assert_eq!(pending.rationale, String::from_str(&env, "second overwrites first"));
+}
+
+#[test]
+fn revoke_issuer_key_bypasses_proposal_queue() {
+    // Break-glass semantics: `revoke_issuer_key` remains callable directly
+    // by an admin with no pending proposal, exactly as documented in
+    // docs/contract-signer-rotation-runbook.md. This test guards that
+    // property from #901's changes.
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::<64>::random(&env);
+
+    h.registry.register_issuer(
+        &issuer,
+        &pubkey,
+        &Vec::from_array(&env, [symbol_short!("kyc")]),
+    );
+
+    // No proposal exists.
+    assert!(h.registry.pending_trust_update().is_none());
+
+    // Break-glass revocation fires directly.
+    h.registry.revoke_issuer_key(&issuer, &pubkey);
+
+    // And no proposal was created as a side effect.
+    assert!(h.registry.pending_trust_update().is_none());
 }

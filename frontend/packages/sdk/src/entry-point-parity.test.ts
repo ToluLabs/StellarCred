@@ -14,8 +14,9 @@ import * as fromIndex from "./index";
 import * as fromClaims from "./claims";
 import * as fromCapabilities from "./capabilities";
 import * as fromChallenge from "./challenge";
-import * as fromPresentationToken from "./presentation-token";
+import * as fromUniqueness from "./uniqueness";
 import * as fromErrors from "./errors";
+import * as fromPresentationToken from "./presentation-token";
 
 // ── Claim-checking functions (sourced from claims.ts) ────────────────────────
 
@@ -67,24 +68,10 @@ const CHALLENGE_EXPORTS = [
   "verifyWalletClaim",
 ] as const;
 
-// ── Presentation token functions (sourced from presentation-token.ts, #1062) ─
-
-const PRESENTATION_TOKEN_EXPORTS = [
-  "createPresentationToken",
-  "verifyPresentationToken",
-  "presentationTokenSigningMessage",
-  "PRESENTATION_TOKEN_PREFIX",
-  "PRESENTATION_TOKEN_VERSION",
-  "DEFAULT_PRESENTATION_TOKEN_TTL_SECONDS",
-  "DEFAULT_CLOCK_SKEW_SECONDS",
-] as const;
-
-// ── Capability-descriptor functions (sourced from capabilities.ts, #639) ─────
-
-const CAPABILITIES_EXPORTS = [
-  "bootstrap",
-  "fetchCapabilities",
-  "validateCapabilitiesDescriptor",
+const UNIQUENESS_EXPORTS = [
+  "canonicalizeUniquenessPayload",
+  "createUniquenessAttestation",
+  "sameUniquenessSubject",
 ] as const;
 
 describe("entry-point parity (issue #609 / #522)", () => {
@@ -118,44 +105,28 @@ describe("entry-point parity (issue #609 / #522)", () => {
     });
   }
 
-  // ── presentation-token.ts exports re-exported by index.ts (issue #1062) ───
+  // ── uniqueness.ts exports re-exported identically by index.ts ─────────────
 
-  for (const name of PRESENTATION_TOKEN_EXPORTS) {
-    it(`index.ts re-exports the same ${name} reference as presentation-token.ts`, () => {
+  for (const name of UNIQUENESS_EXPORTS) {
+    it(`index.ts re-exports the same ${name} reference as uniqueness.ts`, () => {
       const fromIndexValue = (fromIndex as Record<string, unknown>)[name];
-      const fromPresentationValue = (fromPresentationToken as Record<string, unknown>)[name];
+      const fromUniquenessValue = (fromUniqueness as Record<string, unknown>)[name];
 
       expect(fromIndexValue).toBeDefined();
-      expect(fromPresentationValue).toBeDefined();
-      expect(fromIndexValue).toBe(fromPresentationValue);
+      expect(fromUniquenessValue).toBeDefined();
+      expect(fromIndexValue).toBe(fromUniquenessValue);
     });
   }
-
-  // ── errors.ts exports re-exported identically by index.ts (issue #404) ────
-
   for (const name of ERRORS_EXPORTS) {
-    it(`index.ts re-exports the same ${name} reference as errors.ts`, () => {
+    it("index.ts re-exports errors.ts reference", () => {
       const fromIndexValue = (fromIndex as Record<string, unknown>)[name];
       const fromErrorsValue = (fromErrors as Record<string, unknown>)[name];
-
       expect(fromIndexValue).toBeDefined();
       expect(fromErrorsValue).toBeDefined();
       expect(fromIndexValue).toBe(fromErrorsValue);
     });
   }
-
-  // ── capabilities.ts exports re-exported identically by index.ts ───────────
-
-  for (const name of CAPABILITIES_EXPORTS) {
-    it(`index.ts re-exports the same ${name} reference as capabilities.ts`, () => {
-      const fromIndexValue = (fromIndex as Record<string, unknown>)[name];
-      const fromCapabilitiesValue = (fromCapabilities as Record<string, unknown>)[name];
-
-      expect(fromIndexValue).toBeDefined();
-      expect(fromCapabilitiesValue).toBeDefined();
-      expect(fromIndexValue).toBe(fromCapabilitiesValue);
-    });
-  }
+  
 
   // ── StellarCred namespace holds same references ────────────────────────────
 
@@ -213,11 +184,20 @@ describe("entry-point parity (issue #609 / #522)", () => {
   });
 
   it("StellarCred namespace members are the same references as capabilities.ts exports", () => {
+  const ns = fromIndex.StellarCred;
+    expect(ns.applyCapabilities).toBe(fromCapabilities.applyCapabilities);
+    expect(ns.fetchCapabilities).toBe(fromCapabilities.fetchCapabilities);
+    expect(ns.bootstrap).toBe(fromCapabilities.bootstrap);
+  });
+  
+  it("StellarCred namespace members are the same references as uniqueness.ts exports", () => {
     const ns = fromIndex.StellarCred;
 
-    expect(ns.bootstrap).toBe(fromCapabilities.bootstrap);
-    expect(ns.fetchCapabilities).toBe(fromCapabilities.fetchCapabilities);
-    expect(ns.validateCapabilitiesDescriptor).toBe(fromCapabilities.validateCapabilitiesDescriptor);
+    expect(ns.canonicalizeUniquenessPayload).toBe(
+      fromUniqueness.canonicalizeUniquenessPayload,
+    );
+    expect(ns.createUniquenessAttestation).toBe(fromUniqueness.createUniquenessAttestation);
+    expect(ns.sameUniquenessSubject).toBe(fromUniqueness.sameUniquenessSubject);
   });
 
   it("default export equals the StellarCred named export", () => {

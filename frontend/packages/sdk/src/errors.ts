@@ -275,6 +275,8 @@ function diagnosticCategory(value: unknown): VerificationErrorCategory | undefin
  *   RoleHolderMismatch      = 14
  *   NoPendingAdmin          = 15
  *   NullifierAlreadyUsed    = 16
+ *   WeakNonceEntropy        = 17
+ *   NonceAlreadyUsed        = 18
  */
 export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   1: "Contracts not initialised — check that all contract IDs are set in the environment.",
@@ -293,6 +295,12 @@ export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   14: "Role holder mismatch — the authorised role belongs to a different wallet.",
   15: "No pending admin — there is no admin transfer proposal to accept or cancel.",
   16: "Nullifier already used — this proof has already been recorded for the application context.",
+ 
+ 
+ 
+ 
+  17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
+  18: "Nonce already used - presentation nonce replay rejected for this verification session.",
 };
 
 /**
@@ -317,9 +325,83 @@ export const ContractErrorCode = {
   RoleHolderMismatch: 14,
   NoPendingAdmin: 15,
   NullifierAlreadyUsed: 16,
+  WeakNonceEntropy: 17,
+  NonceAlreadyUsed: 18,
 } as const;
 
 export type ContractErrorCodeType = (typeof ContractErrorCode)[keyof typeof ContractErrorCode];
+
+/**
+ * Error codes from the IssuerRegistry contract's `Error` enum.
+ */
+export const IssuerRegistryErrorCode = {
+  NotInitialized: 1,
+  IssuerNotFound: 2,
+  MetadataTooLong: 3,
+  RoleNotHeld: 4,
+  RoleHolderMismatch: 5,
+  KeyNotFound: 6,
+  KeyAlreadyRevoked: 7,
+  KeyAlreadyRetired: 8,
+  KeyHistoryFull: 9,
+  InvalidKeyWindow: 10,
+  KeyAlreadyCurrent: 11,
+  KeyChangeRequiresRotation: 12,
+  NoPendingAdmin: 13,
+} as const;
+
+export type IssuerRegistryErrorCodeType =
+  (typeof IssuerRegistryErrorCode)[keyof typeof IssuerRegistryErrorCode];
+
+/**
+ * Error codes from the CredentialVerifier contract's `Error` enum.
+ */
+export const CredentialVerifierErrorCode = {
+  NotInitialized: 1,
+  VkNotSet: 2,
+  VkInvalid: 3,
+  VersionDeprecated: 4,
+  VkAlreadySet: 5,
+  VkStillReferenceable: 6,
+  RoleNotHeld: 7,
+  RoleHolderMismatch: 8,
+  NoPendingAdmin: 9,
+} as const;
+
+export type CredentialVerifierErrorCodeType =
+  (typeof CredentialVerifierErrorCode)[keyof typeof CredentialVerifierErrorCode];
+
+/**
+ * Error codes from the GatedPool contract's `Error` enum.
+ */
+export const GatedPoolErrorCode = {
+  NotInitialized: 1,
+  NotKycVerified: 2,
+  InvalidAmount: 3,
+  InsufficientBalance: 4,
+} as const;
+
+export type GatedPoolErrorCodeType =
+  (typeof GatedPoolErrorCode)[keyof typeof GatedPoolErrorCode];
+
+export interface ContractErrorMetadata {
+  code: number;
+  name: string;
+  category: "configuration" | "validation" | "authorization" | "operational" | "lifecycle";
+  retryable: boolean;
+  description: string;
+  retryGuidance: string;
+}
+
+/**
+ * Helper to determine if a contract error is retryable.
+ */
+export function isContractErrorRetryable(contract: string, code: number): boolean {
+  if (contract === "proof_registry" || contract === "ProofRegistry") {
+    return code === ContractErrorCode.SubmissionsPaused || code === ContractErrorCode.BatchTooLarge;
+  }
+  return false;
+}
 
 /**
  * Typed error surfaced when a ProofRegistry transaction fails with a contract
@@ -389,6 +471,9 @@ export class ContractError extends Error {
       ContractErrorCode.IssuerKeyMismatch,
       ContractErrorCode.InvalidExpiry,
       ContractErrorCode.NotInitialized,
+      ContractErrorCode.NullifierAlreadyUsed,
+      ContractErrorCode.WeakNonceEntropy,
+      ContractErrorCode.NonceAlreadyUsed,
     ];
     return terminalCodes.includes(this.code);
   }
