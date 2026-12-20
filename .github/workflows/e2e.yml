@@ -43,7 +43,7 @@ jobs:
       - name: Install system dependencies for Stellar CLI
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev pkg-config
+          sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
 
       - name: Install Stellar CLI
         shell: bash
@@ -117,7 +117,7 @@ jobs:
       - name: Install system dependencies for Stellar CLI
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev pkg-config
+          sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
 
       - name: Install Stellar CLI
         shell: bash
