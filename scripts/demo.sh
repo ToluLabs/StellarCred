@@ -97,7 +97,7 @@ banner "Creating demo wallet"
 
 DEMO_NAME="stcreddemo-$(date +%s)"
 info "Generating key and funding via friendbot..."
-if ! stellar keys generate --global "$DEMO_NAME" --network "$NETWORK" --fund 2>/dev/null; then
+if ! stellar keys generate "$DEMO_NAME" --network "$NETWORK" --fund 2>/dev/null; then
   fail "Failed to create/fund wallet. Check that stellar CLI is configured for testnet and friendbot is reachable."
 fi
 DEMO_ADDRESS="$(stellar keys address "$DEMO_NAME")"

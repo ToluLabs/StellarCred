@@ -4,7 +4,7 @@
 #
 # Usage:
 #   # Make sure you have a funded mainnet identity imported in Stellar CLI
-#   # e.g., stellar keys import deployer --private-key <key>
+#   # e.g., stellar keys add deployer --secret-key  (prompts for the key)
 #   SOURCE=deployer ./scripts/deploy-mainnet.sh
 #
 # Requires stellar CLI v26+ (the verifier uses BN254 host functions / protocol
@@ -32,7 +32,7 @@ stellar contract build >/dev/null
 if ! ADMIN="$(stellar keys address "$SOURCE" 2>/dev/null)"; then
   echo "Error: Source account '$SOURCE' not found in stellar CLI keys." >&2
   echo "Please import/generate the key first. Example:" >&2
-  echo "  stellar keys import $SOURCE --private-key <your-secret-key>" >&2
+  echo "  stellar keys add $SOURCE --secret-key  # prompts for your secret key" >&2
   exit 1
 fi
 

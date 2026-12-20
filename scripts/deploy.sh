@@ -3,7 +3,7 @@
 # dependency order, and print the resulting env vars for the frontend.
 #
 # Usage:
-#   stellar keys generate --global deployer --network testnet --fund
+#   stellar keys generate deployer --network testnet --fund
 #   SOURCE=deployer ./scripts/deploy.sh
 #
 # Requires stellar CLI v26+ (the verifier uses BN254 host functions / protocol
@@ -48,7 +48,7 @@ stellar contract build >/dev/null
 if ! ADMIN="$(stellar keys address "$SOURCE" 2>/dev/null)"; then
   echo "Error: Source account '$SOURCE' not found in stellar CLI keys." >&2
   echo "Please generate or import the key first. Example:" >&2
-  echo "  stellar keys generate --global $SOURCE --network $NETWORK --fund" >&2
+  echo "  stellar keys generate $SOURCE --network $NETWORK --fund" >&2
   exit 1
 fi
 echo "Admin / deployer: $ADMIN"

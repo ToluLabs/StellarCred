@@ -75,7 +75,7 @@ fi
 LEDGER_SEQ="unknown"
 PROTOCOL_VER="unknown"
 if command -v stellar >/dev/null 2>&1; then
-  LEDGER_INFO="$(stellar network status --network "$NETWORK" 2>/dev/null || true)"
+  LEDGER_INFO="$(stellar network info --network "$NETWORK" --output json 2>/dev/null || true)"
   if [[ -n "$LEDGER_INFO" ]]; then
     LEDGER_SEQ="$(echo "$LEDGER_INFO" | grep -oE '"sequence":\s*[0-9]+' | grep -oE '[0-9]+' | head -1 || echo "unknown")"
     PROTOCOL_VER="$(echo "$LEDGER_INFO" | grep -oE '"protocol_version":\s*[0-9]+' | grep -oE '[0-9]+' | head -1 || echo "unknown")"

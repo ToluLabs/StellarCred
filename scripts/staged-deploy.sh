@@ -180,7 +180,8 @@ if [[ -n "$SOURCE" ]] && command -v stellar >/dev/null 2>&1; then
   if [[ "$NETWORK" == "mainnet" ]]; then
     info "Skipping balance check on mainnet (manual confirmation expected)."
   else
-    BAL="$(stellar account balance "$ADDR" --network "$NETWORK" 2>/dev/null | head -1 || true)"
+    HORIZON_URL="${HORIZON_URL:-https://horizon-testnet.stellar.org}"
+    BAL="$(curl -fsS "$HORIZON_URL/accounts/$ADDR" 2>/dev/null | jq -r '.balances[] | select(.asset_type=="native") | .balance' 2>/dev/null | head -1 || true)"
     [[ -n "$BAL" ]] && ok "Account balance: $BAL" || record_warn "Could not fetch balance for $ADDR"
   fi
 fi
