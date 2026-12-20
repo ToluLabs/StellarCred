@@ -335,7 +335,7 @@ pub struct EventVkCancelled {
 }
 
 #[contracttype]
-    /// Enumerates the contract's stored keys or supported actions.
+/// Enumerates the contract's stored keys or supported actions.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
@@ -1160,7 +1160,6 @@ impl CredentialVerifier {
     /// Approve an existing VK update proposal (#1011).
     /// Callable by an authorized signer who has not yet approved.
     #[allow(deprecated)]
-    pub fn approve_vk_update(env: Env, approver: Address, credential_type: Symbol, version: u32) {
     /// Records an approval for an existing verification-key proposal.
     /// Each authorized signer may approve a proposal only once.
     ///
@@ -1172,12 +1171,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the signer is unauthorized, the proposal is absent, or the signer already approved it.
-    pub fn approve_vk_update(
-        env: Env,
-        approver: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn approve_vk_update(env: Env, approver: Address, credential_type: Symbol, version: u32) {
         approver.require_auth();
 
         let config: VkTimelockConfig = env
@@ -1232,7 +1226,6 @@ impl CredentialVerifier {
     /// Cancel an active VK update proposal (#1011).
     /// Callable by an authorized signer or root admin.
     #[allow(deprecated)]
-    pub fn cancel_vk_proposal(env: Env, caller: Address, credential_type: Symbol, version: u32) {
     /// Cancels an active verification-key proposal before it is executed.
     /// An authorized signer or the root admin may cancel it.
     ///
@@ -1244,12 +1237,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the caller is unauthorized or no matching proposal exists.
-    pub fn cancel_vk_proposal(
-        env: Env,
-        caller: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn cancel_vk_proposal(env: Env, caller: Address, credential_type: Symbol, version: u32) {
         caller.require_auth();
 
         let config: VkTimelockConfig = env
