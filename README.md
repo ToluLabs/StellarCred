@@ -482,7 +482,7 @@ Deploy and wire the contracts, then point the frontend at them:
 
 ```bash
 # 1. Create and fund a deployer identity (friendbot)
-stellar keys generate --global deployer --network testnet --fund
+stellar keys generate deployer --network testnet --fund
 
 # 2. Build, deploy all 4 contracts, wire them, and register the VKs.
 #    Set ISSUER_PRIVATE_KEY so the registered issuer key matches the one the

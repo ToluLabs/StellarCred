@@ -187,6 +187,7 @@ pub enum DataKey {
     PendingAdmin,
     /// RBAC: role name (Symbol) â†’ current holder (Address).
     Roles,
+    PendingTrustUpdate,
     Issuer(Address),
     /// Retired signing keys of an issuer, oldest first. Each entry carries its
     /// own validity window, so a rotation does not invalidate credentials that
@@ -249,6 +250,9 @@ pub enum Error {
     NoPendingTrustUpdate = 14,
     /// `approve_trust_update` was called by the same admin that proposed the
     /// update; a second, distinct admin has to approve it (#901).
+    /// No two-step credential trust update is awaiting action.
+    NoPendingTrustUpdate = 14,
+    /// A trust update must be approved by a different admin than its proposer.
     SelfApprovalForbidden = 15,
 }
 
@@ -269,9 +273,28 @@ const MAX_RATIONALE_LEN: u32 = 256;
 /// Maximum byte length for on-chain metadata fields.
 /// These caps prevent unbounded storage blobs that would inflate rent
 /// and read costs.
+const MAX_RATIONALE_LEN: u32 = 512;
 const MAX_NAME_LEN: u32 = 64;
 const MAX_URL_LEN: u32 = 256;
 const MAX_LOGO_LEN: u32 = 256;
+
+#[contracttype]
+#[derive(Clone)]
+pub enum TrustAction {
+    RegisterIssuer(Address, BytesN<64>, Vec<Symbol>),
+    RevokeIssuer(Address),
+    RotateIssuerKey(Address, BytesN<64>, u64),
+    SetIssuerMetadata(Address, Option<String>, Option<String>, Option<String>),
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct PendingTrustUpdate {
+    pub proposer: Address,
+    pub action: TrustAction,
+    pub rationale: String,
+    pub proposed_at: u64,
+}
 
 #[contract]
 /// Soroban contract that manages trusted credential issuers and their signing keys.
@@ -321,6 +344,16 @@ impl IssuerRegistry {
         credential_types: Vec<Symbol>,
     ) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
+    }
+
+    #[allow(deprecated)]
+    fn register_issuer_inner(
+        env: &Env,
+        issuer_id: Address,
+        pubkey: BytesN<64>,
+        credential_types: Vec<Symbol>,
+    ) {
         let key = DataKey::Issuer(issuer_id.clone());
         // Re-registration may update credential types (or un-revoke), but a new
         // pubkey must go through `rotate_issuer_key`: silently swapping it here
@@ -347,7 +380,7 @@ impl IssuerRegistry {
             .storage()
             .persistent()
             .get(&list_key)
-            .unwrap_or_else(|| Vec::new(&env));
+            .unwrap_or_else(|| Vec::new(env));
         if !list.contains(&issuer_id) {
             list.push_back(issuer_id.clone());
             env.storage().persistent().set(&list_key, &list);
@@ -391,6 +424,11 @@ impl IssuerRegistry {
     /// Panics if the caller lacks the admin role or the issuer is not registered.
     pub fn revoke_issuer(env: Env, issuer_id: Address) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::revoke_issuer_inner(&env, issuer_id);
+    }
+
+    #[allow(deprecated)]
+    fn revoke_issuer_inner(env: &Env, issuer_id: Address) {
         let key = DataKey::Issuer(issuer_id.clone());
         let mut issuer: Issuer = env
             .storage()
@@ -551,6 +589,16 @@ impl IssuerRegistry {
         old_key_valid_until: u64,
     ) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::rotate_issuer_key_inner(&env, issuer_id, new_pubkey, old_key_valid_until);
+    }
+
+    #[allow(deprecated)]
+    fn rotate_issuer_key_inner(
+        env: &Env,
+        issuer_id: Address,
+        new_pubkey: BytesN<64>,
+        old_key_valid_until: u64,
+    ) {
         let issuer_key = DataKey::Issuer(issuer_id.clone());
         let mut issuer: Issuer = env
             .storage()
@@ -571,7 +619,7 @@ impl IssuerRegistry {
         // Drop retired keys whose window has closed, then refuse to re-install
         // a key that is still in the set: re-using one would silently revive
         // credentials signed during the window it was retired in.
-        let mut keys = Self::pruned_retired_keys(&env, &issuer_id, now);
+        let mut keys = Self::pruned_retired_keys(env, &issuer_id, now);
         for i in 0..keys.len() {
             if keys.get(i).unwrap().pubkey == new_pubkey {
                 panic_with_error!(&env, Error::KeyAlreadyRetired);
@@ -588,9 +636,9 @@ impl IssuerRegistry {
             pubkey: old_pubkey.clone(),
             retired_at: now,
             valid_until: old_key_valid_until,
-            revoked: Self::current_key_revoked(&env, &issuer_id),
+            revoked: Self::current_key_revoked(env, &issuer_id),
         });
-        Self::store_retired_keys(&env, &issuer_id, &keys);
+        Self::store_retired_keys(env, &issuer_id, &keys);
 
         issuer.pubkey = new_pubkey.clone();
         env.storage().persistent().set(&issuer_key, &issuer);
@@ -817,6 +865,16 @@ impl IssuerRegistry {
         logo: Option<String>,
     ) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::set_issuer_metadata_inner(&env, issuer, name, url, logo);
+    }
+
+    fn set_issuer_metadata_inner(
+        env: &Env,
+        issuer: Address,
+        name: Option<String>,
+        url: Option<String>,
+        logo: Option<String>,
+    ) {
         if !env
             .storage()
             .persistent()
@@ -1216,6 +1274,55 @@ impl IssuerRegistry {
             .get::<DataKey, Address>(&DataKey::Admin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
 
+
+    /// Propose a credential trust update. Admin role required. Overwrites any
+    /// existing pending proposal (matching `propose_admin` semantics). Emits
+    /// `("iss_reg", "trust_prop")` with the proposer, action summary and
+    /// rationale so the indexer can record the intent even before approval.
+    #[allow(deprecated)]
+    pub fn propose_trust_update(env: Env, action: TrustAction, rationale: String) {
+        Self::require_role(&env, &symbol_short!("admin"));
+        if rationale.len() > MAX_RATIONALE_LEN {
+            panic_with_error!(&env, Error::MetadataTooLong);
+        }
+        let proposer: Address = Self::roles(&env)
+            .get(symbol_short!("admin"))
+            .unwrap_or_else(|| panic_with_error!(&env, Error::RoleNotHeld));
+        let now = env.ledger().timestamp();
+        let pending = PendingTrustUpdate {
+            proposer: proposer.clone(),
+            action: action.clone(),
+            rationale,
+            proposed_at: now,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingTrustUpdate, &pending);
+
+        env.events().publish(
+            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_prop")),
+            (proposer, action, now),
+        );
+    }
+
+    /// Approve the pending trust update. Admin role required. **Rejects
+    /// self-approval**: the caller must not be the proposer. On success the
+    /// underlying operation is executed (which itself emits the canonical
+    /// `register` / `revoked` / `key_rot` / `metadata` event) and the pending
+    /// proposal is cleared. Emits `("iss_reg", "trust_appr")`.
+    #[allow(deprecated)]
+    pub fn approve_trust_update(env: Env) {
+        Self::require_role(&env, &symbol_short!("admin"));
+        let pending: PendingTrustUpdate = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingTrustUpdate)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
+
+        let approver: Address = Self::roles(&env)
+            .get(symbol_short!("admin"))
+            .unwrap_or_else(|| panic_with_error!(&env, Error::RoleNotHeld));
+
         if approver == pending.proposer {
             panic_with_error!(&env, Error::SelfApprovalForbidden);
         }
@@ -1260,6 +1367,50 @@ impl IssuerRegistry {
     /// # Errors
     /// Panics if the caller lacks the admin role or no proposal is pending.
     pub fn cancel_trust_update(env: Env) {
+                Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
+            }
+            TrustAction::RevokeIssuer(issuer_id) => {
+                Self::revoke_issuer_inner(&env, issuer_id);
+            }
+            TrustAction::RotateIssuerKey(issuer_id, new_pubkey, old_key_valid_until) => {
+                Self::rotate_issuer_key_inner(&env, issuer_id, new_pubkey, old_key_valid_until);
+            }
+            TrustAction::SetIssuerMetadata(issuer_id, name, url, logo) => {
+                Self::set_issuer_metadata_inner(&env, issuer_id, name, url, logo);
+            }
+        }
+
+        env.events().publish(
+            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_appr")),
+            (approver, pending.action, now),
+        );
+    }
+
+    /// Cancel the pending trust update without executing it. Admin role
+    /// required (proposer or a different admin). Emits
+    /// `("iss_reg", "trust_canc")`.
+    #[allow(deprecated)]
+    pub fn cancel_trust_update(env: Env) {
+        Self::require_role(&env, &symbol_short!("admin"));
+        let _: PendingTrustUpdate = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingTrustUpdate)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
+        env.storage()
+            .instance()
+            .remove(&DataKey::PendingTrustUpdate);
+        env.events().publish(
+            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_canc")),
+            (),
+        );
+    }
+
+    /// Reject the pending trust update with a reason. Admin role required.
+    /// Emits `("iss_reg", "trust_rej")` with the reason so the audit trail
+    /// records why the update was blocked.
+    #[allow(deprecated)]
+    pub fn reject_trust_update(env: Env, reason: String) {
         Self::require_role(&env, &symbol_short!("admin"));
         let _: PendingTrustUpdate = env
             .storage()
@@ -1315,3 +1466,23 @@ impl IssuerRegistry {
         env.storage().instance().get(&DataKey::PendingTrustUpdate)
     }
 }
+        if reason.len() > MAX_RATIONALE_LEN {
+            panic_with_error!(&env, Error::MetadataTooLong);
+        }
+        env.storage()
+            .instance()
+            .remove(&DataKey::PendingTrustUpdate);
+        env.events().publish(
+            (symbol_short!("iss_reg"), symbol_short!("trust_rej")),
+            reason,
+        );
+    }
+
+    /// Read the current pending trust update, if any (#901).
+    pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate> {
+        env.storage().instance().get(&DataKey::PendingTrustUpdate)
+    }
+}
+
+#[cfg(test)]
+mod test;

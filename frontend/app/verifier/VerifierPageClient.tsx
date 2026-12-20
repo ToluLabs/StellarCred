@@ -65,7 +65,7 @@ function VerifierInner() {
       return;
     }
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const results = await Promise.all(
           REQUIREMENTS.map((r) => checkClaim(activeWallet, r.type, r.minThreshold)),

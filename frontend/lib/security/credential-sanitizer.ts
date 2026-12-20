@@ -24,7 +24,6 @@ const DEFAULT_MAX_CLAIM_PARAM_ENTRIES = 32;
  * spoofing attacks (e.g. Trojan Source / right-to-left filename/claim spoofing).
  */
 const BIDI_AND_CONTROL_RE =
-  // eslint-disable-next-line no-control-regex
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
 
 /**
@@ -197,10 +196,7 @@ function stripHtmlFallback(input: string): string {
  * 4. Strip residual dangerous URI schemes (`javascript:`, `vbscript:`, `data:text/html`).
  * 5. Enforce a bounded length to prevent UI layout / rendering DoS.
  */
-export function sanitizeCredentialText(
-  value: unknown,
-  options: SanitizeTextOptions = {},
-): string {
+export function sanitizeCredentialText(value: unknown, options: SanitizeTextOptions = {}): string {
   if (value === null || value === undefined) return "";
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
     return "";
@@ -226,9 +222,6 @@ export function sanitizeCredentialText(
     const leading = match[0];
     return leading && /[\s"'(=]/.test(leading) ? leading : "";
   });
-
-  // Remove any stray angle brackets left from malformed unclosed tags.
-  cleaned = cleaned.replace(/[<>]/g, "");
 
   if (cleaned.length > maxLength) {
     return cleaned.slice(0, maxLength);
