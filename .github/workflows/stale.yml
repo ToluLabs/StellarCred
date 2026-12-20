@@ -9,6 +9,11 @@ permissions:
   issues: write
   pull-requests: write
 
+
+concurrency:
+  group: stale-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   stale:
     runs-on: ubuntu-latest

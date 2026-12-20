@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { RPC_URL, CONTRACTS } from "../../../lib/stellar";
 import { missingContractEnvVars } from "../../../lib/config";
 import { env } from "../../../lib/env";
+import { getSecretsProvider, resolveSigningKey } from "../../../lib/secrets-vault";
 
 export const dynamic = "force-dynamic";
 
@@ -11,8 +12,10 @@ interface DependencyStatus {
 }
 
 interface SignerStatus extends DependencyStatus {
-  /** "demo" = signing with the public demo issuer key; "configured" = ISSUER_PRIVATE_KEY set. */
+  /** "demo" = signing with the public demo issuer key; "configured" = a real key resolved from the secrets provider. */
   issuer: "demo" | "configured";
+  /** Which secrets provider answered: "vault" or the local env fallback. */
+  provider: string;
 }
 
 interface ContractVersion {
@@ -50,15 +53,18 @@ async function checkRpc(): Promise<DependencyStatus> {
   }
 }
 
-function checkSigner(): SignerStatus {
-  if (!env.ISSUER_PRIVATE_KEY) {
+async function checkSigner(): Promise<SignerStatus> {
+  const provider = getSecretsProvider().name;
+  const key = await resolveSigningKey();
+  if (!key) {
     return {
       status: "error",
-      message: "ISSUER_PRIVATE_KEY not set — signing with the public demo issuer key",
+      message: `No issuer signing key resolved from secrets provider '${provider}' — signing with the public demo issuer key`,
       issuer: "demo",
+      provider,
     };
   }
-  return { status: "ok", issuer: "configured" };
+  return { status: "ok", issuer: "configured", provider };
 }
 
 function checkContracts(): DependencyStatus {
@@ -123,7 +129,7 @@ async function fetchContractVersions(): Promise<Record<string, ContractVersion> 
 
 export async function GET() {
   const [signer, contracts, rpc, persona, contractVersions] = await Promise.all([
-    Promise.resolve(checkSigner()),
+    checkSigner(),
     Promise.resolve(checkContracts()),
     checkRpc(),
     Promise.resolve(checkPersona()),

@@ -1,0 +1,19 @@
+services:
+  stellar:
+    image: stellar/quickstart:latest
+    command: --local --enable core,horizon,rpc
+    ports:
+      - "${STANDALONE_HORIZON_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          curl --no-progress-meter -X POST http://localhost:8000/rpc \
+            -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | grep -q healthy &&
+          curl --no-progress-meter http://localhost:8000/friendbot \
+            | grep -q '"invalid_field": "addr"'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s

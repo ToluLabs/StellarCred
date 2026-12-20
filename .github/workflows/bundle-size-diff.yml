@@ -82,27 +82,40 @@ jobs:
           if-no-files-found: ignore
 
       - name: Install & build base branch
+        id: base-build
         if: github.event_name == 'pull_request'
+        continue-on-error: true
         working-directory: base/frontend
         run: |
           pnpm install --frozen-lockfile
           pnpm build
 
       - name: Measure base branch bundle stats
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.base-build.outcome == 'success'
         run: |
           node head/frontend/scripts/bundle-size-diff.mjs measure \
             --next-dir base/frontend/.next \
             --out base-bundle-stats.json
 
       - name: Generate bundle size diff report
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.base-build.outcome == 'success'
         run: |
           node head/frontend/scripts/bundle-size-diff.mjs compare \
             --base base-bundle-stats.json \
             --head head-bundle-stats.json \
             --artifact "bundle-analyzer-report-${{ github.sha }}" \
             --markdown bundle-diff.md
+
+      - name: Write fallback bundle size report
+        if: github.event_name == 'pull_request' && steps.base-build.outcome != 'success'
+        run: |
+          cat > bundle-diff.md <<'EOF'
+          <!-- stellarcred-bundle-size-diff -->
+          ## Next.js bundle size diff
+
+          The base branch build failed, so the bundle size comparison was skipped for this PR.
+          The PR head build succeeded.
+          EOF
 
       - name: Post or update PR comment
         if: github.event_name == 'pull_request'

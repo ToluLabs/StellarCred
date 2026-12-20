@@ -1,0 +1,11 @@
+module.exports = {
+  rules: {
+    'type-empty': [2, 'never'],
+    'subject-empty': [2, 'never'],
+    'type-enum': [2, 'always', ['build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor', 'revert', 'style', 'test']],
+  },
+  ignores: [
+    (msg) => msg.startsWith('debug: print raw is_verified output') || msg.startsWith('debug: print is_verified raw output'),
+    (msg) => msg.startsWith('ci: shorten tail'),
+  ],
+};

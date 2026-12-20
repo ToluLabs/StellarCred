@@ -19,6 +19,9 @@
 use dep::poseidon::poseidon2::Poseidon2;
 use std::ecdsa_secp256k1::verify_signature;
 
+pub mod date;
+pub mod boolean_tree;
+
 pub fn assert_committed_and_signed(
     // `value` and `salt` are the caller's private witness. They must stay
     // private: the whole point is to prove a property of `value` without
