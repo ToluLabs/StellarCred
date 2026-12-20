@@ -76,7 +76,7 @@ jobs:
             cat "$log"
             if [ "$code" -ne 0 ]; then
               local msg
-              msg="$(tail -n 12 "$log" | tr '\n' '|' | tr '\r' ' ' | sed 's/%/%25/g')"
+              msg="$(tail -n 60 "$log" | tr '\n' '|' | tr '\r' ' ' | sed 's/%/%25/g')"
               echo "::error title=${name} failed::${msg}"
               exit "$code"
             fi
