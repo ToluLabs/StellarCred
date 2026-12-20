@@ -1722,7 +1722,7 @@ fn propose_trust_update_by_non_admin_panics() {
     let pubkey = BytesN::<64>::random(&env);
 
     let res = h.registry.mock_auths(&[]).try_propose_trust_update(
-        &TrustAction::RevokeIssuer { issuer_id: issuer },
+        &TrustAction::RevokeIssuer(issuer),
         &String::from_str(&env, "attempted by non-admin"),
     );
     assert!(res.is_err());
@@ -1747,7 +1747,7 @@ fn propose_then_approve_executes_underlying_action() {
 
     // Proposal alone does not mutate state.
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer.clone() },
+        TrustAction::RevokeIssuer(issuer.clone()),
         String::from_str(&env, "routine cleanup"),
     );
     assert!(h.registry.pending_trust_update().is_some());
@@ -1778,7 +1778,7 @@ fn self_approval_is_forbidden() {
     let issuer = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
+        TrustAction::RevokeIssuer(issuer),
         String::from_str(&env, "self-approval attempt"),
     );
 
@@ -1798,7 +1798,7 @@ fn cancel_trust_update_clears_pending() {
     let issuer = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
+        TrustAction::RevokeIssuer(issuer),
         String::from_str(&env, "will be cancelled"),
     );
     assert!(h.registry.pending_trust_update().is_some());
@@ -1819,7 +1819,7 @@ fn reject_trust_update_clears_pending() {
     let issuer = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
+        TrustAction::RevokeIssuer(issuer),
         String::from_str(&env, "will be rejected"),
     );
 
@@ -1836,11 +1836,11 @@ fn propose_trust_update_overwrites_pending() {
     let issuer_b = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer_a },
+        TrustAction::RevokeIssuer(issuer_a),
         String::from_str(&env, "first"),
     );
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer_b },
+        TrustAction::RevokeIssuer(issuer_b),
         String::from_str(&env, "second overwrites first"),
     );
 
