@@ -283,6 +283,7 @@ const VK_TTL: u32 = 180 * DAY_IN_LEDGERS;
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 90 * 86_400;
 
 #[contracttype]
+    /// Enumerates the contract's stored keys or supported actions.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
@@ -317,8 +318,11 @@ pub enum DataKey {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
+    /// Indicates that the corresponding contract operation cannot be completed.
     NotInitialized = 1,
+    /// Indicates that the corresponding contract operation cannot be completed.
     VkNotSet = 2,
+    /// Indicates that the corresponding contract operation cannot be completed.
     VkInvalid = 3,
     /// The requested VK version has been deprecated by the admin; new
     /// submissions against it are rejected.
@@ -357,6 +361,16 @@ pub struct CredentialVerifier;
 
 #[contractimpl]
 impl CredentialVerifier {
+    /// Initializes the verifier and assigns the deploy-time administrator.
+    ///
+    /// The administrator is also seeded as the initial `admin` role holder.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `admin` — address that will control verifier administration.
+    ///
+    /// # Errors
+    /// This constructor writes the initial administrator and role state.
     pub fn __constructor(env: Env, admin: Address) {
         env.storage().instance().set(&DataKey::Admin, &admin);
         // Seed the admin role with the deployer so the contract works out of the
@@ -383,6 +397,17 @@ impl CredentialVerifier {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
+    /// Registers an immutable verification key for a credential type and version.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `credential_type` — credential family the key verifies.
+    /// * `version` — positive version identifier for the verification key.
+    /// * `vk` — serialized UltraHonk verification-key bytes.
+    ///
+    /// # Errors
+    /// Panics if the caller lacks the admin role, timelock governance is enabled,
+    /// the key is empty/invalid, or the `(credential_type, version)` already exists.
     pub fn set_vk(env: Env, credential_type: Symbol, version: u32, vk: Bytes) {
         let admin = Self::require_role(&env, &symbol_short!("admin"));
         if env.storage().instance().has(&DataKey::VkTimelockConfig) {
@@ -503,6 +528,16 @@ impl CredentialVerifier {
     /// support window defined in SUPPORT_POLICY.md. `prune_version` will
     /// revert with `VkStillReferenceable` until that delay has elapsed.
     #[allow(deprecated)]
+    /// Removes a deprecated verification key after its proof-reference window has elapsed.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `credential_type` — credential family associated with the key.
+    /// * `version` — deprecated version to remove.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the root admin, the key is absent, the version
+    /// is not deprecated, or the maximum proof-validity window has not elapsed.
     pub fn prune_version(env: Env, credential_type: Symbol, version: u32) {
         let admin = Self::require_admin(&env);
         let vk_key = DataKey::Vk(credential_type.clone(), version);
@@ -717,6 +752,16 @@ impl CredentialVerifier {
     /// pending proposal. Emits `("cred_ver", "adm_prop")` with the proposed
     /// address as the payload (#342).
     #[allow(deprecated)]
+    /// Proposes a new root administrator. Only the current root admin may call this.
+    /// A later call replaces the existing proposal; the candidate must call
+    /// [`CredentialVerifier::accept_admin`] to complete the transfer.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `new_admin` — address proposed as the next root administrator.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the current root admin.
     pub fn propose_admin(env: Env, new_admin: Address) {
         let proposer = Self::require_admin(&env);
         env.storage()
@@ -762,6 +807,17 @@ impl CredentialVerifier {
     /// Fine-grained delegation afterwards uses `grant_role` / `revoke_role`.
     /// Emits `("cred_ver", "adm_acc")` with the new admin as the payload (#342).
     #[allow(deprecated)]
+    /// Accepts the pending root-admin proposal.
+    ///
+    /// Only the proposed address can authorize this call. On success, the new
+    /// administrator inherits the outgoing administrator's roles and the pending
+    /// proposal is cleared.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if there is no pending proposal or the proposed address did not authenticate.
     pub fn accept_admin(env: Env) {
         let pending: Address = env
             .storage()
@@ -828,6 +884,14 @@ impl CredentialVerifier {
     /// Cancel a pending admin proposal. Root-admin only. Emits
     /// `("cred_ver", "adm_canc")` with an empty payload (#342).
     #[allow(deprecated)]
+    /// Cancels the pending root-admin proposal without changing the administrator.
+    /// Only the current root admin may call this method.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the current root admin.
     pub fn cancel_admin_proposal(env: Env) {
         Self::require_admin(&env);
         env.storage().instance().remove(&DataKey::PendingAdmin);
@@ -879,6 +943,16 @@ impl CredentialVerifier {
     /// - `threshold`: Minimum number of unique signer approvals required before a proposal can be executed.
     /// - `delay_seconds`: Mandatory delay (in seconds) between reaching the threshold and executing the update.
     #[allow(deprecated)]
+    /// Configures signer-threshold and delay requirements for future VK updates.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `signers` — unique addresses authorized to propose, approve, or cancel updates.
+    /// * `threshold` — minimum number of distinct approvals required for execution.
+    /// * `delay_seconds` — mandatory wait after the threshold is reached.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the root admin or the signer/threshold configuration is invalid.
     pub fn configure_vk_timelock(
         env: Env,
         signers: Vec<Address>,
@@ -931,6 +1005,18 @@ impl CredentialVerifier {
     /// Callable by an authorized signer or root admin.
     /// The proposer's signature automatically counts as the first approval.
     #[allow(deprecated)]
+    /// Creates a verification-key update proposal under the configured multisig and timelock.
+    /// The proposer's approval is counted automatically.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `proposer` — address submitting the proposal; must be an authorized signer.
+    /// * `credential_type` — credential family whose verification key will change.
+    /// * `version` — version identifier for the proposed key.
+    /// * `vk` — serialized verification-key bytes.
+    ///
+    /// # Errors
+    /// Panics if the signer is unauthorized, a proposal already exists, or the key/configuration is invalid.
     pub fn propose_vk_update(
         env: Env,
         proposer: Address,
@@ -1022,6 +1108,17 @@ impl CredentialVerifier {
     /// Approve an existing VK update proposal (#1011).
     /// Callable by an authorized signer who has not yet approved.
     #[allow(deprecated)]
+    /// Records an approval for an existing verification-key proposal.
+    /// Each authorized signer may approve a proposal only once.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `approver` — signer whose authorization is being recorded.
+    /// * `credential_type` — credential family associated with the proposal.
+    /// * `version` — proposed key version.
+    ///
+    /// # Errors
+    /// Panics if the signer is unauthorized, the proposal is absent, or the signer already approved it.
     pub fn approve_vk_update(
         env: Env,
         approver: Address,
@@ -1082,6 +1179,17 @@ impl CredentialVerifier {
     /// Cancel an active VK update proposal (#1011).
     /// Callable by an authorized signer or root admin.
     #[allow(deprecated)]
+    /// Cancels an active verification-key proposal before it is executed.
+    /// An authorized signer or the root admin may cancel it.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `caller` — address requesting cancellation.
+    /// * `credential_type` — credential family associated with the proposal.
+    /// * `version` — proposed key version.
+    ///
+    /// # Errors
+    /// Panics if the caller is unauthorized or no matching proposal exists.
     pub fn cancel_vk_proposal(
         env: Env,
         caller: Address,
@@ -1121,6 +1229,15 @@ impl CredentialVerifier {
     /// Execute an approved VK update whose timelock delay has expired (#1011).
     /// Requires that the approval threshold was reached and the mandatory delay has passed.
     #[allow(deprecated)]
+    /// Executes an approved verification-key proposal after its timelock expires.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `credential_type` — credential family associated with the proposal.
+    /// * `version` — proposed key version.
+    ///
+    /// # Errors
+    /// Panics if the proposal is absent, its approval threshold is unmet, or its delay has not elapsed.
     pub fn execute_vk_update(env: Env, credential_type: Symbol, version: u32) {
         let config: VkTimelockConfig = env
             .storage()
@@ -1228,6 +1345,15 @@ impl CredentialVerifier {
 
     /// Admin-only: upgrade contract to new WASM, emitting an upgrade event.
     #[allow(deprecated)]
+    /// Upgrades the deployed contract WASM and records the upgrade timestamp.
+    /// Only the root administrator may invoke this operation.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `new_wasm_hash` — 32-byte hash of the replacement contract WASM.
+    ///
+    /// # Errors
+    /// Panics if the caller is not the root administrator or the deployment fails.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         let admin = Self::require_admin(&env);
 
@@ -1282,6 +1408,17 @@ impl CredentialVerifier {
     }
 
     /// Migration guard for upgrading storage to state schema v2 (#1016).
+    /// Advances the persisted storage schema to version 2 when migration is required.
+    /// Returns the current schema version without changing state when already migrated.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Returns
+    /// The resulting storage schema version.
+    ///
+    /// # Errors
+    /// Panics if the caller does not hold the admin role.
     pub fn migrate_storage_v2(env: Env) -> u32 {
         Self::require_role(&env, &symbol_short!("admin"));
         let current = Self::storage_schema_version(env.clone());
