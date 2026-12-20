@@ -149,7 +149,7 @@ function buildTranscriptAad(
   receiverPub: Uint8Array,
 ): Uint8Array {
   return concatBytes(
-    new TextEncoder().encode(`${QR_ECDH_HOST}/${QR_ECDH_VERSION}:`),
+    new TextEncoder().encode(`${QR_ECDH_PROTOCOL_HOST}/${QR_ECDH_VERSION}:`),
     sessionIdBytes,
     senderPub,
     receiverPub,

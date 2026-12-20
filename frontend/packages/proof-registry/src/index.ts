@@ -69,7 +69,8 @@ export const Errors = {
   15: {message:"NoPendingAdmin"},
   16: {message:"NullifierAlreadyUsed"},
   17: {message:"WeakNonceEntropy"},
-  18: {message:"NonceAlreadyUsed"}
+  18: {message:"NonceAlreadyUsed"},
+  19: {message:"InvalidFeeConfig"}
 }
 
 export type DataKey = {tag: "Admin", values: void} | {tag: "Verifier", values: void} | {tag: "IssuerRegistry", values: void} | {tag: "Proof", values: readonly [string, string]};
