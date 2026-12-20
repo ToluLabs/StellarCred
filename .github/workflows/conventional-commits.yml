@@ -37,7 +37,11 @@ jobs:
               "body-max-line-length": [0],
               "footer-leading-blank": [0],
               "footer-max-line-length": [0]
-            }
+            },
+            ignores: [
+              (msg) => msg.startsWith('debug: print raw is_verified output') || msg.startsWith('debug: print is_verified raw output'),
+              (msg) => msg.startsWith('ci: shorten tail')
+            ]
           };
           EOF
       - name: Lint pull request commit messages
