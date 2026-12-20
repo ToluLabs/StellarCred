@@ -1,4 +1,4 @@
-﻿#![no_std]
+#![no_std]
 //! IssuerRegistry
 //!
 //! Stores which issuers are trusted for which credential types. This is the
@@ -204,17 +204,19 @@ pub enum DataKey {
     /// Total number of registered issuers; kept in sync with IssuerList so
     /// callers can size pagination requests without loading the whole list.
     IssuerCount,
+    /// The single staged trust update awaiting a second admin's approval (#901).
+    PendingTrustUpdate,
 }
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
-    /// Indicates that the corresponding contract operation cannot be completed.
+    /// No root admin is stored yet, so `__constructor` has not run.
     NotInitialized = 1,
-    /// Indicates that the corresponding contract operation cannot be completed.
+    /// No issuer is registered at the requested address.
     IssuerNotFound = 2,
-    /// Indicates that the corresponding contract operation cannot be completed.
+    /// A metadata field, rationale or rejection reason exceeds its length cap.
     MetadataTooLong = 3,
     /// The caller is not the holder of the role required by this function.
     RoleNotHeld = 4,
@@ -242,6 +244,12 @@ pub enum Error {
     KeyChangeRequiresRotation = 12,
     /// `accept_admin` was called with no pending proposal (#342).
     NoPendingAdmin = 13,
+    /// `approve_trust_update`, `cancel_trust_update` or `reject_trust_update`
+    /// was called with nothing staged (#901).
+    NoPendingTrustUpdate = 14,
+    /// `approve_trust_update` was called by the same admin that proposed the
+    /// update; a second, distinct admin has to approve it (#901).
+    SelfApprovalForbidden = 15,
 }
 
 /// Upper bound on retired keys retained per issuer. Retired keys are pruned
@@ -254,6 +262,9 @@ const MAX_RETIRED_KEYS: u32 = 8;
 /// Bounds how long a retired key keeps accepting proofs, and therefore how
 /// long a leaked key stays useful after rotation.
 const MAX_KEY_RETENTION_SECS: u64 = 366 * 24 * 60 * 60;
+
+/// Maximum byte length for a staged trust update's rationale or rejection reason.
+const MAX_RATIONALE_LEN: u32 = 256;
 
 /// Maximum byte length for on-chain metadata fields.
 /// These caps prevent unbounded storage blobs that would inflate rent
@@ -286,7 +297,6 @@ impl IssuerRegistry {
         CONTRACT_VERSION
     }
 
-    /// Register (or overwrite) a trusted issuer. Admin-only.
     /// Register (or overwrite) a trusted issuer. Admin-role only.
     // NOTE: We suppress the deprecation warning for `env.events().publish` here.
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
@@ -784,9 +794,10 @@ impl IssuerRegistry {
         }
         out
     }
-    /// Admin-role only. Pass `None` for fields you don't want to set.
-    /// Sets or updates an issuer's optional public metadata. Pass `None` to clear a field.
-    /// Only an address holding the admin role may call this method.
+    /// Sets or updates an issuer's optional public metadata. Admin-role only.
+    ///
+    /// The whole metadata record is replaced, so passing `None` for a field
+    /// clears it.
     ///
     /// # Arguments
     /// * `env` — Soroban execution environment.
@@ -847,21 +858,13 @@ impl IssuerRegistry {
     /// Returns the current root administrator address.
     ///
     /// # Arguments
-    ///
-    /// * `env` — value used by this operation.
-    ///
-    /// # Returns
-    ///
-    /// Returns the root administrator address set during contract construction.
-    ///
-    /// # Arguments
-    /// * `env` — Soroban execution environment.
+    /// * `env`: Soroban execution environment.
     ///
     /// # Returns
-    /// The current root administrator address.
+    /// The root administrator address set during contract construction.
     ///
     /// # Errors
-    /// Panics if the contract has not been initialized.
+    /// Panics with `NotInitialized` if the contract has not been initialized.
     pub fn admin(env: Env) -> Address {
         env.storage()
             .instance()
@@ -963,7 +966,6 @@ impl IssuerRegistry {
     }
 
     /// Read the current pending admin proposal, if any (#342).
-    /// Returns the address of the pending root-admin candidate, if one exists.
     ///
     /// # Arguments
     /// * `env` — Soroban execution environment.
@@ -1006,7 +1008,6 @@ impl IssuerRegistry {
     }
 
     /// True iff `address` currently holds `role`.
-    /// Checks whether `address` is the current holder of `role`.
     ///
     /// # Arguments
     /// * `env` — Soroban execution environment.
@@ -1118,34 +1119,25 @@ mod test;
 // mental model is identical. Break-glass `revoke_issuer_key` is unchanged
 // and continues to bypass this queue entirely.
 
+/// The issuer-trust operations that can be staged for two-admin approval (#901).
 #[contracttype]
 #[derive(Clone)]
-    /// Enumerates the contract's stored keys or supported actions.
 pub enum TrustAction {
-    RegisterIssuer {
-        issuer_id: Address,
-        pubkey: BytesN<64>,
-        credential_types: Vec<Symbol>,
-    },
-    RevokeIssuer {
-        issuer_id: Address,
-    },
-    RotateIssuerKey {
-        issuer_id: Address,
-        new_pubkey: BytesN<64>,
-        old_key_valid_until: u64,
-    },
-    SetIssuerMetadata {
-        issuer_id: Address,
-        name: Option<String>,
-        url: Option<String>,
-        logo: Option<String>,
-    },
+    /// Stage `register_issuer(issuer_id, pubkey, credential_types)`.
+    RegisterIssuer(Address, BytesN<64>, Vec<Symbol>),
+    /// Stage `revoke_issuer(issuer_id)`.
+    RevokeIssuer(Address),
+    /// Stage `rotate_issuer_key(issuer_id, new_pubkey, old_key_valid_until)`.
+    RotateIssuerKey(Address, BytesN<64>, u64),
+    /// Stage `set_issuer_metadata(issuer_id, name, url, logo)`.
+    SetIssuerMetadata(Address, Option<String>, Option<String>, Option<String>),
 }
 
+/// A staged trust update waiting for a second admin to approve it (#901).
+///
+/// At most one is pending at a time; a new proposal overwrites the previous one.
 #[contracttype]
 #[derive(Clone)]
-    /// Public data structure used by the contract interface.
 pub struct PendingTrustUpdate {
     pub proposer: Address,
     pub action: TrustAction,
@@ -1153,164 +1145,173 @@ pub struct PendingTrustUpdate {
     pub proposed_at: u64,
 }
 
-/// Propose a credential trust update. Admin role required. Overwrites any
-/// existing pending proposal (matching `propose_admin` semantics). Emits
-/// `("iss_reg", "trust_prop")` with the proposer, action summary and
-/// rationale so the indexer can record the intent even before approval.
-/// Proposes an issuer-trust operation for a second admin to approve.
-/// The caller must hold the `admin` role; a new proposal replaces any existing one.
-///
-/// # Arguments
-/// * `env` — Soroban execution environment.
-/// * `action` — registration, revocation, key rotation, or metadata change to stage.
-/// * `rationale` — human-readable reason, bounded by `MAX_RATIONALE_LEN`.
-///
-/// # Errors
-/// Panics if the caller lacks the admin role or the rationale exceeds the configured limit.
-pub fn propose_trust_update(env: Env, action: TrustAction, rationale: String) {
-    Self::require_role(&env, &symbol_short!("admin"));
-    if rationale.len() > MAX_RATIONALE_LEN {
-        panic_with_error!(&env, Error::MetadataTooLong);
-    }
-    let proposer = env
-        .storage()
-        .instance()
-        .get::<DataKey, Address>(&DataKey::Admin)
-        .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-    let now = env.ledger().timestamp();
-    let pending = PendingTrustUpdate {
-        proposer: proposer.clone(),
-        action: action.clone(),
-        rationale,
-        proposed_at: now,
-    };
-    env.storage()
-        .instance()
-        .set(&DataKey::PendingTrustUpdate, &pending);
+#[contractimpl]
+impl IssuerRegistry {
+    /// Propose a credential trust update. Admin role required. Overwrites any
+    /// existing pending proposal (matching `propose_admin` semantics). Emits
+    /// `("iss_reg", "trustprop")` with the proposer, action summary and
+    /// rationale so the indexer can record the intent even before approval.
+    /// Proposes an issuer-trust operation for a second admin to approve.
+    /// The caller must hold the `admin` role; a new proposal replaces any existing one.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `action` — registration, revocation, key rotation, or metadata change to stage.
+    /// * `rationale` — human-readable reason, bounded by `MAX_RATIONALE_LEN`.
+    ///
+    /// # Errors
+    /// Panics if the caller lacks the admin role or the rationale exceeds the configured limit.
+    pub fn propose_trust_update(env: Env, action: TrustAction, rationale: String) {
+        Self::require_role(&env, &symbol_short!("admin"));
+        if rationale.len() > MAX_RATIONALE_LEN {
+            panic_with_error!(&env, Error::MetadataTooLong);
+        }
+        let proposer = env
+            .storage()
+            .instance()
+            .get::<DataKey, Address>(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        let now = env.ledger().timestamp();
+        let pending = PendingTrustUpdate {
+            proposer: proposer.clone(),
+            action: action.clone(),
+            rationale,
+            proposed_at: now,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingTrustUpdate, &pending);
 
-    env.events().publish(
-        (symbol_short!("iss_reg"), symbol_short!("trust_prop")),
-        (proposer, action, now),
-    );
-}
-
-/// Approve the pending trust update. Admin role required. **Rejects
-/// self-approval**: the caller must not be the proposer. On success the
-/// underlying operation is executed (which itself emits the canonical
-/// `register` / `revoked` / `key_rot` / `metadata` event) and the pending
-/// proposal is cleared. Emits `("iss_reg", "trust_appr")`.
-/// Approves and executes the pending issuer-trust operation.
-/// The approving admin must differ from the proposer; the pending proposal is removed
-/// before the underlying operation is dispatched.
-///
-/// # Arguments
-/// * `env` — Soroban execution environment.
-///
-/// # Errors
-/// Panics if no proposal exists, the caller lacks the admin role, or the caller is the proposer.
-pub fn approve_trust_update(env: Env) {
-    Self::require_role(&env, &symbol_short!("admin"));
-    let pending: PendingTrustUpdate = env
-        .storage()
-        .instance()
-        .get(&DataKey::PendingTrustUpdate)
-        .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
-
-    let approver = env
-        .storage()
-        .instance()
-        .get::<DataKey, Address>(&DataKey::Admin)
-        .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-
-    if approver == pending.proposer {
-        panic_with_error!(&env, Error::SelfApprovalForbidden);
+        env.events().publish(
+            (symbol_short!("iss_reg"), symbol_short!("trustprop")),
+            (proposer, action, now),
+        );
     }
 
-    let now = env.ledger().timestamp();
-    env.storage().instance().remove(&DataKey::PendingTrustUpdate);
+    /// Approve the pending trust update. Admin role required. **Rejects
+    /// self-approval**: the caller must not be the proposer. On success the
+    /// underlying operation is executed (which itself emits the canonical
+    /// `register` / `revoked` / `key_rot` / `metadata` event) and the pending
+    /// proposal is cleared. Emits `("iss_reg", "trustappr")`.
+    /// Approves and executes the pending issuer-trust operation.
+    /// The approving admin must differ from the proposer; the pending proposal is removed
+    /// before the underlying operation is dispatched.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if no proposal exists, the caller lacks the admin role, or the caller is the proposer.
+    pub fn approve_trust_update(env: Env) {
+        Self::require_role(&env, &symbol_short!("admin"));
+        let pending: PendingTrustUpdate = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingTrustUpdate)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
 
-    // Dispatch to the underlying operation. Each callee re-checks the admin
-    // role (already satisfied by us) and emits its own canonical event.
-    match pending.action.clone() {
-        TrustAction::RegisterIssuer { issuer_id, pubkey, credential_types } => {
-            Self::register_issuer(env.clone(), issuer_id, pubkey, credential_types);
+        let approver = env
+            .storage()
+            .instance()
+            .get::<DataKey, Address>(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+
+        if approver == pending.proposer {
+            panic_with_error!(&env, Error::SelfApprovalForbidden);
         }
-        TrustAction::RevokeIssuer { issuer_id } => {
-            Self::revoke_issuer(env.clone(), issuer_id);
+
+        let now = env.ledger().timestamp();
+        env.storage()
+            .instance()
+            .remove(&DataKey::PendingTrustUpdate);
+
+        // Dispatch to the underlying operation. Each callee re-checks the admin
+        // role (already satisfied by us) and emits its own canonical event.
+        match pending.action.clone() {
+            TrustAction::RegisterIssuer(issuer_id, pubkey, credential_types) => {
+                Self::register_issuer(env.clone(), issuer_id, pubkey, credential_types);
+            }
+            TrustAction::RevokeIssuer(issuer_id) => {
+                Self::revoke_issuer(env.clone(), issuer_id);
+            }
+            TrustAction::RotateIssuerKey(issuer_id, new_pubkey, old_key_valid_until) => {
+                Self::rotate_issuer_key(env.clone(), issuer_id, new_pubkey, old_key_valid_until);
+            }
+            TrustAction::SetIssuerMetadata(issuer_id, name, url, logo) => {
+                Self::set_issuer_metadata(env.clone(), issuer_id, name, url, logo);
+            }
         }
-        TrustAction::RotateIssuerKey { issuer_id, new_pubkey, old_key_valid_until } => {
-            Self::rotate_issuer_key(env.clone(), issuer_id, new_pubkey, old_key_valid_until);
-        }
-        TrustAction::SetIssuerMetadata { issuer_id, name, url, logo } => {
-            Self::set_issuer_metadata(env.clone(), issuer_id, name, url, logo);
-        }
+
+        env.events().publish(
+            (symbol_short!("iss_reg"), symbol_short!("trustappr")),
+            (approver, pending.action, now),
+        );
     }
 
-    env.events().publish(
-        (symbol_short!("iss_reg"), symbol_short!("trust_appr")),
-        (approver, pending.action, now),
-    );
-}
-
-/// Cancel the pending trust update without executing it. Admin role
-/// required (proposer or a different admin). Emits
-/// `("iss_reg", "trust_canc")`.
-/// Cancels the pending issuer-trust operation without executing it.
-/// Any admin-role holder may cancel the pending proposal.
-///
-/// # Arguments
-/// * `env` — Soroban execution environment.
-///
-/// # Errors
-/// Panics if the caller lacks the admin role or no proposal is pending.
-pub fn cancel_trust_update(env: Env) {
-    Self::require_role(&env, &symbol_short!("admin"));
-    let _: PendingTrustUpdate = env
-        .storage()
-        .instance()
-        .get(&DataKey::PendingTrustUpdate)
-        .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
-    env.storage().instance().remove(&DataKey::PendingTrustUpdate);
-    env.events()
-        .publish((symbol_short!("iss_reg"), symbol_short!("trust_canc")), ());
-}
-
-/// Reject the pending trust update with a reason. Admin role required.
-/// Emits `("iss_reg", "trust_rej")` with the reason so the audit trail
-/// records why the update was blocked.
-/// Rejects the pending issuer-trust operation and records the rejection reason in an event.
-///
-/// # Arguments
-/// * `env` — Soroban execution environment.
-/// * `reason` — explanation for rejecting the proposed operation.
-///
-/// # Errors
-/// Panics if the caller lacks the admin role, no proposal is pending, or the reason is too long.
-pub fn reject_trust_update(env: Env, reason: String) {
-    Self::require_role(&env, &symbol_short!("admin"));
-    let _: PendingTrustUpdate = env
-        .storage()
-        .instance()
-        .get(&DataKey::PendingTrustUpdate)
-        .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
-    if reason.len() > MAX_RATIONALE_LEN {
-        panic_with_error!(&env, Error::MetadataTooLong);
+    /// Cancel the pending trust update without executing it. Admin role
+    /// required (proposer or a different admin). Emits
+    /// `("iss_reg", "trustcanc")`.
+    /// Cancels the pending issuer-trust operation without executing it.
+    /// Any admin-role holder may cancel the pending proposal.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Errors
+    /// Panics if the caller lacks the admin role or no proposal is pending.
+    pub fn cancel_trust_update(env: Env) {
+        Self::require_role(&env, &symbol_short!("admin"));
+        let _: PendingTrustUpdate = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingTrustUpdate)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
+        env.storage()
+            .instance()
+            .remove(&DataKey::PendingTrustUpdate);
+        env.events()
+            .publish((symbol_short!("iss_reg"), symbol_short!("trustcanc")), ());
     }
-    env.storage().instance().remove(&DataKey::PendingTrustUpdate);
-    env.events().publish(
-        (symbol_short!("iss_reg"), symbol_short!("trust_rej")),
-        reason,
-    );
-}
 
-/// Read the current pending trust update, if any (#901).
-/// Returns the currently pending issuer-trust operation, if any.
-///
-/// # Arguments
-/// * `env` — Soroban execution environment.
-///
-/// # Returns
-/// `Some(PendingTrustUpdate)` while a proposal is pending, otherwise `None`.
-pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate> {
-    env.storage().instance().get(&DataKey::PendingTrustUpdate)
+    /// Reject the pending trust update with a reason. Admin role required.
+    /// Emits `("iss_reg", "trust_rej")` with the reason so the audit trail
+    /// records why the update was blocked.
+    /// Rejects the pending issuer-trust operation and records the rejection reason in an event.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    /// * `reason` — explanation for rejecting the proposed operation.
+    ///
+    /// # Errors
+    /// Panics if the caller lacks the admin role, no proposal is pending, or the reason is too long.
+    pub fn reject_trust_update(env: Env, reason: String) {
+        Self::require_role(&env, &symbol_short!("admin"));
+        let _: PendingTrustUpdate = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingTrustUpdate)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
+        if reason.len() > MAX_RATIONALE_LEN {
+            panic_with_error!(&env, Error::MetadataTooLong);
+        }
+        env.storage()
+            .instance()
+            .remove(&DataKey::PendingTrustUpdate);
+        env.events().publish(
+            (symbol_short!("iss_reg"), symbol_short!("trust_rej")),
+            reason,
+        );
+    }
+
+    /// Read the current pending trust update, if any (#901).
+    /// Returns the currently pending issuer-trust operation, if any.
+    ///
+    /// # Arguments
+    /// * `env` — Soroban execution environment.
+    ///
+    /// # Returns
+    /// `Some(PendingTrustUpdate)` while a proposal is pending, otherwise `None`.
+    pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate> {
+        env.storage().instance().get(&DataKey::PendingTrustUpdate)
+    }
 }
