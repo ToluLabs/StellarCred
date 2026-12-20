@@ -28,7 +28,7 @@ import { argv, exit } from "node:process";
 
 function usage() {
   return [
-    usage(),
+    "Usage: node scripts/verify-capabilities.mjs --url <deployment URL> --manifest <deployment-*.json>",
     "",
     "Compare a deployment's live capability descriptor with its deployment manifest.",
     "  --url <url>       Deployment base URL or /api/capabilities URL",
@@ -64,9 +64,7 @@ if (args.help) {
   exit(0);
 }
 if (!args.url || !args.manifest) {
-  console.error(
-    "Usage: node scripts/verify-capabilities.mjs --url <deployment URL> --manifest <deployment-*.json>",
-  );
+  console.error(usage());
   exit(1);
 }
 
