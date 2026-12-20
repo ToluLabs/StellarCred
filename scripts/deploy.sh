@@ -20,7 +20,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 SOURCE="${SOURCE:-deployer}"
 NETWORK="${NETWORK:-testnet}"
-WASM_DIR="target/wasm32-unknown-unknown/release"
+WASM_DIR="target/wasm32v1-none/release"
 
 # Create deployment manifest directory
 MANIFEST_DIR="deployment-manifests"
