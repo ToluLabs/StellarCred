@@ -544,6 +544,7 @@ impl Contracts {
                 Symbol::new(env, required_type),
                 min_threshold,
                 None::<Address>,
+                self.admin.clone(),
             ),
         );
         GatedPoolClient::new(env, &id)
