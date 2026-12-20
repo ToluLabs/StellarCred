@@ -82,21 +82,27 @@ jobs:
           if-no-files-found: ignore
 
       - name: Install & build base branch
+        id: base-build
+        continue-on-error: true
         if: github.event_name == 'pull_request'
         working-directory: base/frontend
         run: |
           pnpm install --frozen-lockfile
           pnpm build
 
+      - name: Warn if base branch build failed
+        if: steps.base-build.outcome == 'failure'
+        run: echo "::warning::Base branch build failed; bundle size diff skipped (report-only)."
+
       - name: Measure base branch bundle stats
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.base-build.outcome == 'success'
         run: |
           node head/frontend/scripts/bundle-size-diff.mjs measure \
             --next-dir base/frontend/.next \
             --out base-bundle-stats.json
 
       - name: Generate bundle size diff report
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.base-build.outcome == 'success'
         run: |
           node head/frontend/scripts/bundle-size-diff.mjs compare \
             --base base-bundle-stats.json \
@@ -105,7 +111,7 @@ jobs:
             --markdown bundle-diff.md
 
       - name: Post or update PR comment
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.base-build.outcome == 'success'
         continue-on-error: true
         uses: actions/github-script@v7
         with:
