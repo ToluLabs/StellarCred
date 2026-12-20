@@ -21,19 +21,19 @@ HORIZON_URL="${HORIZON_URL:-http://127.0.0.1:${STANDALONE_HORIZON_PORT:-8000}}"
 RPC_URL="${RPC_URL:-http://127.0.0.1:${STANDALONE_RPC_PORT:-8000}/rpc}"
 
 echo "==> Waiting for Horizon and Soroban RPC"
-for _ in $(seq 1 60); do
-  if curl -fsS "$HORIZON_URL/friendbot" >/dev/null 2>&1 &&
+for _ in $(seq 1 90); do
+  if curl -fsS "$HORIZON_URL/" >/dev/null 2>&1 &&
      curl -fsS -X POST "$RPC_URL" \
        -H 'Content-Type: application/json' \
-       -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null 2>&1; then
+       -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null | grep -q healthy; then
     break
   fi
   sleep 1
 done
-curl -fsS "$HORIZON_URL/friendbot" >/dev/null || { echo "Horizon did not become ready" >&2; exit 1; }
+curl -fsS "$HORIZON_URL/" >/dev/null || { echo "Horizon did not become ready" >&2; exit 1; }
 curl -fsS -X POST "$RPC_URL" \
   -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null ||
+  -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null | grep -q healthy ||
   { echo "Soroban RPC did not become ready" >&2; exit 1; }
 
 mkdir -p .soroban
