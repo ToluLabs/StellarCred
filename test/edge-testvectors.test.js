@@ -2,10 +2,12 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const EDGE_VECTORS_DIR = path.join(REPO_ROOT, "circuits", "testvectors", "edge");
+const PYTHON_EXECUTABLE = process.platform === "win32" ? "python" : "python3";
 
 function listVectorFiles(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -24,14 +26,17 @@ function parseVector(filePath) {
   }
 
   // Python 3.11+ ships tomllib in the standard library, avoiding a new runtime
-  // dependency solely for validating TOML test vectors.
+  // dependency solely for validating TOML test vectors. Windows runners expose
+  // the interpreter as "python"; Unix runners expose it as "python3".
   const result = spawnSync(
-    "python3",
+    PYTHON_EXECUTABLE,
     ["-c", "import sys, tomllib; tomllib.loads(sys.stdin.read())"],
-    { input: source, encoding: "utf8" },
+    { input: source, encoding: "utf8", timeout: 10_000 },
   );
   if (result.error) {
-    throw new Error(`Unable to run python3 to parse TOML: ${result.error.message}`);
+    throw new Error(
+      `Unable to run ${PYTHON_EXECUTABLE} with Python 3.11+ to parse TOML: ${result.error.message}`,
+    );
   }
   if (result.status !== 0) {
     throw new Error(result.stderr.trim() || "Invalid TOML");
@@ -56,15 +61,24 @@ describe("edge circuit test vectors", () => {
   });
 
   it("rejects malformed JSON vectors", () => {
-    const malformed = path.join(
-      fs.mkdtempSync(path.join(require("node:os").tmpdir(), "stellarcred-vector-")),
-      "invalid.json",
-    );
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stellarcred-vector-"));
+    const malformed = path.join(directory, "invalid.json");
     try {
       fs.writeFileSync(malformed, '{"missing": }', "utf8");
       assert.throws(() => parseVector(malformed), SyntaxError);
     } finally {
-      fs.rmSync(path.dirname(malformed), { recursive: true, force: true });
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects malformed TOML vectors", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stellarcred-vector-"));
+    const malformed = path.join(directory, "invalid.toml");
+    try {
+      fs.writeFileSync(malformed, "key = [unterminated", "utf8");
+      assert.throws(() => parseVector(malformed), /Invalid TOML|tomllib/i);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
     }
   });
 });
