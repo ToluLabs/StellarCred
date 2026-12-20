@@ -4,7 +4,7 @@
   "language": "en",
   "files": ["**/*.md","**/*.mdx","!**/node_modules/**","!**/.git/**","!**/dist/**","!**/target/**","!**/public/**","!**/.next/**","!**/pnpm-lock.yaml","!**/Cargo.lock","!**/package-lock.json","!**/CHANGELOG.md"],
   "dictionaries": ["en_US","softwareTerms","typescript","node","npm"],
-  "words": ["accreditation","acvm","aztec","barretenberg","ciphertext","codeowners","commitlint","corepack","creit","dependabot","esm","finality","freighter","futurenet","gated","holderpage","idempotency","idempotent","indexer","issuance","issuer","jsonl","klever","ledger","lobstr","markdownlint","merkle","monorepo","nargo","nextjs","noir","nonce","pbkdf","pino","plaintext","poseidon","prover","pubkey","rabet","rpcurl","soroban","sqlite","stellarcred","subresource","supertest","testnet","toolchain","toml","ttl","upsert","verifier","vitest","walletconnect","wasm","xbull","xdr","zkp"],
+  "words": ["accreditation","acvm","aztec","barretenberg","ciphertext","clippy","codeowners","commitlint","corepack","creit","dependabot","esm","finality","freighter","futurenet","gated","holderpage","idempotency","idempotent","indexer","issuance","issuer","jsonl","klever","ledger","lobstr","markdownlint","merkle","monorepo","nargo","nextjs","noir","nonce","pbkdf","pino","plaintext","poseidon","prover","pubkey","rabet","rpcurl","soroban","sqlite","stellarcred","subresource","supertest","testnet","toolchain","toml","ttl","upsert","verifier","vitest","walletconnect","wasm","xbull","xdr","zkp"],
   "flagWords": [],
   "ignorePaths": ["node_modules",".git","dist","target",".next","public","pnpm-lock.yaml","Cargo.lock","CHANGELOG.md","circuits/testvectors","fixtures"]
 }
