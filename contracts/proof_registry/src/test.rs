@@ -2842,8 +2842,8 @@ fn test_nullifier_recording_and_duplicate_rejection_in_same_context() {
     // Reusing the same nullifier in the same app context is rejected on-chain
     let err = h.registry.try_record_nullifier(&app_context, &nullifier);
     assert!(
-        err.is_err(),
-        "Duplicate nullifier in the same context must be rejected"
+        matches!(err, Err(Ok(Error::NullifierAlreadyUsed))),
+        "Duplicate nullifier must return NullifierAlreadyUsed, got: {err:?}"
     );
 }
 
