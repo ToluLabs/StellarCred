@@ -90,7 +90,7 @@ jobs:
           version: 9
       - name: Lint commits in PR
         run: |
-          npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint \
+          npx --yes -p @commitlint/cli commitlint --config .github/commitlint.config.cjs \
             --from ${{ github.event.pull_request.base.sha }} \
             --to ${{ github.event.pull_request.head.sha }} \
             --verbose
