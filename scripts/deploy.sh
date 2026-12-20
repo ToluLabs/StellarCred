@@ -22,6 +22,15 @@ SOURCE="${SOURCE:-deployer}"
 NETWORK="${NETWORK:-testnet}"
 WASM_DIR="target/wasm32v1-none/release"
 
+case "$NETWORK" in
+  standalone) _SC_PASSPHRASE="Standalone Network ; February 2017" ;;
+  testnet)    _SC_PASSPHRASE="Test SDF Network ; September 2015" ;;
+  futurenet)  _SC_PASSPHRASE="Test SDF Future Network ; October 2022" ;;
+  mainnet)    _SC_PASSPHRASE="Public Global Stellar Network ; September 2015" ;;
+  *)          _SC_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-}" ;;
+esac
+export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-$_SC_PASSPHRASE}"
+
 # Create deployment manifest directory
 MANIFEST_DIR="deployment-manifests"
 mkdir -p "$MANIFEST_DIR"

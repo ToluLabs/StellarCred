@@ -76,6 +76,7 @@ if [ -f "$STATE_FILE" ] && [ "${FORCE_DEPLOY:-0}" != "1" ]; then
 else
   echo "==> Deploying contracts"
   SOURCE="$SOURCE" NETWORK="$NETWORK" STELLAR_RPC_URL="$RPC_URL" \
+    STELLAR_NETWORK_PASSPHRASE="Standalone Network ; February 2017" \
     ./scripts/deploy.sh | tee .soroban/deploy.log
 
   DEPLOY_LOG="$(cat .soroban/deploy.log)"

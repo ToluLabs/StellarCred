@@ -72,6 +72,13 @@ banner "Configuration"
 NETWORK="${STELLAR_NETWORK:-testnet}"
 RPC_URL="${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}"
 
+case "$NETWORK" in
+  standalone) export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Standalone Network ; February 2017}" ;;
+  testnet)    export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Test SDF Network ; September 2015}" ;;
+  futurenet)  export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Test SDF Future Network ; October 2022}" ;;
+  mainnet)    export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Public Global Stellar Network ; September 2015}" ;;
+esac
+
 # Contract IDs — read from the env (set by deploy.sh) or from .env files.
 export NEXT_PUBLIC_PROOF_REGISTRY_ID="${NEXT_PUBLIC_PROOF_REGISTRY_ID:-}"
 export NEXT_PUBLIC_ISSUER_REGISTRY_ID="${NEXT_PUBLIC_ISSUER_REGISTRY_ID:-}"
