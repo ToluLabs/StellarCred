@@ -148,12 +148,16 @@ describe("CredentialSchemaCache (#1075)", () => {
       ttlSeconds: 300,
     });
 
+    // A deferred created up front: `getOrLoad` awaits the store read before it
+    // invokes the loader, so resolving a variable assigned *inside* the loader
+    // would race with the call below.
     let resolveLoader!: (value: typeof schema) => void;
+    const pending = new Promise<typeof schema>((resolve) => {
+      resolveLoader = resolve;
+    });
     const loader = () => {
       loadCalls++;
-      return new Promise<typeof schema>((resolve) => {
-        resolveLoader = resolve;
-      });
+      return pending;
     };
 
     const requests = Array.from({ length: 15 }, () => cache.getOrLoad(schema.id, loader));

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { previewCredential, type CredentialType } from "@stellarcred/issuer";
+import { attributesForType } from "@/lib/attribute-normalizer";
 import { bodyErrorResponse } from "@/lib/request-limits";
 import { logger, stripSensitiveFields, resolveRequestId } from "@/lib/logger";
 import { recordIssuance } from "@/lib/metrics";
@@ -241,7 +242,7 @@ async function executeRequest(
             issuerId: validated.request.issuerId,
             issuerName: validated.request.issuerName,
             expiry: validated.request.expiry,
-            attribute: validated.request.attributes,
+            attribute: attributesForType(type, validated.request.attributes),
             claimParams: validated.request.claimParams,
           }),
         ),

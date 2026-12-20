@@ -244,14 +244,15 @@ export function validateIssueRequest(
 
 /**
  * Resolve the tenant's signing key and build a client for it. Untenanted
- * requests return `undefined`, which makes the issuer service fall back to the
- * server's own key.
+ * requests resolve the deployment's own key through the same secrets-provider
+ * path (Vault KV in production, env fallback locally, demo key of last
+ * resort), so every issuance is signed by the key the secrets provider
+ * reports rather than a separately constructed demo client.
  */
 export async function resolveIssuerClient(
   tenant: Tenant | null | undefined,
-): Promise<IssuerClient | undefined> {
-  if (!tenant) return undefined;
-  const signingKey = await resolveIssuerSigningKey(tenant.config.signingKeySecretRef);
+): Promise<IssuerClient> {
+  const signingKey = await resolveIssuerSigningKey(tenant?.config.signingKeySecretRef);
   return createIssuerClient(signingKey);
 }
 
