@@ -96,27 +96,27 @@ describe("EADDRINUSE error handler", () => {
   it("message instructs the user to set PORT", () => {
     const msg = buildPortInUseMessage(occupiedPort);
     // Strip ANSI escape codes for plain-text assertions.
-    const plain = msg.replace(/\x1b\[[0-9;]*m/g, "");
+    const plain = msg.replace(new RegExp("\\x1b\\[[0-9;]*m", "g"), "");
     expect(plain).toContain("PORT=");
     expect(plain).toContain("npm start");
   });
 
   it("message suggests the next sequential port as an override", () => {
     const msg = buildPortInUseMessage(occupiedPort);
-    const plain = msg.replace(/\x1b\[[0-9;]*m/g, "");
+    const plain = msg.replace(new RegExp("\\x1b\\[[0-9;]*m", "g"), "");
     expect(plain).toContain(`PORT=${occupiedPort + 1}`);
   });
 
   it("message mentions INDEXER_PORT for the dev launcher script", () => {
     const msg = buildPortInUseMessage(occupiedPort);
-    const plain = msg.replace(/\x1b\[[0-9;]*m/g, "");
+    const plain = msg.replace(new RegExp("\\x1b\\[[0-9;]*m", "g"), "");
     expect(plain).toContain(`INDEXER_PORT=${occupiedPort + 1}`);
     expect(plain).toContain("scripts/dev.sh");
   });
 
   it("message mentions NEXT_PUBLIC_INDEXER_URL for frontend coordination", () => {
     const msg = buildPortInUseMessage(occupiedPort);
-    const plain = msg.replace(/\x1b\[[0-9;]*m/g, "");
+    const plain = msg.replace(new RegExp("\\x1b\\[[0-9;]*m", "g"), "");
     expect(plain).toContain("NEXT_PUBLIC_INDEXER_URL");
     expect(plain).toContain("frontend/.env.local");
   });
