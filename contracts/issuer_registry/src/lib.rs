@@ -316,6 +316,22 @@ impl IssuerRegistry {
         credential_types: Vec<Symbol>,
     ) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
+    }
+
+    /// `register_issuer` without the admin-role check.
+    ///
+    /// Split out so `approve_trust_update` can dispatch to it: the approver has
+    /// already been authorized in this frame, and calling `require_auth` a
+    /// second time for the same address in one frame is rejected by the host
+    /// with `Error(Auth, ExistingValue)`.
+    #[allow(deprecated)]
+    fn register_issuer_inner(
+        env: &Env,
+        issuer_id: Address,
+        pubkey: BytesN<64>,
+        credential_types: Vec<Symbol>,
+    ) {
         let key = DataKey::Issuer(issuer_id.clone());
         // Re-registration may update credential types (or un-revoke), but a new
         // pubkey must go through `rotate_issuer_key`: silently swapping it here
@@ -342,7 +358,7 @@ impl IssuerRegistry {
             .storage()
             .persistent()
             .get(&list_key)
-            .unwrap_or_else(|| Vec::new(&env));
+            .unwrap_or_else(|| Vec::new(env));
         if !list.contains(&issuer_id) {
             list.push_back(issuer_id.clone());
             env.storage().persistent().set(&list_key, &list);
@@ -377,6 +393,13 @@ impl IssuerRegistry {
     #[allow(deprecated)]
     pub fn revoke_issuer(env: Env, issuer_id: Address) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::revoke_issuer_inner(&env, issuer_id);
+    }
+
+    /// `revoke_issuer` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
+    #[allow(deprecated)]
+    fn revoke_issuer_inner(env: &Env, issuer_id: Address) {
         let key = DataKey::Issuer(issuer_id.clone());
         let mut issuer: Issuer = env
             .storage()
@@ -524,6 +547,18 @@ impl IssuerRegistry {
         old_key_valid_until: u64,
     ) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::rotate_issuer_key_inner(&env, issuer_id, new_pubkey, old_key_valid_until);
+    }
+
+    /// `rotate_issuer_key` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
+    #[allow(deprecated)]
+    fn rotate_issuer_key_inner(
+        env: &Env,
+        issuer_id: Address,
+        new_pubkey: BytesN<64>,
+        old_key_valid_until: u64,
+    ) {
         let issuer_key = DataKey::Issuer(issuer_id.clone());
         let mut issuer: Issuer = env
             .storage()
@@ -544,7 +579,7 @@ impl IssuerRegistry {
         // Drop retired keys whose window has closed, then refuse to re-install
         // a key that is still in the set: re-using one would silently revive
         // credentials signed during the window it was retired in.
-        let mut keys = Self::pruned_retired_keys(&env, &issuer_id, now);
+        let mut keys = Self::pruned_retired_keys(env, &issuer_id, now);
         for i in 0..keys.len() {
             if keys.get(i).unwrap().pubkey == new_pubkey {
                 panic_with_error!(&env, Error::KeyAlreadyRetired);
@@ -561,9 +596,9 @@ impl IssuerRegistry {
             pubkey: old_pubkey.clone(),
             retired_at: now,
             valid_until: old_key_valid_until,
-            revoked: Self::current_key_revoked(&env, &issuer_id),
+            revoked: Self::current_key_revoked(env, &issuer_id),
         });
-        Self::store_retired_keys(&env, &issuer_id, &keys);
+        Self::store_retired_keys(env, &issuer_id, &keys);
 
         issuer.pubkey = new_pubkey.clone();
         env.storage().persistent().set(&issuer_key, &issuer);
@@ -766,6 +801,18 @@ impl IssuerRegistry {
         logo: Option<String>,
     ) {
         Self::require_role(&env, &symbol_short!("admin"));
+        Self::set_issuer_metadata_inner(&env, issuer, name, url, logo);
+    }
+
+    /// `set_issuer_metadata` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
+    fn set_issuer_metadata_inner(
+        env: &Env,
+        issuer: Address,
+        name: Option<String>,
+        url: Option<String>,
+        logo: Option<String>,
+    ) {
         if !env
             .storage()
             .persistent()
@@ -1055,20 +1102,23 @@ impl IssuerRegistry {
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
 
-        // Dispatch to the underlying operation. Each callee re-checks the admin
-        // role (already satisfied by us) and emits its own canonical event.
+        // Dispatch to the underlying operation through its auth-free inner
+        // helper: the approver's admin role was checked above, and re-running
+        // `require_auth` for the same address in this frame is rejected by the
+        // host (`Error(Auth, ExistingValue)`). Each helper still emits its own
+        // canonical `register` / `revoked` / `key_rot` / `metadata` event.
         match pending.action.clone() {
             TrustAction::RegisterIssuer(issuer_id, pubkey, credential_types) => {
-                Self::register_issuer(env.clone(), issuer_id, pubkey, credential_types);
+                Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
             }
             TrustAction::RevokeIssuer(issuer_id) => {
-                Self::revoke_issuer(env.clone(), issuer_id);
+                Self::revoke_issuer_inner(&env, issuer_id);
             }
             TrustAction::RotateIssuerKey(issuer_id, new_pubkey, old_key_valid_until) => {
-                Self::rotate_issuer_key(env.clone(), issuer_id, new_pubkey, old_key_valid_until);
+                Self::rotate_issuer_key_inner(&env, issuer_id, new_pubkey, old_key_valid_until);
             }
             TrustAction::SetIssuerMetadata(issuer_id, name, url, logo) => {
-                Self::set_issuer_metadata(env.clone(), issuer_id, name, url, logo);
+                Self::set_issuer_metadata_inner(&env, issuer_id, name, url, logo);
             }
         }
 

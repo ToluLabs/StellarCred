@@ -2,13 +2,24 @@ use super::*;
 use proptest::prelude::*;
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, BytesN as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
     vec, Address, Bytes, BytesN, Env, IntoVal, Symbol,
 };
-use test_support::{deploy_issuer_registry, IssuerRegistryClient};
+use test_support::{deploy_issuer_registry, IssuerRegistryClient, TrustAction};
 
 // Deployment lives in the shared `test_support` harness; this suite is about
 // issuer records and roles, so the rest of each test is the scenario itself.
+
+/// Minimal harness for the two-step trust-update tests (#901) below, which
+/// reach the contract through `h.registry`.
+struct TrustHarness {
+    registry: IssuerRegistryClient<'static>,
+}
+
+fn deploy(env: &Env) -> TrustHarness {
+    let (_admin, registry) = deploy_issuer_registry(env);
+    TrustHarness { registry }
+}
 
 #[test]
 fn register_and_query() {
