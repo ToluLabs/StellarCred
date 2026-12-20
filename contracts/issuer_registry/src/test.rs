@@ -362,6 +362,30 @@ fn str_of_len(env: &Env, len: u32) -> String {
 }
 
 #[test]
+fn metadata_empty_strings_are_preserved() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    client.register_issuer(&issuer, &pubkey, &vec![&env, symbol_short!("kyc")]);
+
+    let empty = String::from_str(&env, "");
+    client.set_issuer_metadata(
+        &issuer,
+        &Some(empty.clone()),
+        &Some(empty.clone()),
+        &Some(empty.clone()),
+    );
+
+    let metadata = client.get_issuer_metadata(&issuer).unwrap();
+    assert_eq!(metadata.name, Some(empty.clone()));
+    assert_eq!(metadata.url, Some(empty.clone()));
+    assert_eq!(metadata.logo, Some(empty));
+}
+
+#[test]
 fn metadata_at_max_length_succeeds() {
     let env = Env::default();
     env.mock_all_auths();
