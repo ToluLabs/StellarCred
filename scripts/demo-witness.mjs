@@ -17,8 +17,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { createRequire } from "node:module";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const requireFrontend = createRequire(path.join(__dirname, "..", "frontend", "package.json"));
 const CIRCUITS_DIR = path.resolve(__dirname, "..", "frontend", "public", "circuits");
 
 // Circuit input builders — mirrors /api/witness/route.ts
@@ -75,7 +77,7 @@ async function main() {
   }
 
   const circuitJson = JSON.parse(readFileSync(circuitPath(type), "utf-8"));
-  const { Noir } = await import("@noir-lang/noir_js");
+  const { Noir } = requireFrontend("@noir-lang/noir_js");
   const noir = new Noir(circuitJson);
   const inputs = buildInputs(type, cred);
   const { witness } = await noir.execute(inputs);
