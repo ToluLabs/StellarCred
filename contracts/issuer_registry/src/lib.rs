@@ -182,6 +182,7 @@ pub enum DataKey {
     PendingAdmin,
     /// RBAC: role name (Symbol) â†’ current holder (Address).
     Roles,
+    PendingTrustUpdate,
     Issuer(Address),
     /// Retired signing keys of an issuer, oldest first. Each entry carries its
     /// own validity window, so a rotation does not invalidate credentials that
@@ -234,6 +235,10 @@ pub enum Error {
     KeyChangeRequiresRotation = 12,
     /// `accept_admin` was called with no pending proposal (#342).
     NoPendingAdmin = 13,
+    /// No two-step credential trust update is awaiting action.
+    NoPendingTrustUpdate = 14,
+    /// A trust update must be approved by a different admin than its proposer.
+    SelfApprovalForbidden = 15,
 }
 
 /// Upper bound on retired keys retained per issuer. Retired keys are pruned
@@ -250,9 +255,43 @@ const MAX_KEY_RETENTION_SECS: u64 = 366 * 24 * 60 * 60;
 /// Maximum byte length for on-chain metadata fields.
 /// These caps prevent unbounded storage blobs that would inflate rent
 /// and read costs.
+const MAX_RATIONALE_LEN: u32 = 512;
 const MAX_NAME_LEN: u32 = 64;
 const MAX_URL_LEN: u32 = 256;
 const MAX_LOGO_LEN: u32 = 256;
+
+#[contracttype]
+#[derive(Clone)]
+pub enum TrustAction {
+    RegisterIssuer {
+        issuer_id: Address,
+        pubkey: BytesN<64>,
+        credential_types: Vec<Symbol>,
+    },
+    RevokeIssuer {
+        issuer_id: Address,
+    },
+    RotateIssuerKey {
+        issuer_id: Address,
+        new_pubkey: BytesN<64>,
+        old_key_valid_until: u64,
+    },
+    SetIssuerMetadata {
+        issuer_id: Address,
+        name: Option<String>,
+        url: Option<String>,
+        logo: Option<String>,
+    },
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct PendingTrustUpdate {
+    pub proposer: Address,
+    pub action: TrustAction,
+    pub rationale: String,
+    pub proposed_at: u64,
+}
 
 #[contract]
 pub struct IssuerRegistry;
@@ -972,58 +1011,6 @@ impl IssuerRegistry {
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
         admin.require_auth();
     }
-}
-
-#[cfg(test)]
-mod test;
-
-// â”€â”€ Two-step credential trust updates (#901) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-//
-// Direct admin-only trust operations (`register_issuer`, `revoke_issuer`,
-// `rotate_issuer_key`, `set_issuer_metadata`) remain callable directly for
-// backwards compatibility and for tests, but the *recommended* flow is:
-//
-//   admin A: propose_trust_update(action, rationale)
-//   admin B: approve_trust_update()      // rejects self-approval
-//   admin A or B: cancel_trust_update()  // clear without executing
-//   admin A or B: reject_trust_update(reason)  // clear with reason
-//
-// One pending trust update at a time â€” mirrors `PendingAdmin` (#342) so the
-// mental model is identical. Break-glass `revoke_issuer_key` is unchanged
-// and continues to bypass this queue entirely.
-
-#[contracttype]
-#[derive(Clone)]
-pub enum TrustAction {
-    RegisterIssuer {
-        issuer_id: Address,
-        pubkey: BytesN<64>,
-        credential_types: Vec<Symbol>,
-    },
-    RevokeIssuer {
-        issuer_id: Address,
-    },
-    RotateIssuerKey {
-        issuer_id: Address,
-        new_pubkey: BytesN<64>,
-        old_key_valid_until: u64,
-    },
-    SetIssuerMetadata {
-        issuer_id: Address,
-        name: Option<String>,
-        url: Option<String>,
-        logo: Option<String>,
-    },
-}
-
-#[contracttype]
-#[derive(Clone)]
-pub struct PendingTrustUpdate {
-    pub proposer: Address,
-    pub action: TrustAction,
-    pub rationale: String,
-    pub proposed_at: u64,
-}
 
 /// Propose a credential trust update. Admin role required. Overwrites any
 /// existing pending proposal (matching `propose_admin` semantics). Emits
@@ -1144,3 +1131,7 @@ pub fn reject_trust_update(env: Env, reason: String) {
 pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate> {
     env.storage().instance().get(&DataKey::PendingTrustUpdate)
 }
+}
+
+#[cfg(test)]
+mod test;
