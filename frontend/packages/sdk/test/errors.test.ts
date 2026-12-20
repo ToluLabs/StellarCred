@@ -185,6 +185,7 @@ describe("Additional Contract Error Enums", () => {
     expect(GatedPoolErrorCode.NotKycVerified).toBe(2);
     expect(GatedPoolErrorCode.InvalidAmount).toBe(3);
     expect(GatedPoolErrorCode.InsufficientBalance).toBe(4);
+    expect(GatedPoolErrorCode.Unauthorized).toBe(5);
   });
 
   it("evaluates retryable contract errors", () => {
