@@ -811,7 +811,7 @@ Configures protocol partner verification fee tiers and the epoch window length (
 - **Audience:** Admin / Governance
 - **Auth:** `admin` role (`require_role("admin")`).
 - **Stability:** Operational
-- **Panics:** `RoleNotHeld` (13), `InvalidFeeConfig` (17) if `base_fee < 0`, `epoch_duration_secs == 0`, `tiers.len() > 16`, any `discount_bps > 10_000`, or `min_volume` thresholds are not strictly ascending.
+- **Panics:** `RoleNotHeld` (13), `InvalidFeeConfig` (19) if `base_fee < 0`, `epoch_duration_secs == 0`, `tiers.len() > 16`, any `discount_bps > 10_000`, or `min_volume` thresholds are not strictly ascending.
 - **Events:** `("proof_reg", "fee_cfg")` → `EventFeeConfigUpdated`.
 
 ### `get_fee_config`
@@ -831,7 +831,7 @@ Computes a fee and rebate quote for `partner` performing `verification_count` ve
 - **Audience:** Integrator
 - **Auth:** none (public read).
 - **Stability:** Operational
-- **Panics:** `InvalidFeeConfig` (17) on arithmetic overflow.
+- **Panics:** `InvalidFeeConfig` (19) on arithmetic overflow.
 - **Events:** none.
 
 ### `record_partner_verification`
@@ -841,7 +841,7 @@ Records `count` protocol verifications for `partner` in the active epoch, update
 - **Audience:** Integrator
 - **Auth:** `partner.require_auth()`.
 - **Stability:** Operational
-- **Panics:** `SubmissionsPaused` (11), `InvalidFeeConfig` (17) if `count == 0` or on arithmetic overflow.
+- **Panics:** `SubmissionsPaused` (11), `InvalidFeeConfig` (19) if `count == 0` or on arithmetic overflow.
 - **Events:** `("proof_reg", "fee_rec", partner)` → `EventPartnerVerificationRecorded`.
 
 ### `get_partner_volume`
@@ -947,6 +947,7 @@ Full payload/field documentation: [EVENTS.md](EVENTS.md).
 | 16 | `NullifierAlreadyUsed` | The nullifier has already been consumed in this application context (#395). |
 | 17 | `WeakNonceEntropy` | The presentation nonce failed minimum 256-bit cryptographic entropy checks (#1087). |
 | 18 | `NonceAlreadyUsed` | The presentation nonce has already been consumed for this verification session (#1087). |
+| 19 | `InvalidFeeConfig` | Fee tier configuration or verification volume parameter is invalid (#1021). |
 
 Client-side friendly messages: `frontend/lib/contract-errors.ts`
 (`PROOF_REGISTRY_ERRORS`). Cross-contract failures can also surface

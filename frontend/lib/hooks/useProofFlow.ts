@@ -167,7 +167,7 @@ export function useProofFlow(cred: Credential | null, submitFn: SubmitFn = defau
 
       toast.info(`Generating proof for ${cred.title}…`);
 
-      (async () => {
+      void (async () => {
         try {
           setStage("witness");
           startElapsedTimer(Date.now());

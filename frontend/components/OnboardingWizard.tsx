@@ -783,9 +783,11 @@ export function OnboardingWizard() {
   useEffect(() => setMounted2(true), []);
 
   const refreshCredential = useCallback(() => {
-    loadCredentials().then((creds) => {
-      setCredential(creds.find((c) => c.type === "age") ?? creds[0] ?? null);
-    });
+    loadCredentials()
+      .then((creds) => {
+        setCredential(creds.find((c) => c.type === "age") ?? creds[0] ?? null);
+      })
+      .catch(() => setCredential(null));
   }, []);
 
   // (Re)read the store whenever the wizard shows or the step changes, so

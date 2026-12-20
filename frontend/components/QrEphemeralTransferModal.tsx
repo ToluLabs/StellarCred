@@ -62,7 +62,7 @@ export function QrEphemeralTransferModal({
       }
     }
 
-    initReceiver();
+    void initReceiver();
     return () => {
       cancelled = true;
     };

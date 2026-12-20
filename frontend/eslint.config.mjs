@@ -24,7 +24,14 @@ const eslintConfig = defineConfig([
   {
     languageOptions: {
       parser: tsParser,
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+      parserOptions: {
+        // lib/theme.test.ts is deliberately excluded from tsconfig.json
+        // (Node built-in test runner suite, see tsconfig comment); let the
+        // project service type it via the default project instead of
+        // failing to parse it.
+        projectService: { allowDefaultProject: ["lib/theme.test.ts"] },
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     rules: {
       "react-hooks/exhaustive-deps": "error",

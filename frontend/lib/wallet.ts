@@ -378,6 +378,10 @@ export async function connect(): Promise<Connection> {
           reject(new WalletConnectError("dismissed", "Connection cancelled"));
         }
       },
+    }).catch((e: unknown) => {
+      // openModal itself failed (kit/modal error) — settle the attempt
+      // instead of leaving connect() pending forever.
+      if (!resolved) reject(toWalletError(e));
     });
   });
   return attempt;

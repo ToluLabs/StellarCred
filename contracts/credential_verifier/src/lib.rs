@@ -256,6 +256,61 @@ pub struct EventVerifierRotationEnacted {
     pub enacted_at: u64,
 }
 
+/// Multisig/timelock governance config for VK updates (#1011).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VkTimelockConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+/// Pending VK update proposal (#1011).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VkProposal {
+    pub credential_type: Symbol,
+    pub version: u32,
+    pub vk: Bytes,
+    pub proposed_by: Address,
+    pub proposed_at: u64,
+    pub approvals: Vec<Address>,
+    /// When threshold was reached; 0 while below threshold.
+    pub approved_at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkTimelockConfigured {
+    pub admin: Address,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkProposed {
+    pub proposer: Address,
+    pub version: u32,
+    pub proposed_at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkApproved {
+    pub approver: Address,
+    pub version: u32,
+    pub approvals_count: u32,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkCancelled {
+    pub caller: Address,
+    pub version: u32,
+}
+
 // ── Contract versioning ──────────────────────────────────────────────────────
 // Semantic version: MAJOR.MINOR.PATCH
 // Increment MAJOR on breaking changes (new entry points, changed ABI)
@@ -283,7 +338,7 @@ const VK_TTL: u32 = 180 * DAY_IN_LEDGERS;
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 90 * 86_400;
 
 #[contracttype]
-    /// Enumerates the contract's stored keys or supported actions.
+/// Enumerates the contract's stored keys or supported actions.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
@@ -1119,12 +1174,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the signer is unauthorized, the proposal is absent, or the signer already approved it.
-    pub fn approve_vk_update(
-        env: Env,
-        approver: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn approve_vk_update(env: Env, approver: Address, credential_type: Symbol, version: u32) {
         approver.require_auth();
 
         let config: VkTimelockConfig = env
@@ -1190,12 +1240,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the caller is unauthorized or no matching proposal exists.
-    pub fn cancel_vk_proposal(
-        env: Env,
-        caller: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn cancel_vk_proposal(env: Env, caller: Address, credential_type: Symbol, version: u32) {
         caller.require_auth();
 
         let config: VkTimelockConfig = env
@@ -1219,10 +1264,7 @@ impl CredentialVerifier {
                 symbol_short!("vk_canc"),
                 credential_type,
             ),
-            EventVkCancelled {
-                caller,
-                version,
-            },
+            EventVkCancelled { caller, version },
         );
     }
 
@@ -1325,11 +1367,7 @@ impl CredentialVerifier {
         }
     }
 
-    fn verify_authorized_signer_or_admin(
-        env: &Env,
-        config: &VkTimelockConfig,
-        address: &Address,
-    ) {
+    fn verify_authorized_signer_or_admin(env: &Env, config: &VkTimelockConfig, address: &Address) {
         let root_admin: Address = env
             .storage()
             .instance()

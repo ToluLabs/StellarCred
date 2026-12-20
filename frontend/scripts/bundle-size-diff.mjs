@@ -126,6 +126,7 @@ export function measureNextBuild(nextDir) {
   }
 
   // Extract per-route bundles from Next.js manifests
+  /** @type {Record<string, { raw: number, gzip: number, files: number }>} */
   const routes = {};
   const appManifest = readJsonIfExists(path.join(resolvedNext, "app-build-manifest.json"));
   const pagesManifest = readJsonIfExists(path.join(resolvedNext, "build-manifest.json"));

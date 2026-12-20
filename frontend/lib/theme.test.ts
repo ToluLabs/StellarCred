@@ -50,7 +50,7 @@ function installDomStubs(systemDark: boolean) {
   };
 }
 
-describe("theme helpers", async () => {
+void describe("theme helpers", async () => {
   // Dynamic import after stubs so module code can see window when called
   const {
     getStoredTheme,
@@ -69,47 +69,47 @@ describe("theme helpers", async () => {
     store.clear();
   });
 
-  it("follows OS when no stored theme (dark)", () => {
+  void it("follows OS when no stored theme (dark)", () => {
     installDomStubs(true);
     assert.equal(getStoredTheme(), null);
     assert.equal(getSystemTheme(), "dark");
     assert.equal(resolveTheme(), "dark");
   });
 
-  it("follows OS when no stored theme (light)", () => {
+  void it("follows OS when no stored theme (light)", () => {
     installDomStubs(false);
     assert.equal(resolveTheme(), "light");
   });
 
-  it("explicit stored theme wins over OS", () => {
+  void it("explicit stored theme wins over OS", () => {
     installDomStubs(true);
     store.set("theme", "light");
     assert.equal(getStoredTheme(), "light");
     assert.equal(resolveTheme(), "light");
   });
 
-  it("ignores invalid stored values", () => {
+  void it("ignores invalid stored values", () => {
     installDomStubs(true);
     store.set("theme", "neon");
     assert.equal(getStoredTheme(), null);
     assert.equal(resolveTheme(), "dark");
   });
 
-  it("setExplicitTheme persists and applies", () => {
+  void it("setExplicitTheme persists and applies", () => {
     installDomStubs(false);
     setExplicitTheme("dark");
     assert.equal(store.get("theme"), "dark");
     assert.equal((globalThis as any).document.documentElement.getAttribute("data-theme"), "dark");
   });
 
-  it("applyTheme sets data-theme without writing storage", () => {
+  void it("applyTheme sets data-theme without writing storage", () => {
     installDomStubs(true);
     applyTheme("light");
     assert.equal(store.has("theme"), false);
     assert.equal((globalThis as any).document.documentElement.getAttribute("data-theme"), "light");
   });
 
-  it("boot script prefers stored theme then OS", () => {
+  void it("boot script prefers stored theme then OS", () => {
     assert.match(THEME_BOOT_SCRIPT, /localStorage\.getItem\("theme"\)/);
     assert.match(THEME_BOOT_SCRIPT, /prefers-color-scheme: dark/);
     assert.match(THEME_BOOT_SCRIPT, /setAttribute\("data-theme"/);

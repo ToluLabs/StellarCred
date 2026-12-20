@@ -108,7 +108,7 @@ export function QrScanner({
         if (!video) return;
         video.srcObject = stream;
         await video.play();
-        if (!cancelled) tick();
+        if (!cancelled) void tick();
       } catch (e) {
         if (cancelled) return;
         const name = (e as { name?: string }).name;
@@ -122,7 +122,7 @@ export function QrScanner({
       }
     }
 
-    start();
+    void start();
 
     return () => {
       cancelled = true;

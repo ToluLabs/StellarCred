@@ -132,7 +132,7 @@ describe("lib/wallet.ts", () => {
     });
 
     it("rejects as dismissed when the modal is closed without a selection", async () => {
-      kit.openModal.mockImplementation(({ onClosed }: { onClosed: (e: Error) => void }) => {
+      kit.openModal.mockImplementation(async ({ onClosed }: { onClosed: (e: Error) => void }) => {
         onClosed(new Error("closed"));
       });
 

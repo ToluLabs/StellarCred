@@ -150,7 +150,7 @@ function HolderInner() {
     for (const commitment of commitments) {
       await removeCredential(commitment);
     }
-    reload();
+    await reload();
     clearSelection();
     setConfirmBulkAction(null);
   }
@@ -379,7 +379,7 @@ function HolderInner() {
                 onStartImport={() => setImporting(true)}
                 onCancelImport={() => setImporting(false)}
                 onImport={(c) => {
-                  save(c);
+                  void save(c);
                   setImporting(false);
                 }}
                 onExportBackup={downloadBackup}
@@ -416,7 +416,7 @@ function HolderInner() {
         <TransferImportModal
           payload={importPayload}
           onImported={(c) => {
-            save(c);
+            void save(c);
             setImportPayload(null);
             toast.success(`Imported ${c.title}`);
           }}

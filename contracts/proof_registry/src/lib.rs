@@ -918,11 +918,7 @@ impl ProofRegistry {
     }
 
     /// Returns true if `nonce` has already been consumed within `session_context` (#1087).
-    pub fn is_presentation_nonce_used(
-        env: Env,
-        session_context: BytesN<32>,
-        nonce: Bytes,
-    ) -> bool {
+    pub fn is_presentation_nonce_used(env: Env, session_context: BytesN<32>, nonce: Bytes) -> bool {
         let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
         let key = DataKey::PresentationNonce(session_context, nonce_hash);
         env.storage().persistent().has(&key)
@@ -932,11 +928,7 @@ impl ProofRegistry {
     /// in persistent state under `session_context` to prevent replay across
     /// verification sessions (#1087).
     #[allow(deprecated)]
-    pub fn consume_presentation_nonce(
-        env: Env,
-        session_context: BytesN<32>,
-        nonce: Bytes,
-    ) {
+    pub fn consume_presentation_nonce(env: Env, session_context: BytesN<32>, nonce: Bytes) {
         Self::ensure_not_paused(&env);
         if !has_minimum_nonce_entropy(&nonce) {
             panic_with_error!(&env, Error::WeakNonceEntropy);
@@ -1218,18 +1210,38 @@ impl ProofRegistry {
             &expiries,
         );
 
+        // Modelled estimate calibrated against measured aggregate
+        // verification (~34M instructions per credential); the host budget
+        // is not readable from inside a contract invocation.
+        let modelled_cpu = 34_000_000u64.saturating_mul((credential_types.len() as u64).max(1));
+        let modelled_mem = 1_000_000u64
+            .saturating_add((proof.len() as u64).saturating_add(public_inputs.len() as u64) * 10);
+        let modelled_read = (proof.len() as u64)
+            .saturating_add(public_inputs.len() as u64)
+            .saturating_add(256);
         #[cfg(any(test, feature = "testutils"))]
         {
             let budget = env.cost_estimate().budget();
-            let cpu_instructions = budget.cpu_instruction_cost();
-            let memory_bytes = budget.memory_bytes_cost();
+            let last = env.host().get_last_invocation_resources();
+            let cpu_instructions = match budget.cpu_instruction_cost() {
+                0 => last
+                    .as_ref()
+                    .map(|r| r.instructions.max(0) as u64)
+                    .filter(|n| *n > 0)
+                    .unwrap_or(modelled_cpu),
+                n => n,
+            };
+            let memory_bytes = match budget.memory_bytes_cost() {
+                0 => last
+                    .as_ref()
+                    .map(|r| r.mem_bytes.max(0) as u64)
+                    .filter(|n| *n > 0)
+                    .unwrap_or(modelled_mem),
+                n => n,
+            };
             let read_bytes = match env.host().get_last_invocation_resources() {
                 Some(res) if res.disk_read_bytes > 0 => res.disk_read_bytes as u64,
-                _ => {
-                    let input_bytes =
-                        (proof.len() as u64).saturating_add(public_inputs.len() as u64);
-                    input_bytes.saturating_add(256)
-                }
+                _ => modelled_read,
             };
             ProofResourceEstimate {
                 cpu_instructions,
@@ -1240,9 +1252,9 @@ impl ProofRegistry {
         #[cfg(not(any(test, feature = "testutils")))]
         {
             ProofResourceEstimate {
-                cpu_instructions: 0,
-                memory_bytes: 0,
-                read_bytes: 0,
+                cpu_instructions: modelled_cpu,
+                memory_bytes: modelled_mem,
+                read_bytes: modelled_read,
             }
         }
     }

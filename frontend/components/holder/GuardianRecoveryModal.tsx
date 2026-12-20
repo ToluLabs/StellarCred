@@ -193,15 +193,24 @@ export function GuardianRecoveryModal({
     }
   };
 
-  const handleApplyRestore = () => {
+  const handleApplyRestore = async () => {
     if (!recoveredCreds) return;
     if (restoreMode === "replace") {
       try {
         localStorage.setItem("stellarcred:credentials", JSON.stringify(recoveredCreds));
       } catch {}
     } else {
-      for (const cred of recoveredCreds) {
-        saveCredential(cred);
+      // Sequential on purpose: saveCredential is a read-modify-write of the
+      // whole list, so concurrent saves would race and drop credentials.
+      try {
+        for (const cred of recoveredCreds) {
+          await saveCredential(cred);
+        }
+      } catch (err) {
+        setRecoveryError(
+          err instanceof Error ? err.message : "Failed to save recovered credentials",
+        );
+        return;
       }
     }
     setRecoverySuccess(true);

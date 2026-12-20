@@ -51,7 +51,9 @@ export const Errors = {
   10: {message:"InvalidKeyWindow"},
   11: {message:"KeyAlreadyCurrent"},
   12: {message:"KeyChangeRequiresRotation"},
-  13: {message:"NoPendingAdmin"}
+  13: {message:"NoPendingAdmin"},
+  14: {message:"NoPendingTrustUpdate"},
+  15: {message:"SelfApprovalForbidden"}
 }
 
 

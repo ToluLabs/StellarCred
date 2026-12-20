@@ -60,6 +60,20 @@ Structured event data payloads are typed `#[contracttype]` structs serialized us
 | `CredentialVerifier` | `adm_acc` | `("cred_ver", "adm_acc")` | `Address` | `accept_admin` | Pending admin |
 | `CredentialVerifier` | `adm_canc` | `("cred_ver", "adm_canc")` | `()` | `cancel_admin_proposal` | Admin |
 | `CredentialVerifier` | `upgraded` | `("cred_ver", "upgraded")` | `EventContractUpgraded` | `upgrade` | Admin |
+| `ProofRegistry` | `fee_cfg` | `("proof_reg", "fee_cfg")` | `EventFeeConfigUpdated` | `set_fee_config` | Admin |
+| `ProofRegistry` | `fee_rec` | `("proof_reg", "fee_rec", <partner>)` | `EventPartnerVerificationRecorded` | `submit_proof` | Caller |
+| `ProofRegistry` | `rebate` | `("proof_reg", "rebate", <partner>)` | `EventRebateClaimed` | `claim_rebate` | Caller |
+| `IssuerRegistry` | `trst_prop` | `("iss_reg", "trst_prop")` | `EventTrustProposed` | `propose_trust_update` | Admin |
+| `IssuerRegistry` | `trst_appr` | `("iss_reg", "trst_appr")` | `EventTrustApproved` | `approve_trust_update` | Admin |
+| `IssuerRegistry` | `trst_canc` | `("iss_reg", "trst_canc")` | `()` | `cancel_trust_update` | Admin |
+| `IssuerRegistry` | `trst_rej` | `("iss_reg", "trst_rej")` | `EventTrustRejected` | `reject_trust_update` | Admin |
+| `CredentialVerifier` | `tl_cfg` | `("cred_ver", "tl_cfg")` | `EventVkTimelockConfigured` | `configure_vk_timelock` | Admin |
+| `CredentialVerifier` | `vk_prop` | `("cred_ver", "vk_prop", <credential_type>)` | `EventVkProposed` | `propose_vk_update` | Signer |
+| `CredentialVerifier` | `vk_appr` | `("cred_ver", "vk_appr", <credential_type>)` | `EventVkApproved` | `approve_vk_update` | Signer |
+| `CredentialVerifier` | `vk_canc` | `("cred_ver", "vk_canc", <credential_type>)` | `EventVkCancelled` | `cancel_vk_proposal` | Signer/Admin |
+| `CredentialVerifier` | `rot_prop` | `("cred_ver", "rot_prop", <rotation_id>)` | `EventVerifierRotationProposed` | `propose_admin` | Admin |
+| `CredentialVerifier` | `rot_appr` | `("cred_ver", "rot_appr", <rotation_id>)` | `EventVerifierRotationApproved` | `accept_admin` | Pending admin |
+| `CredentialVerifier` | `rot_enac` | `("cred_ver", "rot_enac", <rotation_id>)` | `EventVerifierRotationEnacted` | `accept_admin` | Pending admin |
 | `GatedPool` | `deposit` | `("gate_pool", "deposit")` | `EventDeposit` | `deposit` | Caller |
 | `GatedPool` | `withdraw` | `("gate_pool", "withdraw")` | `EventWithdraw` | `withdraw` | Caller |
 
@@ -778,3 +792,149 @@ Emitted by the `propose_trust_update` / `approve_trust_update` / `reject_trust_u
 | `IssuerRegistry` | `trust_canc` | `("iss_reg", "trust_canc")` | `()` | `cancel_trust_update` | Admin |
 
 **Self-approval is forbidden** — `approve_trust_update` panics with `Error::SelfApprovalForbidden` (15) if called by the proposer. **Break-glass remains out-of-band** — `revoke_issuer_key` emits only its existing `key_revk` event and does not interact with the proposal queue.
+
+#### `proof_reg.fee_cfg` — Fee Config Updated
+
+- **Payload (`EventFeeConfigUpdated`):**
+  ```rust
+  pub struct EventFeeConfigUpdated {
+      pub admin: Address,
+      pub base_fee: i128,
+      pub epoch_duration_secs: u64,
+      pub tier_count: u32,
+  }
+  ```
+
+#### `proof_reg.fee_rec` — Partner Verification Recorded
+
+- **Payload (`EventPartnerVerificationRecorded`):**
+  ```rust
+  pub struct EventPartnerVerificationRecorded {
+      pub partner: Address,
+      pub epoch: u64,
+      pub volume: u64,
+      pub net_fee: i128,
+      pub rebate_amount: i128,
+      pub discount_bps: u32,
+  }
+  ```
+
+#### `proof_reg.rebate` — Rebate Claimed
+
+- **Payload (`EventRebateClaimed`):**
+  ```rust
+  pub struct EventRebateClaimed {
+      pub partner: Address,
+      pub epoch: u64,
+      pub amount: i128,
+  }
+  ```
+
+#### `iss_reg.trst_prop` — Trust Update Proposed
+
+- **Payload (`EventTrustProposed`):**
+  ```rust
+  pub struct EventTrustProposed {
+      pub proposer: Address,
+      pub proposed_at: u64,
+  }
+  ```
+
+#### `iss_reg.trst_appr` — Trust Update Approved
+
+- **Payload (`EventTrustApproved`):**
+  ```rust
+  pub struct EventTrustApproved {
+      pub approver: Address,
+      pub approved_at: u64,
+  }
+  ```
+
+#### `iss_reg.trst_canc` — Trust Update Cancelled
+
+- **Payload:** `()`
+
+#### `iss_reg.trst_rej` — Trust Update Rejected
+
+- **Payload (`EventTrustRejected`):**
+  ```rust
+  pub struct EventTrustRejected {
+      pub reason: String,
+  }
+  ```
+
+#### `cred_ver.tl_cfg` — VK Timelock Configured
+
+- **Payload (`EventVkTimelockConfigured`):**
+  ```rust
+  pub struct EventVkTimelockConfigured {
+      pub admin: Address,
+      pub threshold: u32,
+      pub delay_seconds: u64,
+  }
+  ```
+
+#### `cred_ver.vk_prop` — VK Update Proposed
+
+- **Payload (`EventVkProposed`):**
+  ```rust
+  pub struct EventVkProposed {
+      pub proposer: Address,
+      pub version: u32,
+      pub proposed_at: u64,
+  }
+  ```
+
+#### `cred_ver.vk_appr` — VK Update Approved
+
+- **Payload (`EventVkApproved`):**
+  ```rust
+  pub struct EventVkApproved {
+      pub approver: Address,
+      pub version: u32,
+      pub approvals_count: u32,
+      pub threshold: u32,
+  }
+  ```
+
+#### `cred_ver.vk_canc` — VK Proposal Cancelled
+
+- **Payload (`EventVkCancelled`):**
+  ```rust
+  pub struct EventVkCancelled {
+      pub caller: Address,
+      pub version: u32,
+  }
+  ```
+
+#### `cred_ver.rot_prop` — Verifier Rotation Proposed
+
+- **Payload (`EventVerifierRotationProposed`):**
+  ```rust
+  pub struct EventVerifierRotationProposed {
+      pub proposer: Address,
+      pub proposed_admin: Address,
+      pub proposed_at: u64,
+  }
+  ```
+
+#### `cred_ver.rot_appr` — Verifier Rotation Approved
+
+- **Payload (`EventVerifierRotationApproved`):**
+  ```rust
+  pub struct EventVerifierRotationApproved {
+      pub approver: Address,
+      pub approved_at: u64,
+  }
+  ```
+
+#### `cred_ver.rot_enac` — Verifier Rotation Enacted
+
+- **Payload (`EventVerifierRotationEnacted`):**
+  ```rust
+  pub struct EventVerifierRotationEnacted {
+      pub previous_admin: Address,
+      pub new_admin: Address,
+      pub enacted_at: u64,
+  }
+  ```

@@ -1,12 +1,12 @@
-use proof_registry::RevocationReason;
+use proof_registry::{FeeTier, RevocationReason};
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Events as _, Ledger as _},
     xdr::{ContractEventBody, ScAddress, ScVal},
-    Address, Bytes, BytesN, Env, Symbol, TryFromVal,
+    Address, Bytes, BytesN, Env, String as SorobanString, Symbol, TryFromVal,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use test_support::{Contracts, AGE, AGGREGATE, KYC};
+use test_support::{Contracts, TrustAction, AGE, AGGREGATE, KYC};
 
 const EVENTS_DOC: &str = include_str!("../../../docs/EVENTS.md");
 
@@ -20,6 +20,7 @@ struct CatalogEntry {
 enum TopicSchema {
     Literal(String),
     CredentialType,
+    Any,
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +229,9 @@ fn parse_topic(value: &str) -> Result<TopicSchema, String> {
     if value == "<credential_type>" {
         return Ok(TopicSchema::CredentialType);
     }
+    if value == "<rotation_id>" || value == "<partner>" {
+        return Ok(TopicSchema::Any);
+    }
     if let Some(literal) = value
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))
@@ -244,6 +248,7 @@ fn value_type(value: &ScVal) -> String {
     match value {
         ScVal::Address(_) => "Address".to_string(),
         ScVal::Symbol(_) => "Symbol".to_string(),
+        ScVal::String(_) => "String".to_string(),
         ScVal::U32(_) => "U32".to_string(),
         ScVal::U64(_) => "U64".to_string(),
         ScVal::I128(_) => "I128".to_string(),
@@ -440,6 +445,7 @@ impl EventCapture {
                     Some(expected.as_str()),
                     "topic {index} mismatch for {key:?}\n  expected: {expected:?}\n  actual:   {actual:?}"
                 ),
+                TopicSchema::Any => {}
                 TopicSchema::CredentialType => {
                     let actual = actual.as_deref().unwrap_or_else(|| {
                         panic!("credential topic for {key:?} must be a Symbol, got {actual:?}")
@@ -627,6 +633,83 @@ fn emitted_events_match_documented_schema() {
         .verifier
         .upgrade(&wasm_hash(&env, "credential_verifier"));
     events.capture(&[]);
+
+    // Partner fee-tiering events (fee_cfg / fee_rec / rebate).
+    let mut tiers = soroban_sdk::Vec::new(&env);
+    tiers.push_back(FeeTier {
+        min_volume: 1,
+        discount_bps: 1_000,
+    });
+    contracts
+        .registry
+        .configure_fee_tiers(&100, &10_000_000, &tiers);
+    events.capture(&[]);
+    let partner = Address::generate(&env);
+    contracts
+        .registry
+        .record_partner_verification(&partner, &10);
+    events.capture(&[]);
+    let epoch = env.ledger().timestamp() / 10_000_000;
+    contracts.registry.claim_partner_rebate(&partner, &epoch);
+    events.capture(&[]);
+
+    // Issuer trust-update events (trst_prop / trst_appr / trst_canc / trst_rej).
+    let trust_approver = Address::generate(&env);
+    contracts
+        .issuers
+        .grant_role(&symbol_short!("admin"), &trust_approver);
+    events.capture(&[]);
+    let trust_issuer = Address::generate(&env);
+    let mut trust_types = soroban_sdk::Vec::new(&env);
+    trust_types.push_back(symbol_short!("kyc"));
+    let trust_action = TrustAction::RegisterIssuer(
+        trust_issuer,
+        BytesN::from_array(&env, &[7u8; 64]),
+        trust_types,
+    );
+    contracts.issuers.propose_trust_update(
+        &issuer_admin,
+        &trust_action,
+        &SorobanString::from_str(&env, "add issuer"),
+    );
+    events.capture(&[]);
+    contracts.issuers.approve_trust_update(&trust_approver);
+    events.capture(&[]);
+    contracts.issuers.propose_trust_update(
+        &issuer_admin,
+        &trust_action,
+        &SorobanString::from_str(&env, "add issuer"),
+    );
+    events.capture(&[]);
+    contracts.issuers.cancel_trust_update();
+    events.capture(&[]);
+    contracts.issuers.propose_trust_update(
+        &issuer_admin,
+        &trust_action,
+        &SorobanString::from_str(&env, "add issuer"),
+    );
+    events.capture(&[]);
+    contracts
+        .issuers
+        .reject_trust_update(&SorobanString::from_str(&env, "not now"));
+    events.capture(&[]);
+
+    // VK timelock events (tl_cfg / vk_prop / vk_appr / vk_canc).
+    let signer_one = Address::generate(&env);
+    let signer_two = Address::generate(&env);
+    let mut signers = soroban_sdk::Vec::new(&env);
+    signers.push_back(signer_one.clone());
+    signers.push_back(signer_two.clone());
+    contracts.verifier.configure_vk_timelock(&signers, &2, &60);
+    events.capture(&[]);
+    contracts
+        .verifier
+        .propose_vk_update(&signer_one, &kyc, &2, &KYC.vk_bytes(&env));
+    events.capture(&["kyc"]);
+    contracts.verifier.approve_vk_update(&signer_two, &kyc, &2);
+    events.capture(&["kyc"]);
+    contracts.verifier.cancel_vk_proposal(&signer_one, &kyc, &2);
+    events.capture(&["kyc"]);
 
     events.assert_complete();
 }

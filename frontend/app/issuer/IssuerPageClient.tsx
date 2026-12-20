@@ -114,7 +114,7 @@ export default function IssuerPageClient() {
         if (!cancelled) setIssuersLoading(false);
       }
     }
-    loadIssuers();
+    void loadIssuers();
     return () => {
       cancelled = true;
     };

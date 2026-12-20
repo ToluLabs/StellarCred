@@ -156,7 +156,7 @@ export function usePersonaResume({
       }
     };
 
-    pollResult();
+    void pollResult();
 
     return () => {
       cancelled = true;

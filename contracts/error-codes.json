@@ -152,6 +152,14 @@
           "retryable": false,
           "description": "The presentation nonce has already been consumed for this verification session context.",
           "retryGuidance": "Replaying a previously used presentation nonce is rejected. Request a new session challenge and nonce."
+        },
+        "19": {
+          "code": 19,
+          "name": "InvalidFeeConfig",
+          "category": "validation",
+          "retryable": false,
+          "description": "Fee tier configuration or verification volume parameter is invalid.",
+          "retryGuidance": "Correct the fee tiers, epoch duration, discount, volume thresholds, or verification count before retrying."
         }
       }
     },
@@ -263,6 +271,22 @@
           "retryable": false,
           "description": "accept_admin was called with no pending admin proposal.",
           "retryGuidance": "Admin must call propose_admin before accept_admin can succeed."
+        },
+        "14": {
+          "code": 14,
+          "name": "NoPendingTrustUpdate",
+          "category": "lifecycle",
+          "retryable": false,
+          "description": "approve/cancel/reject trust update was called with no pending trust-update proposal.",
+          "retryGuidance": "An admin must call propose_trust_update before approving, cancelling, or rejecting."
+        },
+        "15": {
+          "code": 15,
+          "name": "SelfApprovalForbidden",
+          "category": "authorization",
+          "retryable": false,
+          "description": "The proposer of a trust update attempted to approve their own proposal.",
+          "retryGuidance": "A different admin must approve the pending trust update."
         }
       }
     },
