@@ -1,0 +1,36 @@
+{
+  "default": true,
+
+  "MD013": {
+    "line_length": 160,
+    "heading_line_length": 160,
+    "code_block_line_length": 200,
+    "tables": false,
+    "code_blocks": false
+  },
+
+  "MD033": {
+    "allowed_elements": ["details", "summary", "sub", "sup", "br", "kbd", "img"]
+  },
+
+  "MD041": false,
+
+  "MD024": {
+    "siblings_only": true
+  },
+
+  "MD007": {
+    "indent": 2
+  },
+
+  "MD029": {
+    "style": "ordered"
+  },
+
+  "MD030": {
+    "ul_single": 1,
+    "ol_single": 1,
+    "ul_multi": 1,
+    "ol_multi": 1
+  }
+}

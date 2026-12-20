@@ -59,7 +59,13 @@ fn read_test_wasm() -> std::vec::Vec<u8> {
     if !path.exists() {
         let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let output = std::process::Command::new(env!("CARGO"))
-            .args(["build", "--release", "--locked", "--target", "wasm32v1-none"])
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--target",
+                "wasm32v1-none",
+            ])
             .current_dir(workspace_root)
             .output()
             .expect("failed to spawn `cargo build` for the proof_registry wasm");
@@ -482,12 +488,8 @@ fn revoke_with_reason_codes_stores_and_emits_each_code() {
         let holder_i = Address::generate(&env);
         submit(&env, &h, &holder_i, 9999);
 
-        h.registry.revoke(
-            &h.issuer,
-            &holder_i,
-            &symbol_short!("kyc"),
-            &Some(*reason),
-        );
+        h.registry
+            .revoke(&h.issuer, &holder_i, &symbol_short!("kyc"), &Some(*reason));
 
         let record = h
             .registry
@@ -508,7 +510,8 @@ fn revoke_without_reason_defaults_to_other() {
     let holder = Address::generate(&env);
 
     submit(&env, &h, &holder, 9999);
-    h.registry.revoke(&h.issuer, &holder, &symbol_short!("kyc"), &None);
+    h.registry
+        .revoke(&h.issuer, &holder, &symbol_short!("kyc"), &None);
 
     let record = h
         .registry
@@ -2838,7 +2841,10 @@ fn test_nullifier_recording_and_duplicate_rejection_in_same_context() {
 
     // Reusing the same nullifier in the same app context is rejected on-chain
     let err = h.registry.try_record_nullifier(&app_context, &nullifier);
-    assert!(err.is_err(), "Duplicate nullifier in the same context must be rejected");
+    assert!(
+        err.is_err(),
+        "Duplicate nullifier in the same context must be rejected"
+    );
 }
 
 #[test]
@@ -2895,7 +2901,9 @@ fn test_submit_proof_with_nullifier_rejects_sybil_reuse() {
     );
 
     assert!(h.registry.is_nullifier_used(&app_context, &nullifier));
-    assert!(h.registry.check_claim(&holder, &symbol_short!("kyc"), &None, &None));
+    assert!(h
+        .registry
+        .check_claim(&holder, &symbol_short!("kyc"), &None, &None));
 
     // A second submission by another (or same) holder with the same nullifier in that app context MUST be rejected
     let second_holder = Address::generate(&env);
@@ -2910,5 +2918,377 @@ fn test_submit_proof_with_nullifier_rejects_sybil_reuse() {
         &app_context,
         &nullifier,
     );
-    assert!(second_attempt.is_err(), "Second submission with same nullifier in same context must revert");
+    assert!(
+        second_attempt.is_err(),
+        "Second submission with same nullifier in same context must revert"
+    );
+}
+
+#[contract]
+struct MockDepthVerifier;
+
+#[contractimpl]
+impl MockDepthVerifier {
+    pub fn verify_proof(
+        _env: Env,
+        _credential_type: Symbol,
+        _proof: Bytes,
+        _public_inputs: Bytes,
+        _vk_version: Option<u32>,
+    ) -> bool {
+        true
+    }
+}
+
+#[test]
+fn estimate_returns_nonzero_cpu_for_minimal_proof() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let estimate = h.c.registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    assert!(estimate.cpu_instructions > 0);
+}
+
+#[test]
+fn estimate_returns_nonzero_memory_for_minimal_proof() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let estimate = h.c.registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    assert!(estimate.memory_bytes > 0);
+}
+
+#[test]
+fn estimate_scales_with_proof_depth() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let c = Contracts::deploy(&env);
+    let issuer = c.register_issuer_for(&env, &KYC, &["kyc", "age"]);
+
+    let admin = Address::generate(&env);
+    let v_id = env.register(MockDepthVerifier, ());
+    let pr_id = env.register(ProofRegistry, (admin, v_id, c.issuer_registry_id.clone()));
+    let registry = ProofRegistryClient::new(&env, &pr_id);
+
+    let holder = Address::generate(&env);
+
+    // Shallow proof: 2 credentials (KYC + Age)
+    let shallow_estimate = registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, issuer.clone(), issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    // Deep proof: 4 credentials (KYC + Age + KYC + Age)
+    // Construct 4-credential public inputs with num=4 at field 132 and valid issuer pubkeys
+    let mut deep_pi_vec = AGGREGATE.public_inputs[0..132 * 32].to_vec();
+    // Field 132: value 4 (serves as both num=4 and KYC 2's commitment)
+    let mut f132 = [0u8; 32];
+    f132[31] = 4;
+    deep_pi_vec.extend_from_slice(&f132);
+
+    // KYC 2 pubkey: fields 133..196 (64 fields, copied from KYC 1 pubkey at fields 1..65)
+    deep_pi_vec.extend_from_slice(&AGGREGATE.public_inputs[32..65 * 32]);
+
+    // Age 2 commitment: field 197
+    deep_pi_vec.extend_from_slice(&[0u8; 32]);
+    // Age 2 pubkey: fields 198..261 (64 fields, copied from Age 1 pubkey at fields 66..130)
+    deep_pi_vec.extend_from_slice(&AGGREGATE.public_inputs[66 * 32..130 * 32]);
+    // Age 2 date and threshold: fields 262..263
+    deep_pi_vec.extend_from_slice(&[0u8; 64]);
+
+    let deep_pi = Bytes::from_slice(&env, &deep_pi_vec);
+
+    let deep_estimate = registry.estimate_proof_resources(
+        &holder,
+        &vec![
+            &env,
+            issuer.clone(),
+            issuer.clone(),
+            issuer.clone(),
+            issuer.clone(),
+        ],
+        &vec![
+            &env,
+            symbol_short!("kyc"),
+            symbol_short!("age"),
+            symbol_short!("kyc"),
+            symbol_short!("age"),
+        ],
+        &AGGREGATE.proof_bytes(&env),
+        &deep_pi,
+        &vec![&env, 90_000u64, 5_000u64, 90_000u64, 5_000u64],
+    );
+
+    assert!(
+        deep_estimate.cpu_instructions > shallow_estimate.cpu_instructions,
+        "Deep proof instructions ({}) must exceed shallow ({})",
+        deep_estimate.cpu_instructions,
+        shallow_estimate.cpu_instructions
+    );
+}
+
+#[test]
+fn estimate_does_not_mutate_contract_state() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("kyc"))
+        .is_none());
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("age"))
+        .is_none());
+
+    let _estimate = h.c.registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("kyc"))
+        .is_none());
+    assert!(h
+        .c
+        .registry
+        .get_record(&holder, &symbol_short!("age"))
+        .is_none());
+    let (is_verified, _, _) =
+        h.c.registry
+            .is_verified(&holder, &symbol_short!("kyc"), &None);
+    assert!(!is_verified);
+}
+
+#[test]
+fn estimate_matches_actual_execution_budget() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let estimate = h.c.registry.estimate_proof_resources(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+
+    env.cost_estimate().budget().reset_unlimited();
+    h.c.registry.submit_aggregate_proof(
+        &holder,
+        &vec![&env, h.issuer.clone(), h.issuer.clone()],
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        &AGGREGATE.proof_bytes(&env),
+        &AGGREGATE.public_inputs_bytes(&env),
+        &vec![&env, 90_000u64, 5_000u64],
+    );
+    let actual_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+
+    let diff = (actual_cpu as i128 - estimate.cpu_instructions as i128).abs();
+    let relative_diff = (diff as f64) / (actual_cpu as f64);
+    assert!(
+        relative_diff < 0.05,
+        "Actual ({}) vs Estimate ({}) diff {} is {:.2}% (> 5%)",
+        actual_cpu,
+        estimate.cpu_instructions,
+        diff,
+        relative_diff * 100.0
+    );
+}
+
+#[test]
+fn simulate_proof_cost_returns_estimate() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let payload = crate::sim::AggregateProofPayload {
+        holder,
+        issuer_ids: vec![&env, h.issuer.clone(), h.issuer.clone()],
+        credential_types: vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        proof: AGGREGATE.proof_bytes(&env),
+        public_inputs: AGGREGATE.public_inputs_bytes(&env),
+        expiries: vec![&env, 90_000u64, 5_000u64],
+    };
+
+    let estimate = crate::sim::simulate_proof_cost(&env, &h.c.registry_id, &payload)
+        .expect("simulation should succeed");
+
+    assert!(estimate.cpu_instructions > 0);
+    assert!(estimate.memory_bytes > 0);
+    assert!(estimate.read_bytes > 0);
+}
+
+#[test]
+fn simulate_proof_cost_propagates_error_on_invalid_payload() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+
+    let h = deploy_aggregate(&env);
+    let holder = Address::generate(&env);
+
+    let payload = crate::sim::AggregateProofPayload {
+        holder,
+        issuer_ids: vec![&env, h.issuer.clone(), h.issuer.clone()],
+        credential_types: vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+        proof: AGGREGATE.tampered_proof(&env),
+        public_inputs: AGGREGATE.public_inputs_bytes(&env),
+        expiries: vec![&env, 90_000u64, 5_000u64],
+    };
+
+    let result = crate::sim::simulate_proof_cost(&env, &h.c.registry_id, &payload);
+    assert!(
+        result.is_err(),
+        "expected error on malformed/tampered proof"
+    );
+}
+
+// ── Presentation nonce entropy verification & replay protection (#1087) ─────
+
+const STRONG_PRESENTATION_NONCE: [u8; 32] = [
+    0x9f, 0x1c, 0x4b, 0x82, 0xe7, 0x35, 0x6a, 0xd0, 0x24, 0xb8, 0x51, 0x0e, 0xc3, 0x79, 0xfa, 0x16,
+    0x8d, 0x42, 0xe0, 0x65, 0x3b, 0xa9, 0x17, 0xd4, 0x5c, 0x08, 0xf2, 0x91, 0x6e, 0xab, 0x30, 0x77,
+];
+
+#[test]
+fn test_verify_nonce_entropy_accepts_strong_and_rejects_weak_nonces() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    // 256-bit high-entropy nonce passes.
+    let strong = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE);
+    assert!(h.registry.verify_nonce_entropy(&strong));
+
+    // Short (< 256-bit) nonce is rejected.
+    let short_nonce = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE[..16]);
+    assert!(!h.registry.verify_nonce_entropy(&short_nonce));
+
+    // All-zero 32-byte nonce is rejected.
+    let zero_nonce = Bytes::from_slice(&env, &[0u8; 32]);
+    assert!(!h.registry.verify_nonce_entropy(&zero_nonce));
+
+    // Low-diversity repeating pattern is rejected.
+    let mut repeating = [0u8; 32];
+    for (idx, slot) in repeating.iter_mut().enumerate() {
+        *slot = if idx % 2 == 0 { 0xAB } else { 0xCD };
+    }
+    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &repeating)));
+
+    // Sequential monotonic ramp is rejected.
+    let mut sequential = [0u8; 32];
+    for (idx, slot) in sequential.iter_mut().enumerate() {
+        *slot = idx as u8;
+    }
+    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &sequential)));
+}
+
+#[test]
+fn test_consume_presentation_nonce_rejects_weak_and_replayed_nonces() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    let session_a = BytesN::from_array(&env, &[11u8; 32]);
+    let session_b = BytesN::from_array(&env, &[22u8; 32]);
+    let strong = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE);
+    let weak = Bytes::from_slice(&env, &[0u8; 32]);
+
+    // Weak nonce is rejected with WeakNonceEntropy.
+    let weak_err = h.registry.try_consume_presentation_nonce(&session_a, &weak);
+    assert_eq!(
+        weak_err,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::WeakNonceEntropy as u32
+        )))
+    );
+
+    // Fresh high-entropy nonce is not used yet, then succeeds on first consumption.
+    assert!(!h.registry.is_presentation_nonce_used(&session_a, &strong));
+    h.registry.consume_presentation_nonce(&session_a, &strong);
+    assert!(h.registry.is_presentation_nonce_used(&session_a, &strong));
+
+    // Replaying the same nonce in the same session context is rejected.
+    let replay_err = h.registry.try_consume_presentation_nonce(&session_a, &strong);
+    assert_eq!(
+        replay_err,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::NonceAlreadyUsed as u32
+        )))
+    );
+
+    // Distinct verification session contexts are isolated.
+    assert!(!h.registry.is_presentation_nonce_used(&session_b, &strong));
+    h.registry.consume_presentation_nonce(&session_b, &strong);
+    assert!(h.registry.is_presentation_nonce_used(&session_b, &strong));
+}
+
+#[test]
+fn test_consume_presentation_nonce_respects_pause() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    h.registry.pause();
+    let session = BytesN::from_array(&env, &[33u8; 32]);
+    let strong = Bytes::from_slice(&env, &STRONG_PRESENTATION_NONCE);
+
+    let paused_err = h.registry.try_consume_presentation_nonce(&session, &strong);
+    assert_eq!(
+        paused_err,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::SubmissionsPaused as u32
+        )))
+    );
 }

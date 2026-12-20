@@ -22,6 +22,8 @@ The indexer continuously polls Soroban contract events emitted by `ProofRegistry
 
 For the authoritative specification of all contract events, topic tuples, payload structures, and drift-prevention guarantees across all StellarCred contracts, see [docs/EVENTS.md](../../docs/EVENTS.md).
 
+For the ordering keys, inclusive/exclusive boundaries, duplicate handling, and stale/invalid cursor behavior of `/recent`, GraphQL paging, and ingestion replay, see [docs/INDEXER_CURSOR_CONTRACT.md](../../docs/INDEXER_CURSOR_CONTRACT.md).
+
 ---
 
 ## Security & Architecture
@@ -57,9 +59,33 @@ Returns the operational health of the indexer and the last processed ledger sequ
 ```json
 {
   "status": "ok",
-  "lastLedger": 1234567
+  "ready": true,
+  "service": "stellarcred-indexer",
+  "version": "1.0.0",
+  "timestamp": 1724000000000,
+  "uptimeSeconds": 3600,
+  "lastLedger": 1234567,
+  "headLedger": 1234570,
+  "lag": 3,
+  "consecutiveErrors": 0,
+  "lastError": null,
+  "lastErrorTime": null,
+  "lastSuccessLedger": 1234567,
+  "fetchAttempts": 1204,
+  "fetchFailures": 0
 }
 ```
+
+`status` is `"ok"`, `"degraded"` (a fetch failed, fewer than 3 consecutive
+failures) or `"error"` (3 or more consecutive failures — the indexer is
+stalled). `ready` is `false` when `status` is `"error"`.
+
+Answers `503` with the same document shape when the database cannot be read:
+`status` becomes `"error"`, `ready` is `false`, and an `error` field carries
+the failure message.
+
+See `docs/HEALTHCHECKS.md` for the full contract and deployment integration
+guidance.
 
 ### 2. `GET /claims?wallet=G...`
 Retrieves all recorded credential claims (active and revoked) for a Stellar wallet address.
@@ -143,6 +169,12 @@ subscribers.
 | `DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `SQLITE_PATH` | Path to SQLite database file | `./data/indexer.db` |
 | `DATABASE_URL` | PostgreSQL connection string | — |
+| `DB_POOL_MAX` | Max pooled Postgres connections per process | `10` |
+| `DB_POOL_MIN` | Connections kept warm even while idle | `2` |
+| `DB_POOL_IDLE_TIMEOUT_MS` | Close an unused connection after this long | `10000` |
+| `DB_POOL_CONNECTION_TIMEOUT_MS` | Fail a query that cannot get a connection within this long (`0` = wait forever) | `5000` |
+| `DB_POOL_MAX_USES` | Recycle a connection after this many uses (`0` = never) | `7500` |
+| `DB_POOL_PREPARED_STATEMENTS` | Send parameterised queries as named prepared statements | `true` |
 | `RPC_URL` | Soroban RPC endpoint URL | `https://soroban-testnet.stellar.org` |
 | `HORIZON_URL` | Stellar Horizon endpoint URL | `https://horizon-testnet.stellar.org` |
 | `PROOF_REGISTRY_CONTRACT_ID` | Deployed `ProofRegistry` contract address | *(Required)* |
@@ -150,8 +182,9 @@ subscribers.
 | `START_LEDGER` | Ledger sequence to start indexing from | `0` |
 | `PORT` | HTTP API port | `3001` |
 | `CORS_ORIGIN` | Allowed CORS origins (comma-separated or `*`) | `http://localhost:3000` (dev) / Deny (prod) |
-| `RATE_LIMIT_WINDOW_SECONDS` | Rate limit window duration | `60` |
-| `RATE_LIMIT_MAX` | Max requests per IP per window | `120` |
+| `RATE_LIMIT_WINDOW_SECONDS` | Sliding-window duration | `60` |
+| `RATE_LIMIT_MAX` | Max requests per window for anonymous client IPs | `120` |
+| `RATE_LIMIT_MAX_API_KEY` | Max requests per window for authenticated API keys (defaults to `RATE_LIMIT_MAX`) | `RATE_LIMIT_MAX` |
 | `RATE_LIMIT_ENABLED` | Enable or disable rate limiting (`true`/`false`) | `true` |
 | `WEBHOOK_SIGNING_SECRET` | HMAC-SHA256 secret for lifecycle webhook delivery (minimum 32 characters) | — |
 | `API_KEY` | Required to manage webhook subscriptions; also gates protected read endpoints | — |
@@ -221,6 +254,35 @@ Because the two engines use different SQL dialects (`INSERT OR IGNORE` vs
 `ON CONFLICT`, `INTEGER` vs `BIGINT`), the matrix is exactly where silent
 cross-backend divergences surface (e.g. Postgres returning `BIGINT` columns as
 strings) — running it on both is how we keep either backend from rotting.
+
+### Connection pooling and prepared statements
+
+Under peak ledger ingestion the indexer runs several queries per event (read
+cursor, upsert claim, read claims for webhooks, …). An unbounded pool turns that
+burst into one Postgres connection per in-flight query, which exhausts
+`max_connections` and makes every other client time out. The Postgres adapter is
+therefore bounded and tunable:
+
+| Setting | What it controls | Why it matters |
+|---|---|---|
+| `DB_POOL_MAX` | Hard ceiling on pooled connections per process | Size it as `(max_connections − reserved) / indexer replicas`. If the pool is full, queries queue rather than opening more connections. |
+| `DB_POOL_MIN` | Connections kept warm | Avoids paying TCP + auth + TLS on the first queries of an idle period. `0` is fine for spiky, low-traffic deployments. |
+| `DB_POOL_IDLE_TIMEOUT_MS` | Idle reaping | Returns connections to the server under low load. |
+| `DB_POOL_CONNECTION_TIMEOUT_MS` | Acquire timeout | Turns exhaustion into a fast, logged error instead of an ingest loop that hangs forever. |
+| `DB_POOL_MAX_USES` | Connection rotation | Spreads load across replicas / a pooler and bounds per-connection memory growth. |
+| `DB_POOL_PREPARED_STATEMENTS` | Named prepared statements | Each parameterised statement is parsed and planned once per connection instead of once per execution. Set `false` when the indexer connects through PgBouncer in transaction mode, which cannot reuse session-level prepared statements. |
+
+Prepared statements are named deterministically from the statement text (a
+SHA-1 of the bound SQL), so every connection and every process agrees on the
+name. DDL batches (`migrate()`) deliberately use the unnamed simple-query
+protocol, which is what allows a multi-statement `CREATE TABLE …; CREATE INDEX
+…;` batch. An idle client that the server drops (restart, failover) is logged
+and replaced on the next acquisition rather than crashing the indexer.
+
+Pool saturation is observable from the database side with
+`SELECT state, count(*) FROM pg_stat_activity WHERE datname = current_database() GROUP BY state;`
+and per-connection from `pg_stat_activity.backend_start` (high `maxUses` churn
+shows up as short-lived backends).
 
 ---
 
@@ -421,6 +483,145 @@ Three consequences pin down what the indexer may claim:
 
 ---
 
+## Local Development Guide
+
+This section walks through setting up and running the indexer on your local machine — covering environment variables, schema migrations, the start command, and running tests.
+
+### Prerequisites
+
+- **Node.js** 20 or later
+- **npm** (bundled with Node.js)
+- A deployed `ProofRegistry` contract ID (from `scripts/deploy.sh`), or use a testnet contract for local work
+- **PostgreSQL** only if you set `DB_DRIVER=postgres`; SQLite (the default) has no external dependency
+
+### 1. Install dependencies
+
+```bash
+cd services/indexer
+npm install
+```
+
+### 2. Configure environment variables
+
+Copy the example below into a `.env` file inside `services/indexer/`:
+
+```bash
+# ── Database ──────────────────────────────────────────────────────────────────
+# Use sqlite (default) for local dev; set postgres for a live Postgres instance.
+DB_DRIVER=sqlite
+SQLITE_PATH=./data/indexer.db
+
+# If DB_DRIVER=postgres, set this instead:
+# DATABASE_URL=postgres://indexer:indexer@localhost:5432/indexer
+
+# ── Stellar network ───────────────────────────────────────────────────────────
+# Options: testnet | mainnet | futurenet
+STELLAR_NETWORK=testnet
+
+# Optional overrides — omit to use the preset URLs for STELLAR_NETWORK.
+# RPC_URL=https://soroban-testnet.stellar.org
+# HORIZON_URL=https://horizon-testnet.stellar.org
+# NETWORK_PASSPHRASE=Test SDF Network ; September 2015
+
+# ── Required ─────────────────────────────────────────────────────────────────
+# Deployed ProofRegistry contract address (56-char Soroban contract ID starting with C).
+PROOF_REGISTRY_CONTRACT_ID=
+
+# ── Polling ───────────────────────────────────────────────────────────────────
+POLL_INTERVAL_SECONDS=6
+# Ledger sequence to begin indexing from. 0 = latest.
+START_LEDGER=0
+
+# ── HTTP server ───────────────────────────────────────────────────────────────
+PORT=3001
+
+# ── CORS (dev default: http://localhost:3000) ─────────────────────────────────
+# CORS_ORIGIN=http://localhost:3000
+
+# ── Optional security ─────────────────────────────────────────────────────────
+# API_KEY=                        # gates webhook subscription management
+# WEBHOOK_SIGNING_SECRET=         # min 32 chars; signs outbound webhook payloads
+```
+
+The only **required** variable is `PROOF_REGISTRY_CONTRACT_ID`. All others have safe defaults for local development.
+
+### 3. Run database migrations
+
+Migrations run **automatically on startup** — no separate migration command is needed. When the indexer starts (via `npm start` or `npm run dev`), `createDb()` executes all `CREATE TABLE IF NOT EXISTS` and index DDL statements for the configured backend. The schema is fully idempotent, so restarting the indexer against an existing database is safe.
+
+If you want to verify the schema without starting the HTTP server and event loop, build and inspect the SQLite file directly:
+
+```bash
+npm run build
+node -e "require('./dist/db.js').createDb(require('./dist/config.js').loadConfig()).then(() => { console.log('Schema applied.'); process.exit(0); })"
+```
+
+### 4. Build TypeScript
+
+```bash
+npm run build
+```
+
+This compiles `src/` to `dist/` via `tsc`. The `start` script requires a prior build.
+
+### 5. Start the indexer
+
+```bash
+npm start
+```
+
+Or, to build and start in one step:
+
+```bash
+npm run dev
+```
+
+The HTTP API is available at `http://localhost:3001` (or `PORT` if overridden). Check `GET /health` to confirm the indexer is running and inspect the last processed ledger.
+
+### 6. Run local polling (watching events)
+
+With `PROOF_REGISTRY_CONTRACT_ID` set and a reachable Soroban RPC endpoint, `npm start` begins polling automatically. Adjust the cadence with `POLL_INTERVAL_SECONDS` (default `6`). To start from a specific ledger instead of the saved cursor:
+
+```bash
+START_LEDGER=12345678 npm start
+```
+
+To index against both networks locally (e.g. a local `stellar-quickstart` node), set `STELLAR_NETWORK=standalone` and override `RPC_URL` and `HORIZON_URL` to point at your local instance.
+
+### 7. Run tests
+
+```bash
+# SQLite only (no external dependencies):
+npm test
+
+# SQLite + Postgres (requires a running Postgres instance):
+TEST_POSTGRES_URL=postgres://user:pass@localhost:5432/testdb npm test
+```
+
+The test suite (`jest`, configured in `jest.config.js`) covers the HTTP API, ingester, CORS, rate limiting, database schema (both backends), webhooks, and on-chain integrity checks. See [Database Backend Selection & Tradeoffs](#database-backend-selection--tradeoffs) for details on the two-backend matrix.
+
+### 8. Lint and type-check
+
+```bash
+# Full check: env-sync validation + lint + tests
+npm run check
+
+# Check only that .env.example stays in sync with config.ts
+npm run check-env
+```
+
+### Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `Missing required env var: PROOF_REGISTRY_CONTRACT_ID` | The variable is unset | Add it to your `.env` file |
+| `DB_DRIVER must be "sqlite" or "postgres"` | Typo in `DB_DRIVER` | Use exactly `sqlite` or `postgres` |
+| `Mixed-network configuration detected` | `RPC_URL` or `NETWORK_PASSPHRASE` belongs to a different network than `STELLAR_NETWORK` | Remove conflicting overrides or update `STELLAR_NETWORK` |
+| `WEBHOOK_SIGNING_SECRET must contain at least 32 characters` | Secret is too short | Use a random 32+ character string |
+| Postgres tests skipped | `TEST_POSTGRES_URL` is unset | Set it to a live Postgres connection string |
+
+---
+
 ## Development & Testing
 
 ```bash
@@ -442,7 +643,34 @@ npm run lint
 
 # Start the indexer
 npm start
+
+# Query-latency regression gate (needs a reachable Postgres + pgbench)
+npm run build
+DATABASE_URL=postgres://indexer:indexer@localhost:5432/indexer npm run bench:pgbench
+
+# Only validate the gate's comparison logic (no database needed)
+npm run bench:pgbench:self-test
 ```
+
+### Query latency regression benchmark
+
+`perf/pgbench/queries.sql` runs the indexer's four hottest statements — the
+per-wallet read, the keyset `/recent` page, the `/stats` aggregate, and the
+claim upsert — against the schema the migrations create, seeded with a
+deterministic 50k-row dataset. `scripts/pgbench-latency.mjs` builds the schema
+through `dist/db.js`, seeds it, runs `pgbench`, and compares the mean
+transaction latency with `perf/pgbench/baseline.json`. The CI job
+`Indexer pgbench latency regression (Postgres)` runs the same gate; a run fails
+only when latency exceeds `max(baseline × 2.5, 20 ms)`, so CI jitter on a fast
+query does not break the build. Re-record the baseline deliberately (in the PR
+that changes the query) with:
+
+```bash
+DATABASE_URL=postgres://… npm run bench:pgbench -- --write-baseline
+```
+
+See [perf/pgbench/README.md](perf/pgbench/README.md) for how the workload is built
+and what the numbers mean.
 
 ### Test suites
 
@@ -451,6 +679,7 @@ npm start
 | Ingester (finality/reorg) | `src/ingester.test.ts` | Finality lag, reorg rollback, reconcile |
 | API endpoints | `src/api.test.ts` | HTTP contract for every endpoint |
 | Database adapter | `src/db.test.ts` | SQLite + Postgres schema and query correctness |
+| **Database conformance** | `src/db-conformance.test.ts` | Conformance suite for SQLite and PostgreSQL: schema creation, event ingestion, query paths, rollback behavior, and index/cursor checks (#1003) |
 | **Parsing & persistence** | `tests/indexer.test.ts` | Event XDR parsing, upsertClaim idempotency, revocation, cursor durability |
 
 The `tests/indexer.test.ts` suite (added for [#820](https://github.com/ToluLabs/StellarCred/issues/820))

@@ -3,7 +3,7 @@ use proptest::prelude::*;
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Events as _, Ledger as _},
-    token, vec, Address, Env, IntoVal,
+    token, vec, Address, Env, IntoVal, InvokeError,
 };
 use test_support::{Contracts, GatedPoolClient, FUNDS, KYC};
 
@@ -29,6 +29,46 @@ fn deploy_with_gate(env: &Env, required_type: &str, min_threshold: Option<u64>) 
 
 fn deploy(env: &Env) -> Pool {
     deploy_with_gate(env, "kyc", None)
+}
+
+/// Extracts the contract error code from a generated `try_*` client result,
+/// panicking if the call succeeded or failed without a contract error code.
+fn expect_err_code<T: core::fmt::Debug, E: core::fmt::Debug>(
+    res: Result<Result<T, E>, Result<soroban_sdk::Error, InvokeError>>,
+) -> u32 {
+    match res {
+        Err(Ok(e)) => match InvokeError::from(e) {
+            InvokeError::Contract(code) => code,
+            other => panic!("expected a contract error, got {other:?}"),
+        },
+        Err(Err(e)) => match e {
+            InvokeError::Contract(code) => code,
+            other => panic!("expected a contract error, got {other:?}"),
+        },
+        Ok(Ok(v)) => panic!("expected an error, got Ok({v:?})"),
+        Ok(Err(e)) => panic!("expected an error, got conversion error {e:?}"),
+    }
+}
+
+#[test]
+fn deposit_rejects_zero_and_negative_amounts() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let user = Address::generate(&env);
+
+    // A valid KYC credential isolates the amount check from the gate check.
+    h.c.submit(&env, &user, &h.issuer, &KYC, 1_000_000);
+
+    for amount in [0i128, -1i128] {
+        let res = h.pool.try_deposit(&user, &amount);
+        assert_eq!(
+            expect_err_code(res),
+            Error::InvalidAmount as u32,
+            "deposit amount {amount} must be rejected with InvalidAmount"
+        );
+    }
+    assert_eq!(h.pool.get_balance(&user), 0);
 }
 
 #[test]
@@ -70,7 +110,9 @@ fn gate_config_is_stored_and_threshold_gated_deposit_is_enforced() {
 
     let strict_h = deploy_with_gate(&env, "funds", Some(250_000));
     let strict_user = Address::generate(&env);
-    strict_h.c.submit(&env, &strict_user, &strict_h.issuer, &FUNDS, 9999);
+    strict_h
+        .c
+        .submit(&env, &strict_user, &strict_h.issuer, &FUNDS, 9999);
     let res = strict_h.pool.try_deposit(&strict_user, &100);
     assert!(res.is_err());
     assert_eq!(strict_h.pool.get_balance(&strict_user), 0);
@@ -144,7 +186,8 @@ fn withdraw_remains_available_after_kyc_is_revoked() {
 
     h.c.submit(&env, &user, &h.issuer, &KYC, 1_000_000);
     h.pool.deposit(&user, &100);
-    h.c.registry.revoke(&h.issuer, &user, &symbol_short!("kyc"), &None);
+    h.c.registry
+        .revoke(&h.issuer, &user, &symbol_short!("kyc"), &None);
     assert!(!h.c.verify(&env, &user, &KYC));
 
     h.pool.withdraw(&user, &100);
@@ -420,4 +463,23 @@ fn test_real_token_withdraw_fails_when_pool_has_insufficient_tokens() {
     th.pool.withdraw(&user, &100);
 }
 
+#[test]
+fn deposit_that_would_overflow_balance_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let user = Address::generate(&env);
+    h.c.submit(&env, &user, &h.issuer, &KYC, 1_000_000);
 
+    h.pool.deposit(&user, &i128::MAX);
+    // One more unit would overflow i128: a declared InvalidAmount error, not a
+    // panic, and the balance is untouched.
+    let r = h.pool.try_deposit(&user, &1);
+    assert_eq!(
+        r,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::InvalidAmount as u32
+        )))
+    );
+    assert_eq!(h.pool.get_balance(&user), i128::MAX);
+}

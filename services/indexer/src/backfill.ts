@@ -33,6 +33,7 @@ import {
   type HorizonContractEvent,
   type HorizonEventsPage,
 } from "./ingester";
+import { injectTraceHeaders, logger } from "./logging";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -43,10 +44,15 @@ export interface BackfillOptions {
   to: LedgerBound;
   batchSize: number;
   resume: boolean;
+  force: boolean;
   checkpointPath: string;
 }
 
 export interface BackfillCheckpoint {
+  /** Network identity (e.g. testnet, mainnet, or passphrase). */
+  network: string;
+  /** Contract ID being backfilled. */
+  contractId: string;
   /** Inclusive lower bound of the run. 0 means "earliest Horizon retains". */
   from: number;
   /** Inclusive upper bound of the run (already capped at the finality ceiling). */
@@ -74,6 +80,87 @@ export interface BackfillDeps {
   fetchImpl?: typeof fetch;
   log?: (msg: string) => void;
   sleep?: (ms: number) => Promise<void>;
+  /** Injectable clock (ms) for deterministic adaptive-batch tests. */
+  now?: () => number;
+}
+
+export interface AdaptiveBatchConfig {
+  minSize?: number;
+  maxSize?: number;
+  /** Latency at or below this is fast enough to grow the batch. */
+  targetLatencyMs?: number;
+  /** Latency at or above this forces the batch to shrink. */
+  slowLatencyMs?: number;
+  /** At or above this events-per-ledger density is considered dense. */
+  denseEventsPerLedger?: number;
+  /** Below this density a fast, non-dense page can grow the batch. */
+  sparseEventsPerLedger?: number;
+  growFactor?: number;
+  shrinkFactor?: number;
+}
+
+export interface BatchSample {
+  latencyMs: number;
+  eventCount: number;
+  /** Inclusive ledger span covered by the page, or 0 for an empty page. */
+  ledgerSpan: number;
+}
+
+/**
+ * Adaptive batch sizing for historical backfills. It grows the page limit on
+ * fast, sparse pages and shrinks it on slow RPC responses or dense ledgers so
+ * one request cannot overwhelm Horizon.
+ */
+export class AdaptiveBatchSizer {
+  private size: number;
+  private readonly minSize: number;
+  private readonly maxSize: number;
+  private readonly targetLatencyMs: number;
+  private readonly slowLatencyMs: number;
+  private readonly denseEventsPerLedger: number;
+  private readonly sparseEventsPerLedger: number;
+  private readonly growFactor: number;
+  private readonly shrinkFactor: number;
+
+  constructor(initialSize: number, config: AdaptiveBatchConfig = {}) {
+    this.minSize = Math.max(1, Math.floor(config.minSize ?? 1));
+    this.maxSize = Math.max(this.minSize, Math.floor(config.maxSize ?? MAX_HORIZON_LIMIT));
+    this.targetLatencyMs = config.targetLatencyMs ?? 1_000;
+    this.slowLatencyMs = Math.max(this.targetLatencyMs, config.slowLatencyMs ?? 2_000);
+    this.denseEventsPerLedger = config.denseEventsPerLedger ?? 1;
+    this.sparseEventsPerLedger = config.sparseEventsPerLedger ?? 0.1;
+    this.growFactor = config.growFactor ?? 1.5;
+    this.shrinkFactor = config.shrinkFactor ?? 0.5;
+    this.size = this.clamp(initialSize);
+  }
+
+  public get current(): number {
+    return this.size;
+  }
+
+  /** Observe one page and update the next request's limit. */
+  public record(sample: BatchSample): number {
+    const span = Math.max(0, sample.ledgerSpan);
+    const density = span > 0 ? sample.eventCount / span : 0;
+
+    if (
+      sample.latencyMs >= this.slowLatencyMs ||
+      density >= this.denseEventsPerLedger
+    ) {
+      this.size = this.clamp(Math.floor(this.size * this.shrinkFactor));
+    } else if (
+      sample.latencyMs <= this.targetLatencyMs &&
+      density < this.sparseEventsPerLedger
+    ) {
+      this.size = this.clamp(Math.ceil(this.size * this.growFactor));
+    }
+    return this.size;
+  }
+
+  private clamp(value: number): number {
+    if (!Number.isFinite(value)) return this.minSize;
+    return Math.min(this.maxSize, Math.max(this.minSize, Math.floor(value)));
+  }
 }
 
 const DEFAULT_CHECKPOINT = ".backfill-checkpoint.json";
@@ -99,6 +186,7 @@ export const parseBackfillArgs = (argv: string[]): BackfillOptions => {
     to: "head",
     batchSize: MAX_HORIZON_LIMIT,
     resume: false,
+    force: false,
     checkpointPath: process.env.BACKFILL_CHECKPOINT ?? DEFAULT_CHECKPOINT,
   };
 
@@ -126,6 +214,9 @@ export const parseBackfillArgs = (argv: string[]): BackfillOptions => {
       }
       case "--resume":
         opts.resume = true;
+        break;
+      case "--force":
+        opts.force = true;
         break;
       case "--checkpoint":
         opts.checkpointPath = next();
@@ -176,15 +267,21 @@ export const runBackfill = async (
   deps: BackfillDeps = {}
 ): Promise<BackfillResult> => {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const log = deps.log ?? ((m: string) => console.log(m));
+  const log =
+    deps.log ??
+    ((m: string) => logger.info("backfill_progress", { detail: m }));
   const sleep = deps.sleep ?? defaultSleep;
+  const now = deps.now ?? (() => Date.now());
+  const sizer = new AdaptiveBatchSizer(opts.batchSize);
 
   const getJson = async (url: URL): Promise<unknown> => {
     let lastErr: unknown;
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       let res: Response;
       try {
-        res = await fetchImpl(url.toString());
+        res = await fetchImpl(url.toString(), {
+          headers: injectTraceHeaders(),
+        });
       } catch (err) {
         // Network-level failure: retryable.
         lastErr = err;
@@ -214,12 +311,28 @@ export const runBackfill = async (
   };
 
   // 1. Resolve the range, or load it from the checkpoint.
+  const currentNetwork =
+    (config as { stellarNetwork?: string }).stellarNetwork ??
+    (config as { networkPassphrase?: string }).networkPassphrase ??
+    "unknown";
+  const currentContract = config.proofRegistryContractId;
+
   let cp: BackfillCheckpoint;
   const existing = readCheckpoint(opts.checkpointPath);
 
   if (opts.resume) {
     if (!existing) {
       throw new Error(`--resume given but no checkpoint found at ${opts.checkpointPath}`);
+    }
+    if (existing.network && existing.network !== currentNetwork) {
+      throw new Error(
+        `Cannot resume backfill across different networks: checkpoint was created for network "${existing.network}", but current config is "${currentNetwork}".`
+      );
+    }
+    if (existing.contractId && existing.contractId !== currentContract) {
+      throw new Error(
+        `Cannot resume backfill across different contracts: checkpoint was created for contract "${existing.contractId}", but current config is "${currentContract}".`
+      );
     }
     if (existing.done) {
       log(`[backfill] Checkpoint at ${opts.checkpointPath} is already complete (ledgers ${existing.from}..${existing.to}).`);
@@ -228,11 +341,18 @@ export const runBackfill = async (
     cp = existing;
     log(`[backfill] Resuming ${cp.from}..${cp.to} after ledger ${cp.lastLedger} (${cp.processed} events so far)`);
   } else {
-    if (existing && !existing.done) {
-      throw new Error(
-        `An unfinished backfill checkpoint exists at ${opts.checkpointPath}. ` +
-          `Run with --resume, or delete the file to start a new range.`
-      );
+    if (existing && !opts.force) {
+      if (!existing.done) {
+        throw new Error(
+          `An unfinished backfill checkpoint exists at ${opts.checkpointPath}. ` +
+            `Run with --resume to continue, or pass --force to replace/rewind the existing projection.`
+        );
+      } else {
+        throw new Error(
+          `A completed backfill checkpoint already exists at ${opts.checkpointPath} (ledgers ${existing.from}..${existing.to}). ` +
+            `Pass --force to overwrite or rewind the existing projection.`
+        );
+      }
     }
     const ceiling = (await getHead()) - config.finalityLag;
     const from: number =
@@ -241,7 +361,16 @@ export const runBackfill = async (
     if (to < from) {
       throw new Error(`Nothing to backfill: range ${from}..${to} is empty after capping at the finality ceiling ${ceiling}`);
     }
-    cp = { from, to, lastLedger: from > 0 ? from - 1 : 0, processed: 0, done: false, updatedAt: new Date().toISOString() };
+    cp = {
+      network: currentNetwork,
+      contractId: currentContract,
+      from,
+      to,
+      lastLedger: from > 0 ? from - 1 : 0,
+      processed: 0,
+      done: false,
+      updatedAt: new Date().toISOString(),
+    };
     writeCheckpoint(opts.checkpointPath, cp);
     log(`[backfill] Starting ledgers ${from > 0 ? from : "earliest"}..${to}, batch size ${opts.batchSize}`);
   }
@@ -253,17 +382,20 @@ export const runBackfill = async (
   while (!cp.done) {
     const url = new URL(`/contracts/${config.proofRegistryContractId}/events`, config.horizonUrl);
     url.searchParams.set("order", "asc");
-    url.searchParams.set("limit", String(opts.batchSize));
+    const limit = sizer.current;
+    url.searchParams.set("limit", String(limit));
     // Same cursor convention as the live ingester for the first page; later
     // pages continue from the last record's paging token.
     const cursor = cp.cursor ?? (cp.from > 1 ? String((cp.from - 1) * 100_000) : undefined);
     if (cursor !== undefined) url.searchParams.set("cursor", cursor);
 
+    const requestStartedAt = now();
     const page = (await getJson(url)) as HorizonEventsPage | undefined;
+    const latencyMs = Math.max(0, now() - requestStartedAt);
     const records = page?._embedded?.records ?? [];
 
     let batchProcessed = 0;
-    let reachedEnd = records.length < opts.batchSize;
+    let reachedEnd = records.length < limit;
 
     for (const ev of records) {
       const ledger = ledgerOf(ev);
@@ -303,9 +435,22 @@ export const runBackfill = async (
     cp.updatedAt = new Date().toISOString();
     writeCheckpoint(opts.checkpointPath, cp);
 
+    const ledgers = records
+      .map((ev) => ledgerOf(ev))
+      .filter((ledger) => ledger >= cp.from && ledger <= cp.to);
+    const ledgerSpan = ledgers.length
+      ? Math.max(...ledgers) - Math.min(...ledgers) + 1
+      : 0;
+    const nextLimit = sizer.record({
+      latencyMs,
+      eventCount: records.length,
+      ledgerSpan,
+    });
+
     const pct = Math.min(100, Math.max(0, ((cp.lastLedger - cp.from + 1) / span) * 100));
     log(
-      `[backfill] batch ${batches}: ${batchProcessed} events, through ledger ${cp.lastLedger}/${cp.to} ` +
+      `[backfill] batch ${batches} (limit ${limit}, next ${nextLimit}, ${latencyMs}ms): ` +
+        `${batchProcessed} events, through ledger ${cp.lastLedger}/${cp.to} ` +
         `(${pct.toFixed(1)}%, ${cp.processed} total)`
     );
   }

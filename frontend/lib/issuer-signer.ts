@@ -11,13 +11,10 @@ import {
 } from "@stellarcred/issuer";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { env } from "./env";
-import {
-  auditLogAppend,
-  auditLogBootstrap,
-  auditLogFilePath,
-  auditLogPersist,
-} from "./audit-log";
+import { auditLogAppend, auditLogBootstrap, auditLogFilePath, auditLogPersist } from "./audit-log";
 import { logger, stripSensitiveFields } from "./logger";
+import { resolveSigningKey } from "./secrets-vault";
+import { demoIssuerPrivateKeyHex } from "./issuer-service";
 
 export interface SignParams {
   type: CredentialType;
@@ -37,9 +34,7 @@ export class IssuerSigner {
     const key =
       privateKeyHex ||
       env.ISSUER_PRIVATE_KEY ||
-      Buffer.from(
-        sha256(new TextEncoder().encode("stellarcred-demo-issuer")),
-      ).toString("hex");
+      Buffer.from(sha256(new TextEncoder().encode("stellarcred-demo-issuer"))).toString("hex");
 
     if (!privateKeyHex && !env.ISSUER_PRIVATE_KEY) {
       logger.warn(
@@ -47,8 +42,7 @@ export class IssuerSigner {
         "USING PUBLIC DEMO ISSUER KEY — not for production. Set ISSUER_PRIVATE_KEY to use a real issuer key.",
       );
     }
-
-    this.client = new IssuerClient({ privateKey: key });
+    this.client = new IssuerClient({ privateKey: privateKeyHex });
   }
 
   publicKey(): { x: number[]; y: number[] } {
@@ -131,9 +125,19 @@ export class IssuerSigner {
 }
 
 let defaultSigner: IssuerSigner | null = null;
-export function getIssuerSigner(): IssuerSigner {
-  if (!defaultSigner) {
-    defaultSigner = new IssuerSigner();
+let defaultSignerKey: string | null = null;
+
+/**
+ * Returns the shared signer built from the issuer signing key resolved
+ * through the secrets provider abstraction (Vault KV in production, env
+ * fallback in local development and CI), never from a direct env read.
+ */
+export async function getIssuerSigner(): Promise<IssuerSigner> {
+  const resolved = await resolveSigningKey();
+  const key = resolved ?? demoIssuerPrivateKeyHex();
+  if (!defaultSigner || defaultSignerKey !== key) {
+    defaultSigner = new IssuerSigner(key);
+    defaultSignerKey = key;
   }
   return defaultSigner;
 }

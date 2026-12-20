@@ -16,7 +16,7 @@
  */
 
 import type { SqlDialect, SqlParam } from "./db-dialect";
-import { buildSchema } from "./db-schema";
+import { buildSchema, CURRENT_SCHEMA_VERSION } from "./db-schema";
 import {
   toClaimRow,
   toCount,
@@ -28,6 +28,11 @@ import {
   type CredentialEvent,
   type CredentialHistory,
   type Db,
+  type DeadLetterEventInput,
+  type DeadLetterEventRow,
+  type DeadLetterQueryOptions,
+  type DeadLetterStatus,
+  type SchemaCompatibility,
   type IssuerAnalytics,
   type RecentCursor,
   type StatsRow,
@@ -84,6 +89,26 @@ function toWebhookDelivery(row: Record<string, unknown>): WebhookDelivery {
   };
 }
 
+function toDeadLetterEvent(row: Record<string, unknown>): DeadLetterEventRow {
+  return {
+    id: Number(row["id"]),
+    event_key: String(row["event_key"]),
+    contract_id: String(row["contract_id"]),
+    ledger_sequence: Number(row["ledger_sequence"]),
+    tx_hash: String(row["tx_hash"]),
+    raw_payload: String(row["raw_payload"]),
+    error_code: String(row["error_code"]),
+    error_message: String(row["error_message"]),
+    attempts: Number(row["attempts"]),
+    max_attempts: Number(row["max_attempts"]),
+    status: String(row["status"]) as DeadLetterStatus,
+    next_retry_at: Number(row["next_retry_at"]),
+    created_at: String(row["created_at"]),
+    updated_at: String(row["updated_at"]),
+    resolved_at: row["resolved_at"] == null ? null : String(row["resolved_at"]),
+  };
+}
+
 export function createSharedDb(dialect: SqlDialect): Db {
   const schema = buildSchema(dialect);
 
@@ -110,7 +135,40 @@ export function createSharedDb(dialect: SqlDialect): Db {
     );
 
   return {
+    async getSchemaVersion(): Promise<number> {
+      try {
+        const row = await dialect.get<{ version: SqlParam }>(
+          "SELECT version FROM schema_version WHERE id = 1",
+        );
+        if (!row) return 0;
+        return Number(row.version);
+      } catch {
+        return 0;
+      }
+    },
+
+    async checkCompatibility(): Promise<SchemaCompatibility> {
+      const currentVersion = await this.getSchemaVersion();
+      if (currentVersion > CURRENT_SCHEMA_VERSION) {
+        return {
+          compatible: false,
+          currentVersion,
+          expectedVersion: CURRENT_SCHEMA_VERSION,
+          message: `Database schema version ${currentVersion} is newer than supported indexer version ${CURRENT_SCHEMA_VERSION}. Migration or startup refused to preserve last known good data.`,
+        };
+      }
+      return {
+        compatible: true,
+        currentVersion: currentVersion === 0 ? CURRENT_SCHEMA_VERSION : currentVersion,
+        expectedVersion: CURRENT_SCHEMA_VERSION,
+      };
+    },
+
     async migrate() {
+      const compat = await this.checkCompatibility();
+      if (!compat.compatible) {
+        throw new Error(compat.message ?? "Incompatible database schema version");
+      }
       // Order matters: tables first, then the legacy `claims.id` upgrade, then
       // the indexes (which reference `claims.id`).
       await dialect.exec(schema.tables);
@@ -146,7 +204,8 @@ export function createSharedDb(dialect: SqlDialect): Db {
            ledger_sequence = ${ex}.ledger_sequence,
            threshold       = ${ex}.threshold,
            revoked         = ${ex}.revoked,
-           reason_code     = ${ex}.reason_code`,
+           reason_code     = ${ex}.reason_code
+         WHERE ${ex}.ledger_sequence > claims.ledger_sequence`,
         [
           row.wallet,
           row.credential_type,
@@ -589,6 +648,123 @@ export function createSharedDb(dialect: SqlDialect): Db {
         [subscriptionId, limit],
       );
       return rows.map(toWebhookDelivery);
+    },
+
+    async enqueueDeadLetterEvent(input: DeadLetterEventInput): Promise<number> {
+      const maxAttempts = input.max_attempts ?? 5;
+      const initialStatus: DeadLetterStatus = maxAttempts <= 1 ? "exhausted" : "pending";
+      const ex = dialect.excludedRef;
+      await dialect.run(
+        `INSERT INTO dead_letter_events
+           (event_key, contract_id, ledger_sequence, tx_hash, raw_payload,
+            error_code, error_message, attempts, max_attempts, status, next_retry_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+         ON CONFLICT (event_key) DO UPDATE SET
+           raw_payload   = ${ex}.raw_payload,
+           error_code    = ${ex}.error_code,
+           error_message = ${ex}.error_message,
+           attempts      = dead_letter_events.attempts + 1,
+           next_retry_at = ${ex}.next_retry_at,
+           status        = CASE
+             WHEN dead_letter_events.attempts + 1 >= dead_letter_events.max_attempts THEN 'exhausted'
+             ELSE 'pending'
+           END,
+           updated_at    = ${dialect.nowExpr}`,
+        [
+          input.event_key,
+          input.contract_id,
+          input.ledger_sequence,
+          input.tx_hash,
+          input.raw_payload,
+          input.error_code,
+          input.error_message,
+          maxAttempts,
+          initialStatus,
+          input.next_retry_at,
+        ],
+      );
+      const row = await dialect.get<{ id: SqlParam }>(
+        "SELECT id FROM dead_letter_events WHERE event_key = ?",
+        [input.event_key],
+      );
+      if (!row) throw new Error("Dead-letter event insert did not persist");
+      return toCount(row.id);
+    },
+
+    async listDeadLetterEvents(opts: DeadLetterQueryOptions = {}): Promise<DeadLetterEventRow[]> {
+      const conditions: string[] = [];
+      const params: SqlParam[] = [];
+      if (opts.status !== undefined) {
+        conditions.push("status = ?");
+        params.push(opts.status);
+      }
+      if (opts.dueBefore !== undefined) {
+        conditions.push("next_retry_at <= ?");
+        params.push(opts.dueBefore);
+      }
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const limit = opts.limit ?? 100;
+      params.push(limit);
+      const rows = await dialect.all<Record<string, unknown>>(
+        `SELECT * FROM dead_letter_events
+         ${whereClause}
+         ORDER BY id ASC
+         LIMIT ?`,
+        params,
+      );
+      return rows.map(toDeadLetterEvent);
+    },
+
+    async getDeadLetterEvent(id: number): Promise<DeadLetterEventRow | undefined> {
+      const row = await dialect.get<Record<string, unknown>>(
+        "SELECT * FROM dead_letter_events WHERE id = ?",
+        [id],
+      );
+      return row ? toDeadLetterEvent(row) : undefined;
+    },
+
+    async markDeadLetterReplayed(id: number): Promise<void> {
+      await dialect.run(
+        `UPDATE dead_letter_events
+         SET status = 'replayed',
+             resolved_at = ${dialect.nowExpr},
+             updated_at = ${dialect.nowExpr}
+         WHERE id = ?`,
+        [id],
+      );
+    },
+
+    async recordDeadLetterRetryFailure(
+      id: number,
+      errorMessage: string,
+      nextRetryAt: number,
+      exhausted: boolean,
+    ): Promise<void> {
+      await dialect.run(
+        `UPDATE dead_letter_events
+         SET attempts = attempts + 1,
+             error_message = ?,
+             next_retry_at = ?,
+             status = ?,
+             updated_at = ${dialect.nowExpr}
+         WHERE id = ?`,
+        [errorMessage, nextRetryAt, exhausted ? "exhausted" : "pending", id],
+      );
+    },
+
+    async countDeadLetterEvents(status?: DeadLetterStatus): Promise<number> {
+      const row = status
+        ? await dialect.get<{ total: SqlParam }>(
+            `SELECT ${dialect.castCount("COUNT(*)")} AS total
+             FROM dead_letter_events
+             WHERE status = ?`,
+            [status],
+          )
+        : await dialect.get<{ total: SqlParam }>(
+            `SELECT ${dialect.castCount("COUNT(*)")} AS total
+             FROM dead_letter_events`,
+          );
+      return toCount(row?.total);
     },
 
     async close() {

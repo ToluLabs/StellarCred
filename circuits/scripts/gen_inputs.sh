@@ -90,6 +90,15 @@ C=$(commit3 1 5 11)
   echo "commitment = \"$C\""; echo "min_seniority = \"3\""; node "$SCRIPTS"/sign.js "$C"; } \
   > "$ROOT/employment_proof/Prover.toml"
 
+echo "fractional_ownership..."
+# Commitment binds BOTH the tokenized RWA asset_id (1) AND the holder's
+# private holding_balance (5 out of total_supply=100, i.e. 500 bps >= 250 bps).
+C=$(commit3 1 5 11)
+{ echo "holding_balance = \"5\""; echo "salt = \"11\""; echo "commitment = \"$C\""; \
+  echo "asset_id = \"1\""; echo "total_supply = \"100\""; echo "min_share_bps = \"250\""; \
+  node "$SCRIPTS"/sign.js "$C"; } \
+  > "$ROOT/fractional_ownership/Prover.toml"
+
 echo "set_membership..."
 # Allowlist: [840, 276, 566, 356] — ISO 3166-1 numeric codes for US, Germany,
 # Nigeria, Israel (a small sample covering varied regions).

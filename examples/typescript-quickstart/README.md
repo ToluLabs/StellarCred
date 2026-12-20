@@ -30,3 +30,23 @@ SC_CHECK_WALLET=G... npm start
 | `typescript`, `tsx`, `@types/node` | typecheck and run the example |
 
 See [`tsconfig.json`](./tsconfig.json) for the minimal strict configuration.
+
+# TypeScript Quickstart Example
+
+Minimal TypeScript walkthrough showing how to install, configure, and run a `StellarCred` verification check against Stellar Testnet.
+
+## Prerequisites
+
+- Node.js 20+ (or the version specified in `examples/typescript-quickstart/package.json`)
+- `npm` or `pnpm` matching the repository lockfile
+- Network access to Stellar Testnet RPC (if running live queries)
+
+## Setup and Run
+
+From the example directory:
+
+```bash
+cd examples/typescript-quickstart
+cp .env.example .env
+npm install
+npm start

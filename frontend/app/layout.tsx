@@ -5,12 +5,15 @@ import localFont from "next/font/local";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
 import { SiteNav } from "@/components/SiteNav";
+import { BrowserFallbackBanner } from "@/components/BrowserFallbackBanner";
 import { NetworkBanner } from "@/components/NetworkBanner";
+import { WalletReconnectBanner } from "@/components/WalletReconnectBanner";
 import { RpcStatusBanner } from "@/components/RpcStatusBanner";
 import { Footer } from "@/components/Footer";
 import { LocaleMetaTags } from "@/components/LocaleMetaTags";
 import { WalletProvider } from "@/lib/wallet-context";
 import { ToastProvider } from "@/components/Toast";
+import { BrowserCapabilityBanner } from "@/components/BrowserCapabilityBanner";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 import type { Locale } from "@/i18n.config";
 // OnboardingWizard is deferred via next/dynamic(ssr:false) inside this client
@@ -54,7 +57,7 @@ const mono = localFont({
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "StellarCred — Prove anything. Reveal nothing.",
+  title: "StellarCred â€” Prove anything. Reveal nothing.",
   description:
     "Zero-knowledge credentials on Stellar. Prove facts about yourself without the data ever touching the chain.",
 };
@@ -94,11 +97,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>
+        <BrowserCapabilityBanner />
         <NextIntlClientProvider messages={messages} locale={locale}>
           <ToastProvider>
             <WalletProvider>
               <OnboardingOverlays />
               <SiteNav />
+              <BrowserFallbackBanner />
+              <WalletReconnectBanner />
               <NetworkBanner />
               <RpcStatusBanner />
               <main id="main-content" tabIndex={-1} className="container">
