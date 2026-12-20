@@ -18,7 +18,7 @@ stellar keys fund "$SOURCE" --network testnet
 
 echo "Deploying contracts..."
 # Capture the output of deploy.sh
-DEPLOY_OUTPUT=$(./scripts/deploy.sh)
+DEPLOY_OUTPUT=$(bash ./scripts/deploy.sh)
 
 echo "$DEPLOY_OUTPUT"
 

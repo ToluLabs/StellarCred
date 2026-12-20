@@ -35,7 +35,7 @@ stellar keys generate "$SOURCE" --network "$NETWORK" --fund >/dev/null
 
 cd "$ROOT"
 echo "Deploying contracts and registering issuer"
-SOURCE="$SOURCE" NETWORK="$NETWORK" ./scripts/deploy.sh >"$DEPLOY_LOG"
+SOURCE="$SOURCE" NETWORK="$NETWORK" bash ./scripts/deploy.sh >"$DEPLOY_LOG"
 
 # Export only public contract IDs printed by deploy.sh; no secret is parsed.
 for key in ISSUER_ADDRESS ISSUER_REGISTRY_ID CREDENTIAL_VERIFIER_ID PROOF_REGISTRY_ID GATED_POOL_ID; do
@@ -47,7 +47,7 @@ export STELLAR_NETWORK="$NETWORK"
 export STELLAR_RPC_URL="${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}"
 
 echo "Issuing credentials, generating real proofs, and submitting them"
-./scripts/demo.sh >"$TMP/demo.log"
+bash ./scripts/demo.sh >"$TMP/demo.log"
 
 # demo.sh queries is_verified after each submission. Require all three real
 # proof submissions to be reported as verified, rather than only checking exit.

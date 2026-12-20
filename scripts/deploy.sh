@@ -159,7 +159,7 @@ export NEXT_PUBLIC_PROOF_REGISTRY_ID=$PROOF_REGISTRY_ID
 export NEXT_PUBLIC_GATED_POOL_ID=$GATED_POOL_ID
 
 echo "Generating TypeScript bindings..."
-./scripts/gen-bindings.sh
+bash ./scripts/gen-bindings.sh
 
 # Create deployment manifest JSON
 cat > "$MANIFEST_FILE" <<MANIFEST_JSON
@@ -238,7 +238,7 @@ To independently verify the deployed WASM matches this source commit:
   sha256sum out/*.wasm   # compare against hashes in $MANIFEST_FILE
 
 To verify against the live on-chain hashes (requires stellar CLI ≥ v26):
-  ./scripts/verify-wasm.sh --network $NETWORK
+  bash ./scripts/verify-wasm.sh --network $NETWORK
 
 Record this deployment in DEPLOYMENTS.md using the source_commit and
 sha256sums fields from $MANIFEST_FILE.

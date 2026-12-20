@@ -91,7 +91,7 @@ if [ -f "$STATE_FILE" ] && [ "${FORCE_DEPLOY:-0}" != "1" ]; then
 else
   echo "==> Deploying contracts"
   SOURCE="$SOURCE" NETWORK="$NETWORK" STELLAR_RPC_URL="$RPC_URL" \
-    ./scripts/deploy.sh | tee .soroban/deploy.log
+    bash ./scripts/deploy.sh | tee .soroban/deploy.log
 
   DEPLOY_LOG="$(cat .soroban/deploy.log)"
   for key in ISSUER_ADDRESS ISSUER_REGISTRY_ID CREDENTIAL_VERIFIER_ID PROOF_REGISTRY_ID GATED_POOL_ID; do

@@ -8,7 +8,7 @@ COMPOSE="${COMPOSE:-docker compose -f docker-compose.standalone.yml}"
 $COMPOSE ps --status running >/dev/null
 
 if [ ! -f .soroban/local-deployment.env ]; then
-  ./scripts/dev-bootstrap.sh
+  bash ./scripts/dev-bootstrap.sh
 fi
 
 set -a
@@ -34,7 +34,7 @@ fi
 
 TMP="$(mktemp -d)"
 trap 'cleanup; rm -rf "$TMP"' EXIT
-./scripts/demo.sh | tee "$TMP/demo.log"
+bash ./scripts/demo.sh | tee "$TMP/demo.log"
 
 verified="$(grep -c '✅ Yes' "$TMP/demo.log" || true)"
 if [ "$verified" -ne 3 ]; then
