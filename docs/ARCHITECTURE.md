@@ -237,7 +237,7 @@ bb.js, the surrounding work — decoding the witness response, constructing the
 UltraHonk backend, driving `generateProof`, and serializing ~14.5 kB of proof
 bytes — was enough to jank the progress UI mid-proof.
 
-```
+```text
 main thread (UI)                        prover worker
 ────────────────                        ─────────────
 { command: "prove", jobId, request } →  POST /api/witness + hex decode

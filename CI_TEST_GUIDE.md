@@ -34,7 +34,7 @@ cargo test --locked
 - Validates capability isolation
 
 **Expected Output:**
-```
+```text
 running 12 tests for admin rotation + existing tests...
 
 test admin_can_transfer_to_new_admin ... ok
@@ -59,7 +59,7 @@ cargo build --release --target wasm32v1-none --locked
 - Uses --release for optimized artifacts
 
 **Expected Output:**
-```
+```text
 Compiling stellar_cred_issuer_registry ...
 Compiling stellar_cred_credential_verifier ...
     Finished release [optimized] target(s) in Xs
@@ -77,7 +77,7 @@ cargo clippy --all-targets -- -D warnings
 - Ensures best practices
 
 **Expected Output:**
-```
+```text
 Checking stellar_cred_issuer_registry ...
 Checking stellar_cred_credential_verifier ...
     Finished check [unoptimized + debuginfo] target(s) in Xs
@@ -259,7 +259,7 @@ The implementation will be tested by the existing CI pipeline:
 - Timestamp present: PASS
 
 ### Test Summary
-```
+```text
 test result: ok. 12 passed; 0 failed; 0 ignored; N measured; M filtered out
 ```
 
@@ -410,7 +410,7 @@ Once CI passes:
 ## Monitoring & Validation
 
 ### Monitor Admin Changes
-```
+```text
 Events indexed as:
 Topic: ("iss_reg", "admin_changed") or ("cred_ver", "admin_changed")
 Data: EventAdminChanged { old_admin, new_admin, changed_at }

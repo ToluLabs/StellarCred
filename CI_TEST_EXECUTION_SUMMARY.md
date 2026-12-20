@@ -114,7 +114,7 @@ cargo clippy --all-targets -- -D warnings
 ## Expected Test Results
 
 ### Test Output Example
-```
+```text
 running 400+ tests
 
 test admin_can_transfer_to_new_admin ... ok
@@ -132,14 +132,14 @@ BUILD SUCCESSFUL
 ```
 
 ### Build Output Example
-```
+```text
 Compiling stellar_cred_issuer_registry v0.1.0
 Compiling stellar_cred_credential_verifier v0.1.0
     Finished release [optimized] target(s) in 45s
 ```
 
 ### Clippy Output Example
-```
+```text
 Checking stellar_cred_issuer_registry v0.1.0
 Checking stellar_cred_credential_verifier v0.1.0
     Finished check [unoptimized + debuginfo] target(s) in 20s
@@ -244,7 +244,7 @@ bash RUN_CI_TESTS.sh
 ## Verification Points
 
 ### 1. Compilation Check
-```
+```text
 ✅ No compilation errors
 ✅ No missing imports
 ✅ No type errors
@@ -252,7 +252,7 @@ bash RUN_CI_TESTS.sh
 ```
 
 ### 2. Test Execution Check
-```
+```text
 ✅ Admin rotation tests run
 ✅ Authorization tests pass
 ✅ Capability tests pass
@@ -262,7 +262,7 @@ bash RUN_CI_TESTS.sh
 ```
 
 ### 3. Build Check
-```
+```text
 ✅ WASM target builds
 ✅ Release artifacts generated
 ✅ Artifacts are optimized
@@ -270,7 +270,7 @@ bash RUN_CI_TESTS.sh
 ```
 
 ### 4. Quality Check
-```
+```text
 ✅ No clippy warnings
 ✅ Code follows conventions
 ✅ No unsafe code patterns

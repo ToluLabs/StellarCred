@@ -229,7 +229,7 @@ pub fn set_admin(env: Env, new_admin: Address) {
 
 ### set_admin() Function Flow
 
-```
+```text
 1. Load admin address from DataKey::Admin
    ├─ Panic if not initialized
    └─ Success: admin = Address

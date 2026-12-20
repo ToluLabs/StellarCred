@@ -370,7 +370,7 @@ npm start           # offline demo: create, sign, verify
 
 Expected output:
 
-```
+```text
 signed transaction verifies : true
 signed challenge verifies   : true
 transaction hash            : <64 hex characters>

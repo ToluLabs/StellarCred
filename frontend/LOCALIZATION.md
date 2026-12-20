@@ -147,7 +147,7 @@ pnpm dev
 ```
 
 ### 3. Test language switching
-1. Open http://localhost:3000 in your browser
+1. Open <http://localhost:3000> in your browser
 2. Click the language switcher in the top-right corner
 3. Verify your new locale appears in the dropdown
 4. Select it and verify:
@@ -206,7 +206,7 @@ The translation system uses **dynamic imports** to code-split locale files. Each
 ## Architecture Overview
 
 ### File Structure
-```
+```text
 frontend/
 ├── i18n.config.ts              # Locale definitions and imports
 ├── i18n/

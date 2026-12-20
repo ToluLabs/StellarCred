@@ -179,7 +179,7 @@ functional** after a successor version is available.
 
 Every versioned artifact follows a three-phase lifecycle:
 
-```
+```text
 Active → Deprecated → Removed
 ```
 
@@ -342,7 +342,7 @@ stellar contract invoke --id "$PROOF_REGISTRY_ID" -- last_migration_timestamp
 
 ### Version encoding
 
-```
+```text
 CONTRACT_VERSION = (major × 1_000_000) + (minor × 1_000) + patch
 ```
 

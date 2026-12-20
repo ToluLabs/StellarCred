@@ -96,7 +96,7 @@ bytes. A ceiling is the measured worst case plus 25%, so a regression fails the
 suite well before it reaches a network limit. A failure names the metric, the
 value and the percentage over:
 
-```
+```text
 proof_registry::submit_proofs exceeded its documented resource ceiling:
   instructions: 324722579 > ceiling 200000000 (+62.4%)
 ```

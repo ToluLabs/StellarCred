@@ -168,7 +168,7 @@ about what the signature does and does not claim.
 
 ### 3.1 The pipeline
 
-```
+```text
   attribute (your verified data)
         │
         ▼
@@ -327,12 +327,12 @@ stellar contract invoke \
 The type `Symbol` must match, character for character, what a holder passes as
 `credential_type` to `ProofRegistry.submit_proof`. The canonical set is:
 
-```
+```text
 kyc  age  income  jurisdiction  funds  accreditation  employment
 ```
 
 The contract does **not** validate the string. A typo — `Kyc`, `KYC`,
-`income ` — registers you for a type that nothing will ever match, and the
+`income␣` — registers you for a type that nothing will ever match, and the
 failure surfaces much later as a confusing `IssuerNotTrusted` at proof
 submission. Verify after registering (§4.4).
 

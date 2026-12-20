@@ -53,7 +53,7 @@ pnpm docs:api
 
 The generated HTML documentation is written to:
 
-```
+```text
 docs/api/
 ```
 
@@ -1227,7 +1227,7 @@ read, because the chain is what makes the answer trustworthy. Its value is that
 a disagreement between the two is logged, which tells you your indexer has
 drifted before your users are affected by it:
 
-```
+```text
 [StellarCred] Indexer disagreed with the chain for claim "kyc": indexer said
 true, ProofRegistry said false. The chain result was used. …
 ```
@@ -1578,7 +1578,7 @@ This checks signatures only — it does not read on-chain claims; use `hasClaim`
 
 The SDK follows [Semantic Versioning](https://semver.org/). Releases are fully automated through `.github/workflows/release.yml`.
 
-### How Releases Work:
+### How Releases Work
 
 1. **Version Declaration**: The canonical version is maintained in `frontend/packages/sdk/package.json` (e.g. `"version": "0.1.1"`).
 2. **Cutting a Release**:

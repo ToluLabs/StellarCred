@@ -67,7 +67,7 @@ headroom for composability.
 `submit_proof` is the most expensive function. The cost is dominated by the BN254 UltraHonk
 proof verifier, which runs entirely via Soroban host-native functions (no external call):
 
-```
+```text
 1. is_valid_issuer (cross-contract call → IssuerRegistry): ~250,000 instructions
 2. is_valid_issuer_key (cross-contract call → IssuerRegistry, key taken from
    the proof's public inputs):                          ~300,000 instructions
@@ -104,7 +104,7 @@ proof verifier, which runs entirely via Soroban host-native functions (no extern
 
 ### verify_proof breakdown
 
-```
+```text
 1. Proof length check (early reject):              ~10,000 instructions
 2. Persistent VK read:                            ~180,000 instructions
 3. UltraHonkVerifier::new (VK parse):             ~200,000 instructions
@@ -127,7 +127,7 @@ proof verifier, which runs entirely via Soroban host-native functions (no extern
 
 ### deposit breakdown
 
-```
+```text
 1. caller.require_auth():                           ~50,000 instructions
 2. is_verified cross-contract call (→ ProofRegistry
    → persistent read):                             ~380,000 instructions

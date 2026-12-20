@@ -35,7 +35,7 @@ the VK pruning safety rule, see [SUPPORT_POLICY.md](SUPPORT_POLICY.md).
 ### Contract Version System
 
 Each contract exposes a `version()` query endpoint returning a semantic version encoded as `u32`:
-```
+```text
 Encoding: (major * 1000000) + (minor * 1000) + patch
 Example:  1.2.3 → 1002003
 ```

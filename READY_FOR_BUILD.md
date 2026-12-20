@@ -9,7 +9,7 @@
 ## 🎯 What Was Fixed
 
 **Build Error:**
-```
+```text
 error: symbol too long: length 13, max 9
    --> contracts/issuer_registry/src/lib.rs:403:54
     |
@@ -44,7 +44,7 @@ cargo build --release --target wasm32v1-none --locked
 ```
 
 **Expected Result:**
-```
+```text
 Compiling issuer_registry v1.0.0
 Compiling proof_registry v1.0.0
 Compiling gated_pool v1.0.0
@@ -57,13 +57,13 @@ Compiling credential_verifier v1.0.0
 ## 📋 Event Topics After Fix
 
 **IssuerRegistry:**
-```
+```text
 Topics: ("iss_reg", "admin_rot")
 Data: EventAdminChanged { old_admin, new_admin, changed_at }
 ```
 
 **CredentialVerifier:**
-```
+```text
 Topics: ("cred_ver", "admin_rot")
 Data: EventAdminChanged { old_admin, new_admin, changed_at }
 ```
@@ -81,7 +81,7 @@ All 12 tests updated to expect the correct topic:
 
 ## 🎉 Status
 
-```
+```text
 Symbol Length Compliance:   ✅ FIXED
 Build Ready:                ✅ YES
 Tests Ready:                ✅ YES

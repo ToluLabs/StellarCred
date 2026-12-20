@@ -11,7 +11,7 @@ Build status: ❌ FAILING (pulling old code from remote)
 
 The build is failing because GitHub Actions is pulling the old code from the remote repository, which still has "admin_changed" (13 characters) instead of the fixed "admin_rot" (9 characters).
 
-```
+```text
 error: symbol too long: length 13, max 9
    --> contracts/issuer_registry/src/lib.rs:403:54
     |
@@ -48,7 +48,7 @@ assert_eq!(topics.1, symbol_short!("admin_rot"));
 
 The corrected local files need to be pushed to the remote repository so GitHub Actions can pull the correct code.
 
-### Steps to Push (From My Local Machine):
+### Steps to Push (From My Local Machine)
 
 ```bash
 cd /path/to/StellarCred
@@ -71,14 +71,14 @@ The local repository HAS the correct changes, but they're not on GitHub yet.
 
 ## How to Fix
 
-**Option 1: Manual Push (Recommended)**
+### Option 1: Manual Push (Recommended)
 ```bash
 cd c:\github repo\StellarCred
 git status
 git push origin main -f
 ```
 
-**Option 2: Create New Commit**
+### Option 2: Create New Commit
 ```bash
 cd c:\github repo\StellarCred
 git add contracts/issuer_registry/src/lib.rs

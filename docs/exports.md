@@ -26,7 +26,7 @@ This document covers the admin export pipeline introduced in issues [#783](https
 
 The export pipeline lets authorised administrators inspect, revoke, and download credential export artifacts in a tamper-evident, resumable way.
 
-```
+```text
 ExportRecord store          lib/export-store.ts
   (create / list / get / revoke)
         │ 1-to-1 via shared KV
@@ -45,7 +45,7 @@ All admin routes are protected by a bearer API key. Every significant action is 
 
 Every `/api/admin/*` endpoint requires:
 
-```
+```http
 Authorization: Bearer <ADMIN_API_KEY>
 ```
 
@@ -61,7 +61,7 @@ All endpoints return `application/json`. Errors always include `{ "error": strin
 
 ### List exports
 
-```
+```http
 GET /api/admin/exports?limit=100
 ```
 
@@ -78,7 +78,7 @@ GET /api/admin/exports?limit=100
 
 ### Get single export
 
-```
+```http
 GET /api/admin/exports/:id
 ```
 
@@ -90,7 +90,7 @@ GET /api/admin/exports/:id
 
 ### Revoke export
 
-```
+```http
 POST /api/admin/exports/:id/revoke
 Content-Type: application/json
 { "revokedBy": "admin-alice" }
@@ -107,7 +107,7 @@ Sets `revokedAt` / `revokedBy` on the record and appends an `adminAction: "revok
 
 ### Read audit chain
 
-```
+```http
 GET /api/admin/audit?limit=100&issuer=GISS
 ```
 
@@ -140,7 +140,7 @@ GET /api/admin/audit?limit=100&issuer=GISS
 
 ### Download export (chunked, resumable)
 
-```
+```http
 GET /api/admin/exports/:id/chunks?cursor=<token>&limit=100
 ```
 
@@ -223,7 +223,7 @@ Null optional fields emit `value: ""` — row count is stable for a given record
 
 ### Cursor tokens
 
-```
+```text
 payloadJson  = JSON.stringify({ j: jobId, i: chunkIndex })
 sig          = HMAC-SHA256(EXPORT_CURSOR_SECRET || ADMIN_API_KEY, payloadJson)
 token        = base64url(payloadJson) + "." + hex(sig)
@@ -276,21 +276,21 @@ export ADMIN_KEY="your-admin-api-key"
 export BASE="https://your-deployment.vercel.app"
 ```
 
-**List recent exports**
+### List recent exports
 
 ```bash
 curl -s -H "Authorization: Bearer $ADMIN_KEY" \
   "$BASE/api/admin/exports?limit=20" | jq .
 ```
 
-**Get a single export**
+### Get a single export
 
 ```bash
 curl -s -H "Authorization: Bearer $ADMIN_KEY" \
   "$BASE/api/admin/exports/lz1abc9def" | jq .
 ```
 
-**Revoke an export**
+### Revoke an export
 
 ```bash
 curl -s -X POST \
@@ -300,14 +300,14 @@ curl -s -X POST \
   "$BASE/api/admin/exports/lz1abc9def/revoke" | jq .
 ```
 
-**Read the audit chain**
+### Read the audit chain
 
 ```bash
 curl -s -H "Authorization: Bearer $ADMIN_KEY" \
   "$BASE/api/admin/audit" | jq '{chainValid:.chainValid, count:(.entries|length)}'
 ```
 
-**Download a full export (bash pager)**
+### Download a full export (bash pager)
 
 ```bash
 RECORD_ID="lz1abc9def"
@@ -334,7 +334,7 @@ done
 
 ## SDK / TypeScript examples
 
-**Download all chunks**
+### Download all chunks
 
 ```typescript
 async function downloadAllChunks(
@@ -373,7 +373,7 @@ async function downloadAllChunks(
 }
 ```
 
-**Resumable download with cursor persistence**
+### Resumable download with cursor persistence
 
 ```typescript
 async function resumableDownload(
@@ -418,7 +418,7 @@ async function resumableDownload(
 }
 ```
 
-**Verify audit chain**
+### Verify audit chain
 
 ```typescript
 async function verifyAuditChain(baseUrl: string, adminKey: string) {
@@ -438,14 +438,14 @@ async function verifyAuditChain(baseUrl: string, adminKey: string) {
 
 ## Verification scripts
 
-**Verify audit chain from CLI**
+### Verify audit chain from CLI
 
 ```bash
 cd frontend
 pnpm verify:audit-log
 ```
 
-**Verify a cursor token (Node.js)**
+### Verify a cursor token (Node.js)
 
 ```js
 // Usage: ADMIN_API_KEY=<key> node scripts/verify-cursor.mjs <token>

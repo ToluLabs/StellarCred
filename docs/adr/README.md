@@ -34,23 +34,23 @@ Write an ADR whenever a design choice has these properties:
 
 File new ADRs as `ADR-NNN-short-title.md` and add a row to the index above.
 
-# Architecture Decision Records
+## Architecture Decision Records
 
 Index of Architecture Decision Records (ADRs) for `StellarCred`.
 
-## Index
+### Index
 
 | ADR | Title | Status | Summary |
 | --- | --- | --- | --- |
 | [0001](./0001-record-architecture-decisions.md) | Record Architecture Decisions | Accepted | Adopt lightweight Markdown ADRs for significant design choices |
 
-## Adding a New ADR
+### Adding a New ADR
 
 1. Copy the repository's ADR template to the next sequential filename in `docs/adr/` (for example, `0002-short-kebab-title.md`).
 2. Record the context, decision, and consequences with an explicit status (`Proposed`, `Accepted`, `Superseded`, or `Deprecated`).
 3. Add a row to the table above using a relative link (`./<filename>.md`) and note any superseded ADR numbers.
 
-## Verification
+### Verification
 
 Confirm every `.md` file in `docs/adr/` (excluding `README.md`) has a matching row and valid relative path:
 

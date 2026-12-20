@@ -7,7 +7,7 @@ This PR fixes issue #905 where the dashboard could render stale credential data 
 The dashboard was showing stale credential data because network responses were returning after cache updates, causing the invalidation logic to not fully execute. The root cause was in the cross-tab sync mechanism where the request ID was incremented inside the debounced callback rather than immediately when the storage event fired.
 
 ### Race Condition Timeline (Before Fix)
-```
+```text
 t=0ms:    Storage Event Fires
           └─> Debounce timer starts (100ms)
           └─> requestId = N (unchanged) ❌
@@ -44,7 +44,7 @@ t=150ms:  Stale data overwrites fresh state ❌
 - `frontend/components/holder/CredentialExportPanel.tsx` - Request sequencing (39 lines added)
 - `frontend/lib/hooks/useCredentialStore.test.ts` - New test coverage (46 lines added)
 
-**Total: +88 insertions, -3 deletions**
+**Total:** +88 insertions, -3 deletions
 
 ## Testing
 

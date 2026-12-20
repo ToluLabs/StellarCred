@@ -5,7 +5,7 @@
 - **Repository**: ToluLabs/StellarCred
 - **PR Number**: #1164
 - **Title**: Fix #905: Resolve stale credential data after refresh in dashboard
-- **URL**: https://github.com/ToluLabs/StellarCred/pull/1164
+- **URL**: <https://github.com/ToluLabs/StellarCred/pull/1164>
 - **Status**: Open (awaiting review)
 - **Branch**: `El-Khaleefa01:fix/905-upstream` → `main`
 - **Linked Issue**: #905 (will be automatically closed when PR is merged)

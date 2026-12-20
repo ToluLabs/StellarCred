@@ -30,7 +30,7 @@ cd frontend && npm install # provides @aztec/bb.js (Poseidon2 for the tree helpe
 The `merkle_tree.js` script builds a depth-8 binary Poseidon2 tree over any
 list of `u64` values.  The sample set used for the fixture is:
 
-```
+```text
 [840, 276, 566, 356]   # US, Germany, Nigeria, Israel (ISO 3166-1 numeric)
 ```
 

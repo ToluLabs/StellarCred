@@ -43,7 +43,7 @@ their expected outputs are in
 > circuit derives a VK that differs from the committed `fixtures/<type>/vk`, and
 > CI's artifact-freshness step fails with a message like:
 >
-> ```
+> ```text
 > ::error::VK mismatch for kyc (fixtures/kyc/vk differs from freshly compiled circuit)
 > Run circuits/scripts/build.sh locally to regenerate staged artifacts
 > ```
@@ -93,7 +93,7 @@ rustup target list --installed | grep wasm32v1-none
 
 If `rustup` fails to download a component (e.g. during a network interruption):
 
-```
+```text
 error: could not download file from 'https://static.rust-lang.org/...'
 ```
 
@@ -144,7 +144,7 @@ Running `./circuits/scripts/build.sh`, or the freshness checks CI runs after it
 (`node circuits/scripts/testvectors.js check`, `bash scripts/verify-vks.sh check`),
 with the wrong versions produces a VK mismatch error:
 
-```
+```text
 ::error::VK mismatch for kyc (fixtures/kyc/vk differs from freshly compiled circuit)
 Run circuits/scripts/build.sh locally to regenerate staged artifacts
 ```
@@ -152,7 +152,7 @@ Run circuits/scripts/build.sh locally to regenerate staged artifacts
 Or a drift report from the test-vector check — which prints a warning line first
 when the installed pair is not the pinned one:
 
-```
+```text
 warning: installed toolchain (nargo 1.0.x, bb 0.8x.x) does not match the pinned
 toolchain (nargo 1.0.0-beta.9 / bb 0.87.0) … Drift reported below may just be a
 local toolchain mismatch, not a real regression.
@@ -252,7 +252,7 @@ docker run -d \
 
 Then set `DATABASE_URL` in `services/indexer/.env`:
 
-```
+```bash
 DATABASE_URL=postgres://indexer:indexer@localhost:5432/indexer
 ```
 
@@ -277,7 +277,7 @@ make doctor
 `make doctor` checks every pinned version and reports pass/fail for each one.
 A clean machine looks like:
 
-```
+```text
 [ok]   rustc                  1.93.1
 [ok]   wasm32v1-none          installed
 [ok]   nargo                  1.0.0-beta.9

@@ -11,7 +11,7 @@ collected in [docs/CONTRIBUTOR_CHECKLIST.md](docs/CONTRIBUTOR_CHECKLIST.md).
 
 ## Project layout
 
-```
+```text
 contracts/    Soroban workspace (Rust, soroban-sdk 26)
 circuits/     Noir circuits (UltraHonk · Noir 1.0.0-beta.9 / bb 0.87.0)
 frontend/     Next.js 14 app + @stellarcred/sdk
@@ -65,7 +65,7 @@ npx markdown-link-check --config .markdown-link-check.json README.md
 
 The admin export system (issues [#783](https://github.com/ToluLabs/StellarCred/issues/783), [#784](https://github.com/ToluLabs/StellarCred/issues/784), and [#788](https://github.com/ToluLabs/StellarCred/issues/788)) lives under:
 
-```
+```text
 frontend/lib/export-store.ts          ExportRecord store (create/list/get/revoke)
 frontend/lib/export-job-store.ts      Chunked ExportJob model and cursor handles
 frontend/lib/export-cursor.ts         HMAC-signed resumable cursor tokens
@@ -138,7 +138,7 @@ make doctor
 `make doctor` checks every pinned toolchain version and tells you exactly what
 is wrong before you hit a confusing CI failure. A passing run looks like:
 
-```
+```text
 [ok]   rustc                  1.93.1
 [ok]   wasm32v1-none          installed
 [ok]   nargo                  1.0.0-beta.9
@@ -422,7 +422,7 @@ docker compose up frontend    # web app on :3000
 
 Use these for a quick smoke test when you would rather not install the full
 toolchain; the dev-image commands for contract/circuit work are in the
-[Docker quickstart](#docker-quickstart).
+[Docker quickstart](#docker).
 
 ### What CI runs on your PR
 
@@ -524,7 +524,7 @@ claim. Follow this convention:
 When one issue must land before another can be done, that relationship belongs on the
 issues themselves, not in someone's head:
 
-- The blocking issue gains a `blocked` note in its body: **“Blocked by #<n>”** near the top.
+- The blocking issue gains a `blocked` note in its body: **“Blocked by `#<n>`”** near the top.
 - The *dependent* issue is **not** labelled `good first issue` and should not be claimed
   until the blocker is merged.
 - If you pick up an issue and discover a dependency that isn’t recorded, comment on it and
@@ -739,7 +739,7 @@ StellarCred uses [Conventional Commits](https://www.conventionalcommits.org/). E
 
 Examples:
 
-```
+```text
 feat: add income_proof circuit
 fix: correct check_claim threshold comparison off-by-one
 docs: document NPM_TOKEN secret setup

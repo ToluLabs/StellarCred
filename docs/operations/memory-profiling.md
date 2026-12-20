@@ -1,7 +1,7 @@
 # Sustained WebSocket memory profiling
 
 The indexer memory profile is part of the release-readiness checks for issue
-#1083. Run the service with Node's inspector and force a GC between churn
+\#1083. Run the service with Node's inspector and force a GC between churn
 rounds:
 
 ```sh

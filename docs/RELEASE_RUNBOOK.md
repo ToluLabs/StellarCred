@@ -651,7 +651,7 @@ them rather than improvising a repair.
 The Verification Owner completes this against the published artifacts, not local
 builds, and the Independent Approver signs the result.
 
-**Contracts**
+### Contracts
 
 - [ ] `make verify-deployment NETWORK=<network>` passes end to end (IDs,
       on-chain versions, reproducible WASM hashes, VKs).
@@ -662,7 +662,7 @@ builds, and the Independent Approver signs the result.
 - [ ] `DEPLOYMENTS.md` matches the live IDs, versions and hashes, including the
       source commit.
 
-**Packages**
+### Packages
 
 - [ ] `npm view @stellarcred/sdk@<version> version` and
       `npm view @stellarcred/issuer@<version> version` print the version.
@@ -672,7 +672,7 @@ builds, and the Independent Approver signs the result.
       `@stellarcred/issuer@<version>`) in a clean directory succeeds and types
       resolve.
 
-**App and indexer**
+### App and indexer
 
 - [ ] `GET /api/health` returns 200 with the release version.
 - [ ] `GET /api/ready` is ready and reports the expected contract versions.
@@ -681,7 +681,7 @@ builds, and the Independent Approver signs the result.
 - [ ] The holder flow (issue → prove → submit → `is_verified`) works against the
       deployed app using the published SDK.
 
-**Records and communication**
+### Records and communication
 
 - [ ] `VERSION_COMPATIBILITY.md` and `SUPPORT_POLICY.md` list the released
       versions and any deprecation phase.

@@ -227,8 +227,11 @@ export function sanitizeCredentialText(
     return leading && /[\s"'(=]/.test(leading) ? leading : "";
   });
 
-  // Remove any stray angle brackets left from malformed unclosed tags.
-  cleaned = cleaned.replace(/[<>]/g, "");
+  // Remove any tag-like remnants left from malformed unclosed tags, but
+  // preserve standalone comparison operators: claim labels such as
+  // "income > $200,000" and "age >= 18" are legitimate display text, and
+  // stripping every angle bracket silently corrupts the attestation.
+  cleaned = cleaned.replace(/<\/?[a-zA-Z][^>]*>?/g, "").replace(/<[!?][^>]*>?/g, "");
 
   if (cleaned.length > maxLength) {
     return cleaned.slice(0, maxLength);

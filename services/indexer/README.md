@@ -467,7 +467,7 @@ Note that the checker **reports** drift; it does not repair it. Remediation is a
 
 `ProofRegistry` enforces expiry **lazily, at read time**:
 
-```
+```text
 is_verified => valid = !revoked && expiry > ledger.timestamp()
 ```
 

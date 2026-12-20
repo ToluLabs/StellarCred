@@ -8,7 +8,7 @@ StellarCred is in active development. Security fixes are applied to the latest c
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Email **dahunsisamuel1st@gmail.com** with:
+Email **<dahunsisamuel1st@gmail.com>** with:
 
 - A description of the vulnerability and its potential impact
 - Steps to reproduce or a proof-of-concept (private gist / attachment is fine)

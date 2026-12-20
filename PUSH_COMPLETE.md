@@ -65,7 +65,7 @@
 **Commit Hash:** 35fdd55
 **Author:** Kiro Agent <dev@stellarstream.io>
 **Message:**
-```
+```text
 feat: implement admin rotation for IssuerRegistry and CredentialVerifier (Issue #342)
 
 - Add set_admin() function to both contracts enabling admin key rotation
@@ -111,7 +111,7 @@ Closes Issue #342
 
 ## ✅ Git Status After Push
 
-```
+```text
 On branch main
 Your branch is up to date with 'origin/main'.
 ```
@@ -126,7 +126,7 @@ Your branch is up to date with 'origin/main'.
 
 ## 📊 Commit Log
 
-```
+```text
 35fdd55 (HEAD -> main, origin/main, origin/HEAD) feat: implement admin rotation for IssuerRegistry and CredentialVerifier (Issue #342)
 8e49573 Merge pull request #568 from Bilalishaq7/feature/issue-75-health-ready-endpoints
 a69b240 feat(api): add /api/health and /api/ready endpoints (#75)
@@ -148,7 +148,7 @@ Your commit is now at the top of main and has been pushed to origin/main ✅
 5. ✅ Clippy checks will run
 
 ### Expected CI Results
-```
+```text
 ✅ All tests pass (12 new + existing)
 ✅ No compilation errors
 ✅ No clippy warnings
@@ -229,7 +229,7 @@ The following documentation files were created during implementation (available 
 
 ## 🎉 Successful Deployment to Repository
 
-```
+```text
 ┌──────────────────────────────────────────────────────────────┐
 │ ISSUE #342: ADMIN ROTATION IMPLEMENTATION                    │
 │                                                               │
@@ -253,7 +253,7 @@ The following documentation files were created during implementation (available 
 **Repository:** ToluLabs/StellarCred
 **Branch:** main
 **Commit:** 35fdd554819492fa960159b689177cb3f86ab01c
-**URL:** https://github.com/ToluLabs/StellarCred/commit/35fdd55
+**URL:** <https://github.com/ToluLabs/StellarCred/commit/35fdd55>
 
 ---
 
@@ -327,5 +327,5 @@ Next: GitHub Actions CI pipeline will run automatically and execute all tests.
 
 ---
 
-**PUSH SUCCESSFUL ✅**
+**PUSH SUCCESSFUL** ✅
 

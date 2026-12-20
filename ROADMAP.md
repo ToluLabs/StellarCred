@@ -29,9 +29,9 @@ was checked against open issues on 2026-10-22.
 | Docs              | `README.md`, `docs/`, `SUPPORT_POLICY.md`, `VERSION_COMPATIBILITY.md`                                       | Comprehensive but partly stale (e.g. a "Q4 2024" roadmap, README badges pointing to a fork). Repo root holds ~20 legacy process-artifact files.               |
 
 Already done and counted as gates for v1.0 (verify regression coverage at RC):
-#523 shared rate-limit/idempotency store, #522 single SDK claim reader,
-#627 no identity data retained or logged, #284 safe credential storage at rest,
-#342 contract admin rotation, #633 circuit versioning, #519 release workflow.
+\#523 shared rate-limit/idempotency store, #522 single SDK claim reader,
+\#627 no identity data retained or logged, #284 safe credential storage at rest,
+\#342 contract admin rotation, #633 circuit versioning, #519 release workflow.
 
 ---
 
@@ -233,7 +233,7 @@ Role ownership, the two-person approval gate, preflight evidence and failure
 recovery are defined in [docs/RELEASE_RUNBOOK.md](docs/RELEASE_RUNBOOK.md); this
 checklist is the release-specific summary.
 
-**Before tagging**
+### Before tagging
 
 - [ ] Milestone has no open issues, or each remaining one is moved with a reason.
 - [ ] `main` CI is green: CI, Contracts CI, reproducible-build, e2e, lint.
@@ -245,12 +245,12 @@ checklist is the release-specific summary.
 - [ ] `SUPPORT_POLICY.md` and `VERSION_COMPATIBILITY.md` list the new versions.
 - [ ] `.env.example` and `.env.mainnet.example` are complete (`scripts/validate-deploy-env.sh`).
 
-**Tag and publish**
+### Tag and publish
 
 - [ ] Tag `vX.Y.Z[-pre.N]` on the release commit. `release.yml` updates `CHANGELOG.md`, creates the GitHub release, and publishes npm packages.
 - [ ] Download the `wasm-hashes-<commit>` artifact from the reproducible-build workflow and attach it to the GitHub release.
 
-**Deploy and verify (testnet)**
+### Deploy and verify (testnet)
 
 - [ ] Deploy from the tag with `scripts/deploy.sh`. Register the issuer and install VKs.
 - [ ] `scripts/verify-deployment.sh` and `scripts/verify-wasm.sh --network testnet` pass.
@@ -258,7 +258,7 @@ checklist is the release-specific summary.
 - [ ] Record contract IDs, source commit, and WASM hashes in `DEPLOYMENTS.md`.
 - [ ] App `/api/ready` reports the expected contract versions.
 
-**After release**
+### After release
 
 - [ ] Smoke test: issue → prove → submit → `is_verified` from the deployed app and from a fresh `npm install @stellarcred/sdk`.
 - [ ] Announce the release with upgrade notes. For breaking changes, follow the deprecation procedure in `SUPPORT_POLICY.md`.

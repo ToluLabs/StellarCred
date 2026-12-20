@@ -121,7 +121,7 @@ Understanding the difference between an **Archived Entry** (storage TTL lapsed) 
 | `bump_claim` | Succeeds (extends TTL) | Panics (`Error::ProofNotFound`) | Panics (`Error::ProofNotFound`) |
 | `check_delegated_verification` | `(true, verified_at, expiry)` | `(false, verified_at, expiry)` | `(false, 0, 0)` |
 
-### Key Distinctions for Integrators:
+### Key Distinctions for Integrators
 1. **Differentiating "Never Submitted / Archived" from "Submitted & Expired"**:
    - When querying `is_verified`, an archived entry returns `(false, 0, 0)` because the storage record no longer exists in active state.
    - An expired claim that is still present in storage returns `(false, verified_at, expiry)` with `expiry > 0`. This allows verifiers and indexers to confirm that a valid proof was once submitted, even after its validity window has passed.
@@ -148,7 +148,7 @@ To eliminate ambiguity for integrators, the table below maps the exact behavior 
 
 A submitted proof moves through three separate lifetime domains that operate independently:
 
-```
+```text
 [Issuer Issue Credential]
           │
           ▼

@@ -51,7 +51,7 @@ reusable proofs instead of re-submitting personal data to every app.
 
 ## How it works
 
-```
+```text
   Issuer  ──signs──▶  Credential  (held by the user, never on-chain)
  (KYC provider,            │
   bank, gov)               │  Noir circuit runs in the browser (WASM)
@@ -91,7 +91,7 @@ For the authoritative specification of contract events, topic schemas, and index
 
 ## Repository layout
 
-```
+```text
 contracts/              Soroban workspace (Rust, soroban-sdk 26)
   issuer_registry/        trust root; submit_proof checks is_valid_issuer_key
   credential_verifier/    real UltraHonk verify via host-native BN254 (VK per type)
@@ -509,7 +509,7 @@ StellarCred spans four toolchains (Rust contracts, Noir zk-circuits, Next.js fro
 
 | Command | Workspace | Description |
 |---|---|---|
-| `make verify-deployment` | Verification | End-to-end verification of contract IDs, on-chain versions, reproducible WASM hashes, and VKs (`NETWORK=testnet|mainnet`). |
+| `make verify-deployment` | Verification | End-to-end verification of contract IDs, on-chain versions, reproducible WASM hashes, and VKs (`NETWORK=testnet\|mainnet`). |
 | `make all` | All | Runs `build`, `test`, and `lint` across all workspaces (mirrors CI). |
 | `make build` | All | Builds Soroban contracts, frontend bundles, and indexer service. |
 | `make test` | All | Runs contract unit/snapshot tests, frontend/SDK tests, and indexer tests. |
@@ -531,7 +531,7 @@ StellarCred spans four toolchains (Rust contracts, Noir zk-circuits, Next.js fro
 In the browser: install a Stellar wallet (**Freighter**, Albedo, xBull, and
 others via [Stellar Wallets Kit](https://github.com/Creit-Tech/Stellar-Wallets-Kit)
 are supported), switch it to **testnet**, and fund the account
-(https://lab.stellar.org or friendbot).
+(<https://lab.stellar.org> or friendbot).
 
 - **Verify** — pick one or more claims; the app issues the credentials to your
   wallet (saved locally, never server-side).
@@ -609,10 +609,10 @@ Deploy and wire the contracts on the Stellar Mainnet:
 
 ## References
 
-- ZK on Stellar — https://developers.stellar.org/docs/build/apps/zk
-- UltraHonk Soroban verifier — https://github.com/yugocabrio/rs-soroban-ultrahonk
-- Noir — https://noir-lang.org/docs
-- Stellar Wallets Kit — https://stellarwalletskit.dev
+- ZK on Stellar — <https://developers.stellar.org/docs/build/apps/zk>
+- UltraHonk Soroban verifier — <https://github.com/yugocabrio/rs-soroban-ultrahonk>
+- Noir — <https://noir-lang.org/docs>
+- Stellar Wallets Kit — <https://stellarwalletskit.dev>
 
 ---
 

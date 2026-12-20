@@ -17,7 +17,7 @@
 - **Total Additions:** ~40 lines
 
 **What Changed:**
-```
+```text
 ADDED:
 - EventAdminChanged contracttype struct with #[derive(Clone, Debug, Eq, PartialEq)]
 - set_admin(env: Env, new_admin: Address) public function
@@ -48,7 +48,7 @@ ADDED:
 - **Total Additions:** ~40 lines
 
 **What Changed:**
-```
+```text
 ADDED:
 - EventAdminChanged contracttype struct
 - admin() public function for querying current admin
@@ -172,7 +172,7 @@ ADDED:
 
 ## Directory Structure (Contracts)
 
-```
+```text
 contracts/
 ├── issuer_registry/
 │   └── src/
@@ -188,7 +188,7 @@ contracts/
 
 ## Documentation Files Structure
 
-```
+```text
 /
 ├── ADMIN_ROTATION_IMPLEMENTATION.md (✨ NEW)
 ├── IMPLEMENTATION_DETAILS.md (✨ NEW)
@@ -227,7 +227,7 @@ contracts/
 | ADMIN_ROTATION_INDEX.md | Doc | ✨ New |
 | IMPLEMENTATION_SUMMARY.txt | Doc | ✨ New |
 | FILES_MODIFIED.md | Doc | ✨ New |
-| **Total Documentation** | Doc | **7 Files** | ✅ |
+| **Total Documentation** | Doc | **7 Files** ✅ |
 
 ---
 

@@ -148,14 +148,14 @@ cargo clippy --all-targets -- -D warnings
 - ✅ Add comprehensive tests → 12 test functions
 - ✅ Both contracts support admin rotation → Yes
 
-**Result: All requirements met and implemented**
+**Result:** All requirements met and implemented
 
 ---
 
 ## Code Summary
 
 ### What Was Added
-```
+```text
 EventAdminChanged struct:    2 instances (~20 lines)
 set_admin() function:        2 instances (~56 lines)
 admin() getter:              1 instance (~6 lines)
@@ -230,7 +230,7 @@ Total:                       ~364 lines
 
 ---
 
-## Key Features
+## Key Features Summary
 
 ### ✅ Security
 - Proper authorization checks
@@ -271,7 +271,7 @@ let current_admin = client.admin();
 ```
 
 ### Listen for Changes
-```
+```text
 Events indexed as:
 Topics: ("iss_reg", "admin_changed")
 Data: EventAdminChanged { old_admin, new_admin, changed_at }
@@ -297,7 +297,7 @@ Data: EventAdminChanged { old_admin, new_admin, changed_at }
 
 ## Final Status
 
-```
+```text
 ┌─────────────────────────────────────────────────────┐
 │ ISSUE #342: Admin Rotation                          │
 │                                                      │
@@ -329,7 +329,7 @@ cargo test --locked
 
 ---
 
-**Implementation Complete! 🎉**
+**Implementation Complete!** 🎉
 
 Ready for testing, review, and deployment.
 

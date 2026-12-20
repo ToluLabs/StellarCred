@@ -1,5 +1,5 @@
 # Admin Rotation Implementation - Documentation Index
-**Issue #342: Admin Rotation for IssuerRegistry and CredentialVerifier**
+**Issue #342:** Admin Rotation for IssuerRegistry and CredentialVerifier
 
 ---
 
@@ -308,7 +308,7 @@
 
 The implementation eliminates the operational risk of permanent admin lock-in while maintaining security, integrity, and audit trails for governance transparency.
 
-**Status: ✅ READY FOR PRODUCTION DEPLOYMENT**
+**Status:** ✅ READY FOR PRODUCTION DEPLOYMENT
 
 ---
 

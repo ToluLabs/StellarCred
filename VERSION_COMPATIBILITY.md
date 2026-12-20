@@ -385,7 +385,7 @@ if let Ok(metadata) = registry.get_issuer_metadata(&issuer) {
 
 ### Problem: SDK Type Mismatch Error
 
-```
+```text
 Error: Cannot assign ProofRecord to ProofRecordV2
 ```
 
@@ -438,7 +438,7 @@ Error: Cannot assign ProofRecord to ProofRecordV2
 3. Have you tried the troubleshooting steps?
 
 **How to Report Version Issues:**
-```
+```text
 Title: Version compatibility issue with SDK 0.1.1 + ProofRegistry 1.1.0
 
 Details:

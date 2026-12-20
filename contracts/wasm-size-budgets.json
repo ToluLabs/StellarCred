@@ -1,6 +1,6 @@
 {
   "$schema": "https://stellarcred.xyz/schemas/wasm-size-budgets.v1.json",
-  "description": "Per-contract Soroban WASM size ceilings (#1109). Standard contracts stay under 64 KiB; credential_verifier embeds the UltraHonk BN254 verifier and is budgeted comfortably below the 128 KiB Soroban protocol limit.",
+  "description": "Per-contract Soroban WASM size ceilings (#1109). Standard contracts stay under 64 KiB; credential_verifier embeds the UltraHonk BN254 verifier and proof_registry carries the fee-tiering, presentation-nonce and domain-separated storage-key features merged from main, so both are budgeted comfortably below the 128 KiB Soroban protocol limit.",
   "defaultMaxBytes": 65536,
   "warnRatio": 0.9,
   "contracts": {
@@ -14,7 +14,8 @@
       "maxBytes": 65536
     },
     "proof_registry": {
-      "maxBytes": 65536
+      "maxBytes": 106496,
+      "description": "Raised from 64 KiB: the budget predates the fee-tiering/rebate, presentation-nonce and storage-key features merged from main, and main's own proof_registry already measures 92,076 B (this branch: 92,220 B, cargo build --release --target wasm32v1-none, opt-z/LTO/strip) against the stale 65,536 B ceiling, so the 64 KiB budget was unmeetable without removing merged features. 106,496 B (104 KiB) is ~15% headroom over the measured 92,220 B and stays below the 128 KiB Soroban protocol limit."
     }
   }
 }

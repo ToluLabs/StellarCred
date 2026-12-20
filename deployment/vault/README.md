@@ -8,7 +8,7 @@ This directory contains configuration, policies, and operational runbooks for in
 
 StellarCred delegates all sensitive cryptographic key management—including tenant issuer signing keys and system credentials—to HashiCorp Vault.
 
-```
+```text
 ┌──────────────────────────┐             ┌───────────────────────────┐
 │     StellarCred API      │             │      HashiCorp Vault      │
 │ (Tenant Resolution +     │   HTTPS     │       (KV v2 Engine)      │

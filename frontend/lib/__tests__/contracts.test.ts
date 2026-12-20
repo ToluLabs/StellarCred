@@ -30,8 +30,9 @@ import { parseContractError, PROOF_REGISTRY_ERRORS } from "../contracts";
 //   NullifierAlreadyUsed    = 16
 //   WeakNonceEntropy        = 17
 //   NonceAlreadyUsed        = 18
+//   InvalidFeeConfig        = 19
 
-const KNOWN_CODES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18] as const;
+const KNOWN_CODES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const;
 
 describe("PROOF_REGISTRY_ERRORS", () => {
   it("has a non-empty message for every known contract error code", () => {

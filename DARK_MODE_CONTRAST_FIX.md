@@ -93,7 +93,7 @@ Created comprehensive contrast ratio test suite:
 
 #### Test Results
 
-```
+```text
 ✅ All Proposed Colors Pass WCAG AA Requirements
 
 Proposed --text on all backgrounds: 18.71:1 - 17.54:1 (min 4.5:1)
@@ -151,7 +151,7 @@ The changes improve readability while maintaining the brand's green accent aesth
 ### Formula Used
 
 Contrast ratios calculated using WCAG 2.1 formula:
-```
+```text
 contrast = (L1 + 0.05) / (L2 + 0.05)
 where L = relative luminance
 ```
@@ -169,7 +169,7 @@ No migration required. Changes are purely visual enhancements that improve acces
 
 ## References
 
-- WCAG 2.1 Contrast (Minimum): https://www.w3.org/WAI/WCAG21/Understanding/contrast-minimum.html
+- WCAG 2.1 Contrast (Minimum): <https://www.w3.org/WAI/WCAG21/Understanding/contrast-minimum.html>
 - Issue #1051: Dark mode color contrast calibration across high-density credential tables
 - Test file: `frontend/lib/__tests__/contrast.test.ts`
 

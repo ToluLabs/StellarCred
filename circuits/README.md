@@ -8,7 +8,7 @@ Protocol integrators and credential issuers can use this reference to interact w
 
 ### Commitment Scheme
 All circuits use the **Poseidon2** hash function to commit to the underlying credential value. The commitment is derived as:
-```
+```text
 commitment = Poseidon2([value, salt], 2)
 ```
 - `value`: The numerical representation of the credential attribute (see `attributeToValue` below).

@@ -16,7 +16,7 @@ Both backends share a unified schema (`services/indexer/src/db-schema.ts`) and e
 The indexer enforces schema compatibility via a singleton `schema_version` table.
 - Before applying migrations or starting ingestion, the indexer queries `schema_version`.
 - If the persisted schema version is newer than the version supported by the indexer binary (`CURRENT_SCHEMA_VERSION`), the service halts immediately with a clear error:
-  ```
+  ```text
   Database schema version X is newer than supported indexer version Y. Migration or startup refused to preserve last known good data.
   ```
 This guard prevents older binaries or accidental rollbacks from corrupting newer schemas.
@@ -28,7 +28,7 @@ This guard prevents older binaries or accidental rollbacks from corrupting newer
 ### 2.1 Online Backup
 Because SQLite operates in WAL (Write-Ahead Logging) mode, simply copying `indexer.db` while active can capture inconsistent WAL frames. Use either the programmatic backup method or the CLI `.backup` command:
 
-#### Programmatic / In-Process Backup:
+#### Programmatic / In-Process Backup
 ```typescript
 import { createDb } from "./db";
 import { loadConfig } from "./config";
@@ -38,7 +38,7 @@ await db.backup("/var/backups/stellarcred/indexer-backup-$(date +%s).db");
 await db.close();
 ```
 
-#### CLI Hot Backup:
+#### CLI Hot Backup
 ```bash
 sqlite3 /data/indexer.db ".backup '/var/backups/stellarcred/indexer-backup-$(date +%s).db'"
 ```

@@ -61,7 +61,7 @@ the validity window. If the compromised key is the *current* signing key,
 revocation also stops the issuer from issuing until a rotation installs a
 replacement — do **revoke, then rotate** (`§5` then `§4`).
 
-**Decision flow**
+### Decision flow
 
 1. Is the key still under your sole control, with no evidence or credible
    suspicion of misuse? → **Rotate** (§4).
@@ -72,7 +72,7 @@ replacement — do **revoke, then rotate** (`§5` then `§4`).
 4. Was it a *retired* key still inside its window? → revocation alone is the
    whole fix; the current key keeps issuing.
 
-**What each path does to outstanding credentials and holders**
+### What each path does to outstanding credentials and holders
 
 | Path | Credentials already issued | Old key keeps verifying | Holder action |
 |---|---|---|---|
@@ -122,7 +122,7 @@ How the KMS/HSM shapes the procedure:
 
 ## 4. Procedure A — rotation (the normal path)
 
-**Preconditions**
+### Preconditions
 
 - The new key pair is generated in the issuer's signing environment (KMS/HSM or
   equivalent — see §3). The private key must never touch a build artefact or a
@@ -137,9 +137,9 @@ How the KMS/HSM shapes the procedure:
 keep verifying until `old_key_valid_until`; new issuance uses the new key.
 **Holders do not need to act** — they present the same credentials as before.
 
-**Step 1 — pick the window**
+### Step 1 — pick the window
 
-```
+```text
 old_key_valid_until = max(expiry of every outstanding credential of this issuer)
 ```
 
@@ -154,7 +154,7 @@ Constraints enforced on-chain:
   longer than necessary. This value is the only knob controlling how long the
   old key stays valid.
 
-**Step 2 — rotate**
+### Step 2 — rotate
 
 ```bash
 stellar contract invoke \
@@ -172,7 +172,7 @@ stellar contract invoke \
 The previous key is retired with the window above and `new_pubkey` becomes the
 key used for all new issuance. The issuer's credential-type trust is unchanged.
 
-**Step 3 — verify**
+### Step 3 — verify
 
 ```bash
 # Current signing key is the new one.
@@ -194,14 +194,14 @@ stellar contract invoke --id "$ISSUER_REGISTRY_ID" --rpc-url "$RPC_URL" \
 Then confirm end to end that a credential **signed before** the rotation still
 submits and reads back as verified (`is_verified(holder, credential_type)`).
 
-**Step 4 — switch the signing environment**
+### Step 4 — switch the signing environment
 
 Point issuance at the new key only after Step 3 passes. Credentials signed with
 the old key after the window closes will be rejected, so the cutover must land
 before `old_key_valid_until`. This is the moment to disable the old private key
 in the KMS/HSM (§3) — nothing off-chain needs it anymore.
 
-**Step 5 — keep the key history alive (keeper job)**
+### Step 5 — keep the key history alive (keeper job)
 
 The retired-key history lives in a persistent entry with the contract's normal
 entry lifetime (~120 days, refreshed by every rotation and revocation). When
@@ -250,7 +250,7 @@ they are revoked or expire (Step 3).
 re-signed by a live key before they can prove anything again. Notify them
 promptly (§7) rather than letting submissions fail silently.
 
-**Step 1 — kill the key**
+### Step 1 — kill the key
 
 ```bash
 stellar contract invoke \
@@ -274,14 +274,14 @@ The key can be either:
   returns false, so no new submission for that issuer is accepted. The issuer is
   blocked until Step 2, and the admin performs Step 2 on its behalf.
 
-**Step 2 — install a replacement key**
+### Step 2 — install a replacement key
 
 Run §4 with a freshly generated key. Because the current key was revoked, the
 rotation records it in history as revoked (never valid) and clears the issuer's
 blocked state. Outstanding credentials signed with *other*, non-revoked retired
 keys keep verifying until their own windows close.
 
-**Step 3 — investigate the blast radius**
+### Step 3 — investigate the blast radius
 
 Revocation does not reach proofs that were already submitted. `is_verified` and
 `check_claim` read the cached `ProofRecord`, which stores no signing key, so a
@@ -334,7 +334,7 @@ Holders do not watch the chain; tell them what changed and whether they must do
 anything. Key points: what happened, which credentials are affected, whether
 the old key still verifies (and until when), and what the holder must do.
 
-**Planned rotation — holders do not need to act**
+### Planned rotation — holders do not need to act
 
 > On `<date>` we rotated our credential-signing key. **You do not need to do
 > anything.** Credentials we issued before the rotation remain valid and
@@ -342,7 +342,7 @@ the old key still verifies (and until when), and what the holder must do.
 > Any new credential you request is signed with the new key. No re-proof is
 > required.
 
-**Emergency revocation — affected holders must re-prove**
+### Emergency revocation — affected holders must re-prove
 
 > On `<date>` we revoked our credential-signing key after a suspected
 > compromise. Credentials issued under that key **stop verifying immediately**.

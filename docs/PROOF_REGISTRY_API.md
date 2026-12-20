@@ -20,7 +20,7 @@ ledger time T"*. Any gated protocol then makes a single cheap read.
 **Stability.** Functions tagged **Stable** form the public integration surface
 that downstream protocols should build on and that we treat as ABI-frozen.
 Functions tagged **Operational** exist for governance and incident response;
-they may evolve between minor versions. See [Stable integration surface](#8-stable-integration-surface-vs-operationsurface).
+they may evolve between minor versions. See [Stable integration surface](#8-stable-integration-surface-vs-operation-surface).
 
 ## 0. How to read this reference
 
@@ -30,7 +30,7 @@ they may evolve between minor versions. See [Stable integration surface](#8-stab
   the current holder of role `x`. Authorization failures abort the invocation
   at the host level — they do **not** produce a contract error code.
 - **Panics** — the `Error` enum variants the function can abort with, with
-  their numeric codes (see [§7 Error codes](#7-error-codes)). Cross-contract
+  their numeric codes (see [§10 Error codes](#10-error-codes)). Cross-contract
   calls (IssuerRegistry, CredentialVerifier) can also propagate *their* errors.
 - **Events** — topics and payloads published on success. See
   [EVENTS.md](EVENTS.md) for the authoritative catalog and XDR shapes.

@@ -45,7 +45,7 @@ npm run backfill -- --from 1000000 --to head --batch-size 100 --checkpoint /var/
 
 Each batch prints one line:
 
-```
+```text
 [backfill] batch 12: 200 events, through ledger 1043120/1200000 (21.6%, 2400 total)
 ```
 

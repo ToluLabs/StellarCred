@@ -25,6 +25,7 @@ import {
 } from "./handlers/validate";
 import { enforceIpRateLimit, enforceWalletRateLimit } from "./handlers/rateLimit";
 import { runIssuanceFlow } from "./handlers/issuanceFlow";
+import { attributesForCredentialType } from "@/lib/issuer-service";
 import { authenticateTenant, authErrorResponse } from "@/app/api/_middleware";
 import { classifyVerificationError, verificationErrorFromApi } from "@/packages/sdk/src/errors";
 
@@ -254,7 +255,7 @@ async function executeRequest(
             issuerId: validated.request.issuerId,
             issuerName: validated.request.issuerName,
             expiry: validated.request.expiry,
-            attribute: validated.request.attributes,
+            attribute: attributesForCredentialType(type, validated.request.attributes),
             claimParams: validated.request.claimParams,
           }),
         ),

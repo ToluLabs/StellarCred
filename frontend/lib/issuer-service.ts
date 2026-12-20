@@ -82,6 +82,40 @@ export function localIssuerPubkeyBytes(customClient?: IssuerClient): Buffer {
   return Buffer.from([...x, ...y]);
 }
 
+/**
+ * The attribute fields each credential type's strict schema accepts.
+ * `kyc` is a binary claim and takes none.
+ */
+const ATTRIBUTE_FIELDS_BY_TYPE: Record<CredentialType, readonly string[]> = {
+  kyc: [],
+  age: ["date_of_birth"],
+  income: ["income"],
+  jurisdiction: ["country_code"],
+  funds: ["balance"],
+  accreditation: ["net_worth"],
+  employment: ["seniority"],
+};
+
+/**
+ * Narrow a request's shared attributes bag to the fields one credential
+ * type accepts. A multi-claim request carries every type's attributes in a
+ * single bag (plus whatever else the client sent), but the issuer package
+ * validates each type against a strict schema — passing the whole bag
+ * rejects valid multi-type issuance and would hand unrelated fields (e.g.
+ * identity data smuggled in `attributes`) to types that must never see them.
+ */
+export function attributesForCredentialType(
+  type: string,
+  attributes: Record<string, string>,
+): Record<string, string> {
+  const fields = ATTRIBUTE_FIELDS_BY_TYPE[type as CredentialType] ?? [];
+  const narrowed: Record<string, string> = {};
+  for (const field of fields) {
+    if (attributes[field] !== undefined) narrowed[field] = attributes[field];
+  }
+  return narrowed;
+}
+
 export interface IssueAndAuditParams {
   credentialTypes: string[];
   holder: string;
@@ -136,7 +170,7 @@ export async function issueAndAuditCredentials(params: IssueAndAuditParams): Pro
       issuerId,
       issuerName,
       expiry,
-      attribute: attributes,
+      attribute: attributesForCredentialType(type, attributes),
       claimParams,
     });
     credentials.push(credential);

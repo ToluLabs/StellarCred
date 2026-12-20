@@ -39,7 +39,7 @@ Horizon events are fetched with `order=asc` and a source paging token derived fr
 
 A read cursor identifies the **last row already returned**. The next page contains only rows strictly below that tuple:
 
-```
+```text
 ledger_sequence < L OR (ledger_sequence = L AND id < I)
 ```
 

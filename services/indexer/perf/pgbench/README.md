@@ -54,7 +54,7 @@ writes `perf/pgbench-report.json` (git-ignored; uploaded as a CI artifact).
 `src/latency-regression.ts` holds the rule, unit-tested in
 `src/latency-regression.test.ts`:
 
-```
+```text
 budget = max(baseline.averageLatencyMs × tolerance, absoluteFloorMs)
 ```
 

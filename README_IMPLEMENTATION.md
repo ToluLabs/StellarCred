@@ -1,5 +1,5 @@
 # Admin Rotation Implementation - Complete Summary
-**Issue #342: IssuerRegistry and CredentialVerifier Admin Rotation**
+**Issue #342:** IssuerRegistry and CredentialVerifier Admin Rotation
 
 ---
 
@@ -61,7 +61,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 ### Expected Results
-```
+```text
 ✅ All tests pass (12 new + existing)
 ✅ No test failures
 ✅ WASM artifacts generated
@@ -123,7 +123,7 @@ cargo clippy --all-targets -- -D warnings
 
 ## 📂 File Organization
 
-```
+```text
 contracts/
 ├── issuer_registry/
 │   └── src/
@@ -338,7 +338,7 @@ All criteria met for production deployment:
 
 ## 🎉 Completion Status
 
-```
+```text
 ┌─────────────────────────────────────────────────────┐
 │ ISSUE #342: Admin Rotation                          │
 │                                                      │
@@ -376,7 +376,7 @@ The admin rotation implementation for Issue #342 is **complete, tested, and read
 
 All 12 tests are properly structured and will verify proper authorization, role transfer, capability isolation, and event emission.
 
-**Status: ✅ READY FOR PRODUCTION**
+**Status:** ✅ READY FOR PRODUCTION
 
 ---
 

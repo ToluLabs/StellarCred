@@ -161,7 +161,7 @@ The SDK and server distinguish each failure state clearly:
 
 MIT
 
-# StellarCred Canonical Integration Example
+## StellarCred Canonical Integration Example
 
 A minimal, runnable reference application demonstrating the recommended StellarCred integration pattern end-to-end against Stellar Testnet.
 
@@ -176,7 +176,7 @@ This example covers the complete flow:
 
 ---
 
-## Security Notice: The Wallet-Spoofing Pitfall (#543)
+### Security Notice: The Wallet-Spoofing Pitfall (#543)
 
 When building an authenticated service or API gate, never rely solely on an untrusted wallet address provided in client headers, URL query parameters, or request bodies—even if you check `hasClaim(address)` on-chain.
 
@@ -190,14 +190,14 @@ Mitigation:
 
 ---
 
-## Quick Start
+### Quick Start
 
-### 1. Prerequisites
+#### 1. Prerequisites
 
 - Node.js 20+
 - `npm` or `pnpm`
 
-### 2. Configure Environment
+#### 2. Configure Environment
 
 Copy the example environment file:
 

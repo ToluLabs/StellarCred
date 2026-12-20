@@ -53,7 +53,7 @@ The table below outlines directives present across the legacy policy (`strict: f
 ## Design decisions
 
 - **No `'strict-dynamic'`**: Modern browsers interpreting `'strict-dynamic'` ignore `'self'` and host allowances for script loading. This would complicate loading dynamic bundles from `/bb/*` and Web Workers instantiated via same-origin scripts.
-- **Per-request nonces in middleware**: middleware.ts generates a nonce with Web Crypto (crypto.getRandomValues(), Base64-encoded) and sets it in two places on the request: the CSP header, which Next.js reads to stamp its own <script> tags, and an x-nonce header, which app/layout.tsx reads to stamp the inline theme script.
+- **Per-request nonces in middleware**: middleware.ts generates a nonce with Web Crypto (crypto.getRandomValues(), Base64-encoded) and sets it in two places on the request: the CSP header, which Next.js reads to stamp its own `<script>` tags, and an x-nonce header, which app/layout.tsx reads to stamp the inline theme script.
 - **Report-only first**: The strict policy ships as `Content-Security-Policy-Report-Only` initially to identify unexpected inline scripts or uncatalogued third-party endpoints in production environments without breaking user workflows.
 - **Badge embed exception (`/badge`)**: The verification badge route (`/badge`) is designed to be embedded on third-party sites (#532). Both legacy headers in `next.config.mjs` and dynamic policies in `middleware.ts` set `frame-ancestors *` (or restrict to origins defined in `BADGE_ALLOWED_ORIGINS`), ensuring badge embeds remain functional when `CSP_MODE=enforce` is active without loosening framing restrictions on other routes.
 

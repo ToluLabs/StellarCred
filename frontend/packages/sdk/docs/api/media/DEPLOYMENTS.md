@@ -22,7 +22,7 @@ make verify-deployment NETWORK=mainnet
 # or: ./scripts/verify-deployment.sh --network mainnet
 ```
 
-### What this single command verifies:
+### What this single command verifies
 1. **Contract IDs**: Fetches the authoritative contract IDs from this document for the specified network.
 2. **On-Chain Contract Versions**: Reads each contract's on-chain `version()` view via Soroban RPC simulation and decodes it to semver, asserting agreement.
 3. **Reproducible Rebuild**: Recompiles the contracts reproducibly (in the pinned Docker container `docker/Dockerfile.reproducible` or pinned local Rust toolchain) with `SOURCE_DATE_EPOCH=0`.
@@ -126,14 +126,14 @@ the same value that:
 - The `wasm-hashes-<commit>` CI artifact contains.
 
 Alternatively, search the Contract ID on a Stellar block explorer (like [Stellar.expert](https://stellar.expert)) and verify that the deployed WASM hash matches your locally computed hash.
-# Contract Deployments
+## Contract Deployments
 
 This file is the authoritative registry of deployed StellarCred contracts.
 
 Integrators should use the contract IDs recorded here rather than relying on
 environment variable examples, local configuration, or undocumented values.
 
-## Testnet
+### Testnet
 
 | Contract | Contract ID | Version | WASM Hash | Deploy Date |
 |---|---|---|---|---|
@@ -142,7 +142,7 @@ environment variable examples, local configuration, or undocumented values.
 | CredentialVerifier | TBD | TBD | TBD | TBD |
 | GatedPool | TBD | TBD | TBD | TBD |
 
-## Mainnet
+### Mainnet
 
 | Contract | Contract ID | Version | WASM Hash | Deploy Date |
 |---|---|---|---|---|
@@ -151,7 +151,7 @@ environment variable examples, local configuration, or undocumented values.
 | CredentialVerifier | TBD | TBD | TBD | TBD |
 | GatedPool | TBD | TBD | TBD | TBD |
 
-## Updating this registry
+### Updating this registry
 
 `DEPLOYMENTS.md` must be updated whenever a contract is deployed or upgraded.
 
@@ -168,7 +168,7 @@ a deployment is considered complete.
 
 Do not use `.env.example` as the authoritative source for deployed contract IDs.
 
-## Capability descriptor
+### Capability descriptor
 
 Every deployment also serves its live configuration as a machine-readable
 capability descriptor at `GET /api/capabilities` (issue #639): network,

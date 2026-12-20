@@ -27,7 +27,7 @@ reveals nothing about the holder.
 
 The chain works like a blockchain:
 
-```
+```text
 entry[0].hash = SHA256(timestamp, requestId, issuer, commitment, GENESIS)
 entry[1].hash = SHA256(timestamp, requestId, issuer, commitment, entry[0].hash)
 entry[2].hash = SHA256(timestamp, requestId, issuer, commitment, entry[1].hash)
@@ -51,14 +51,14 @@ AUDIT_LOG_PATH=PATH pnpm verify:audit-log
 Exit codes: `0` = chain intact, `1` = tampering or an unreadable/invalid file,
 `2` = bad usage.
 
-```
+```bash
 $ pnpm verify:audit-log
 audit log OK: 12 entries, chain intact (.data/audit-log.jsonl)
 ```
 
 After someone edits a commitment:
 
-```
+```bash
 $ pnpm verify:audit-log
 audit log TAMPERED: 12 entries, 3 problem(s) (.data/audit-log.jsonl)
   - entry 3: stored hash 0a9f... does not match recomputed hash c14b...

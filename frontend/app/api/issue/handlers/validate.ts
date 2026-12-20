@@ -247,15 +247,17 @@ export function validateIssueRequest(
 }
 
 /**
- * Resolve the tenant's signing key and build a client for it. Untenanted
- * requests return `undefined`, which makes the issuer service fall back to the
- * server's own key.
+ * Resolve the signing key and build a client for it: the tenant's own secret
+ * reference when a tenant is authenticated, otherwise the server's default
+ * issuer key from the secrets provider (falling back to the public demo key
+ * only when no secret is configured). Returning no client for untenanted
+ * requests would silently sign with the demo key even when a real default
+ * key is configured — the batch route already resolves it this way.
  */
 export async function resolveIssuerClient(
   tenant: Tenant | null | undefined,
-): Promise<IssuerClient | undefined> {
-  if (!tenant) return undefined;
-  const signingKey = await resolveIssuerSigningKey(tenant.config.signingKeySecretRef);
+): Promise<IssuerClient> {
+  const signingKey = await resolveIssuerSigningKey(tenant?.config.signingKeySecretRef);
   return createIssuerClient(signingKey);
 }
 

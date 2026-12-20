@@ -63,7 +63,7 @@ new `case` in the reader plus a v1→v2 migration, never a silent redefinition.
 `pnpm backfill:export` (or `node --import tsx scripts/backfill-export.ts`) reads
 one legacy file and writes one schema v1 artifact.
 
-```
+```bash
 node --import tsx scripts/backfill-export.ts --input FILE
      [--output FILE] [--format json|csv] [--generator NAME]
      [--dry-run] [--force]
@@ -116,13 +116,13 @@ Additional guards at the CLI layer:
 1. **Inventory** the legacy exports to backfill. They are ordinary JSON/CSV
    files; collect their paths.
 2. **Dry-run each file** and review the report:
-   ```
+   ```bash
    pnpm backfill:export -- --input ./exports/stellarcred-history-2025-12-01.json --dry-run
    ```
    Confirm `read / carried / skipped` numbers are what you expect. Investigate
    every `skipped` line before proceeding.
 3. **Backfill for real** once the dry-run is clean:
-   ```
+   ```bash
    pnpm backfill:export -- --input ./exports/stellarcred-history-2025-12-01.json \
         --output ./exports/v1/2025-12-01.json --generator "ops-backfill-v1"
    ```

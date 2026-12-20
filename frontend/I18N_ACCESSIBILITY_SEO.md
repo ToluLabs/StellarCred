@@ -140,21 +140,21 @@ useEffect(() => {
 ### Screen Reader Announcement Example
 
 **English Version:**
-```
+```text
 Button: "Current language: English" (or "English" if title not read)
 Expanded: false
 Haspopup: listbox
 ```
 
 When opened:
-```
+```text
 Listbox with options:
 - Option: "English" (selected)
 - Option: "Español" (not selected)
 ```
 
 **Spanish Version:**
-```
+```text
 Button: "Current language: Español"
 Expanded: true
 ```
@@ -306,7 +306,7 @@ return <html lang={locale} ...>
 - Consistent structure across locales
 
 **URL Patterns:**
-```
+```text
 /                    → English home
 /es                  → Spanish home
 /holder              → English holder dashboard
@@ -332,7 +332,7 @@ return <html lang={locale} ...>
 - No untranslated segments
 
 **Example:**
-```
+```text
 English: "Prove anything. Reveal nothing."
 Spanish: "Compruébalo todo. No reveles nada."
 (Idiomatic Spanish, not literal translation)
@@ -519,7 +519,7 @@ The StellarCred i18n implementation meets **WCAG 2.1 AA accessibility standards*
 5. Consider RTL language support for future expansion
 
 ### Resources for Review
-- **WCAG 2.1 Guidelines:** https://www.w3.org/WAI/WCAG21/quickref/
-- **SEO Multilingual Guide:** https://developers.google.com/search/docs/advanced/crawling-indexation/managing-multi-regional-sites
-- **hreflang Documentation:** https://developers.google.com/search/docs/advanced/crawling-indexation/localized-versions
-- **next-intl Accessibility:** https://next-intl-docs.vercel.app/
+- **WCAG 2.1 Guidelines:** <https://www.w3.org/WAI/WCAG21/quickref/>
+- **SEO Multilingual Guide:** <https://developers.google.com/search/docs/advanced/crawling-indexation/managing-multi-regional-sites>
+- **hreflang Documentation:** <https://developers.google.com/search/docs/advanced/crawling-indexation/localized-versions>
+- **next-intl Accessibility:** <https://next-intl-docs.vercel.app/>

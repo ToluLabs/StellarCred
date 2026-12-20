@@ -25,7 +25,7 @@ cargo test --locked
 - ✅ Total: 12 new + existing
 
 **Expected Output:**
-```
+```text
 running NNN tests
 ...
 test admin_can_transfer_to_new_admin ... ok
@@ -45,7 +45,7 @@ cargo build --release --target wasm32v1-none --locked
 ```
 
 **Expected Output:**
-```
+```text
 Compiling stellar_cred_issuer_registry ...
 Compiling stellar_cred_credential_verifier ...
     Finished release [optimized] target(s) in 45s
@@ -57,7 +57,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 **Expected Output:**
-```
+```text
 Checking stellar_cred_issuer_registry ...
 Checking stellar_cred_credential_verifier ...
     Finished check [unoptimized + debuginfo] target(s) in 20s
@@ -128,7 +128,7 @@ All of the following must be true:
 
 ## 📊 Expected Results Summary
 
-```
+```text
 Total Tests: 12+ (including existing tests)
 New Tests: 12
 Expected Pass Rate: 100%
@@ -173,7 +173,7 @@ If you need more details:
 
 ---
 
-## 🚀 Ready to Go!
+## 🚀 Ready to Go
 
 The implementation is complete and verified. Simply run:
 

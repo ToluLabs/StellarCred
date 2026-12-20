@@ -157,6 +157,9 @@ describe("CredentialSchemaCache (#1075)", () => {
     };
 
     const requests = Array.from({ length: 15 }, () => cache.getOrLoad(schema.id, loader));
+    // getOrLoad awaits the backing store before invoking the loader, so the
+    // loader (and its resolver) only runs once those lookups settle.
+    await vi.waitFor(() => expect(loadCalls).toBe(1));
     resolveLoader(schema);
     const results = await Promise.all(requests);
 

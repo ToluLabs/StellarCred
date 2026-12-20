@@ -62,7 +62,7 @@ This is the gate. It prints one line per pinned tool and exits non-zero if any
 version is wrong, so `make doctor && make build` short-circuits instead of
 producing a confusing compile error later. A passing run ends with:
 
-```
+```text
 All checks passed — environment is ready.
 ```
 

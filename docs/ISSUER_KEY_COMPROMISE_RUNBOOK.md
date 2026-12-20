@@ -48,7 +48,7 @@ until its expiry (up to 365 days) unless it is revoked explicitly (§4, Phase 4)
 
 ### Exposure window
 
-```
+```text
 T0 = earliest time the key could have been copied (be conservative)
 T1 = ledger timestamp of the revoke_issuer_key transaction
 ```

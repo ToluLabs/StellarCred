@@ -8,7 +8,7 @@
 ## 🔧 Problem
 
 The initial build failed with:
-```
+```text
 error: symbol too long: length 13, max 9
    --> contracts/issuer_registry/src/lib.rs:403:54
     |
@@ -154,5 +154,5 @@ The build issue has been resolved by shortening the event topic from "admin_chan
 
 All tests remain valid as they now check for the correct (short) topic name.
 
-**Status: ✅ READY FOR BUILD**
+**Status:** ✅ READY FOR BUILD
 
