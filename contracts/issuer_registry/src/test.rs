@@ -1800,13 +1800,11 @@ fn prop_retired_key_is_valid_only_within_its_window() {
 #[test]
 fn propose_trust_update_by_non_admin_panics() {
     let env = Env::default();
-    env.mock_all_auths();
     let h = deploy(&env);
     let issuer = Address::generate(&env);
-    let pubkey = BytesN::<64>::random(&env);
 
     let res = h.registry.mock_auths(&[]).try_propose_trust_update(
-        &TrustAction::RevokeIssuer { issuer_id: issuer },
+        &TrustAction::RevokeIssuer(issuer),
         &String::from_str(&env, "attempted by non-admin"),
     );
     assert!(res.is_err());
@@ -1828,28 +1826,21 @@ fn propose_then_approve_executes_underlying_action() {
     env.mock_all_auths();
     let h = deploy(&env);
     let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    let types = Vec::from_array(&env, [symbol_short!("kyc")]);
+    h.registry.register_issuer(&issuer, &pubkey, &types);
 
     // Proposal alone does not mutate state.
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer.clone() },
-        String::from_str(&env, "routine cleanup"),
+        &TrustAction::RevokeIssuer(issuer.clone()),
+        &String::from_str(&env, "routine cleanup"),
     );
     assert!(h.registry.pending_trust_update().is_some());
 
-    // Approve from a *different* admin address.
+    // Approve from a *different* admin role holder.
     let other_admin = Address::generate(&env);
-    h.registry
-        .mock_auths(&[MockAuth {
-            address: &other_admin,
-            invoke: &MockAuthInvoke {
-                contract: &h.registry.address,
-                fn_name: "approve_trust_update",
-                args: ().into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .try_approve_trust_update()
-        .unwrap();
+    h.registry.grant_role(&symbol_short!("admin"), &other_admin);
+    h.registry.approve_trust_update();
 
     assert!(h.registry.pending_trust_update().is_none());
 }
@@ -1862,8 +1853,8 @@ fn self_approval_is_forbidden() {
     let issuer = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
-        String::from_str(&env, "self-approval attempt"),
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "self-approval attempt"),
     );
 
     // Same admin (the proposer) tries to approve.
@@ -1882,8 +1873,8 @@ fn cancel_trust_update_clears_pending() {
     let issuer = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
-        String::from_str(&env, "will be cancelled"),
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "will be cancelled"),
     );
     assert!(h.registry.pending_trust_update().is_some());
 
@@ -1903,11 +1894,12 @@ fn reject_trust_update_clears_pending() {
     let issuer = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer },
-        String::from_str(&env, "will be rejected"),
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "will be rejected"),
     );
 
-    h.registry.reject_trust_update(String::from_str(&env, "not authorised"));
+    h.registry
+        .reject_trust_update(&String::from_str(&env, "not authorised"));
     assert!(h.registry.pending_trust_update().is_none());
 }
 
@@ -1920,17 +1912,20 @@ fn propose_trust_update_overwrites_pending() {
     let issuer_b = Address::generate(&env);
 
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer_a },
-        String::from_str(&env, "first"),
+        &TrustAction::RevokeIssuer(issuer_a),
+        &String::from_str(&env, "first"),
     );
     h.registry.propose_trust_update(
-        TrustAction::RevokeIssuer { issuer_id: issuer_b },
-        String::from_str(&env, "second overwrites first"),
+        &TrustAction::RevokeIssuer(issuer_b),
+        &String::from_str(&env, "second overwrites first"),
     );
 
     // Only the second is pending.
     let pending = h.registry.pending_trust_update().unwrap();
-    assert_eq!(pending.rationale, String::from_str(&env, "second overwrites first"));
+    assert_eq!(
+        pending.rationale,
+        String::from_str(&env, "second overwrites first")
+    );
 }
 
 #[test]
