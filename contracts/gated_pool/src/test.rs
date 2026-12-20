@@ -404,6 +404,7 @@ fn deploy_with_token(env: &Env) -> TokenHarness {
             symbol_short!("kyc"),
             None::<Option<u64>>,
             Some(token_addr.clone()),
+            c.admin.clone(),
         ),
     );
 
