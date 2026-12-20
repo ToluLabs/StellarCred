@@ -14,7 +14,6 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -82,9 +81,9 @@ async function main() {
   const inputs = buildInputs(type, cred);
   const { witness } = await noir.execute(inputs);
 
-  const gz = gzipSync(Buffer.from(witness));
-  writeFileSync(outputPath, gz);
-  console.log(`Witness written: ${outputPath} (${gz.length} bytes)`);
+  const bytes = Buffer.from(witness);
+  writeFileSync(outputPath, bytes);
+  console.log(`Witness written: ${outputPath} (${bytes.length} bytes)`);
 }
 
 main().catch((e) => {
