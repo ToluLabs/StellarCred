@@ -46,6 +46,13 @@ show_help() {
   grep '^#' "$0" | head -40 | sed 's/^# \{0,1\}//'
 }
 
+for arg in "$@"; do
+  if [[ "$arg" == "--help" || "$arg" == "-h" ]]; then
+    show_help
+    exit 0
+  fi
+done
+
 if [[ $# -lt 2 ]]; then
   show_help >&2
   exit 2

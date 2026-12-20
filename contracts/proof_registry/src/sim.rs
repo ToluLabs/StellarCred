@@ -42,17 +42,25 @@ pub fn simulate_proof_cost(
                 estimate.cpu_instructions
             } else {
                 #[cfg(any(test, feature = "testutils"))]
-                { budget.cpu_instruction_cost() }
+                {
+                    budget.cpu_instruction_cost()
+                }
                 #[cfg(not(any(test, feature = "testutils")))]
-                { 0 }
+                {
+                    0
+                }
             };
             let mem = if estimate.memory_bytes > 0 {
                 estimate.memory_bytes
             } else {
                 #[cfg(any(test, feature = "testutils"))]
-                { budget.memory_bytes_cost() }
+                {
+                    budget.memory_bytes_cost()
+                }
                 #[cfg(not(any(test, feature = "testutils")))]
-                { 0 }
+                {
+                    0
+                }
             };
             let read = if estimate.read_bytes > 0 {
                 estimate.read_bytes

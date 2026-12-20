@@ -129,7 +129,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
     let cancelled = false;
     const check = () => {
-      getNetworkOk().then((ok) => {
+      void getNetworkOk().then((ok) => {
         if (!cancelled) {
           setNetworkMismatch((prev) => {
             const mismatch = !ok;
