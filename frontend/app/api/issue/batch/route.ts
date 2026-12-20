@@ -377,7 +377,7 @@ async function executeBatchRequest(
         if (!registered) {
           cachedIssuerKeyCheck.set(issuerId, false);
         } else {
-          const localKey = localIssuerPubkeyBytes(customIssuerClient);
+          const localKey = localIssuerPubkeyBytes(signingIssuerClient);
           const matches = equals(registered, localKey);
           cachedIssuerKeyCheck.set(issuerId, matches);
         }

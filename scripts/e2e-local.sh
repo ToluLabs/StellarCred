@@ -15,19 +15,20 @@ set -a
 source .soroban/local-deployment.env
 set +a
 export STELLAR_NETWORK=standalone
-export STELLAR_RPC_URL="${NEXT_PUBLIC_RPC_URL:-http://127.0.0.1:8000/soroban/rpc}"
+export STELLAR_RPC_URL="${NEXT_PUBLIC_RPC_URL:-http://127.0.0.1:8000/rpc}"
+export STELLAR_NETWORK_PASSPHRASE="${NEXT_PUBLIC_NETWORK_PASSPHRASE:-Standalone Network ; February 2017}"
 
 SOURCE="${SOURCE:-stellarcred-local}"
 DEMO_NAME="stellarcred-e2e-$$"
 
 cleanup() {
   set +e
-  stellar keys delete --global "$DEMO_NAME" >/dev/null 2>&1 || true
+  stellar keys rm --force "$DEMO_NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 if ! stellar keys address "$DEMO_NAME" >/dev/null 2>&1; then
-  stellar keys generate --global "$DEMO_NAME" --network standalone >/dev/null
+  stellar keys generate "$DEMO_NAME" --network standalone >/dev/null
   DEMO_ADDRESS="$(stellar keys address "$DEMO_NAME")"
   curl -fsS "http://127.0.0.1:${STANDALONE_HORIZON_PORT:-8000}/friendbot?addr=$DEMO_ADDRESS" >/dev/null
 fi
