@@ -241,8 +241,8 @@ query_one() {
     is_verified \
     --holder "$DEMO_ADDRESS" \
     --credential_type "$type" 2>&1) || true
-  echo "DEBUG is_verified [$type]: $result" >&2
 
+  echo "RAW is_verified [$type]: $result"
   # Parse the XDR/JSON output — stellar CLI v26+ returns SCVal as JSON-like text.
   # Look for patterns like "[true," or "Bool(True)" in the output.
   if echo "$result" | grep -qiE '"True"|Bool\(True\)|^true|:\s*true'; then
