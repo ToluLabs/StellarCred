@@ -263,25 +263,10 @@ const MAX_LOGO_LEN: u32 = 256;
 #[contracttype]
 #[derive(Clone)]
 pub enum TrustAction {
-    RegisterIssuer {
-        issuer_id: Address,
-        pubkey: BytesN<64>,
-        credential_types: Vec<Symbol>,
-    },
-    RevokeIssuer {
-        issuer_id: Address,
-    },
-    RotateIssuerKey {
-        issuer_id: Address,
-        new_pubkey: BytesN<64>,
-        old_key_valid_until: u64,
-    },
-    SetIssuerMetadata {
-        issuer_id: Address,
-        name: Option<String>,
-        url: Option<String>,
-        logo: Option<String>,
-    },
+    RegisterIssuer(Address, BytesN<64>, Vec<Symbol>),
+    RevokeIssuer(Address),
+    RotateIssuerKey(Address, BytesN<64>, u64),
+    SetIssuerMetadata(Address, Option<String>, Option<String>, Option<String>),
 }
 
 #[contracttype]
@@ -1072,16 +1057,16 @@ pub fn approve_trust_update(env: Env) {
     // Dispatch to the underlying operation. Each callee re-checks the admin
     // role (already satisfied by us) and emits its own canonical event.
     match pending.action.clone() {
-        TrustAction::RegisterIssuer { issuer_id, pubkey, credential_types } => {
+        TrustAction::RegisterIssuer(issuer_id, pubkey, credential_types) => {
             Self::register_issuer(env.clone(), issuer_id, pubkey, credential_types);
         }
-        TrustAction::RevokeIssuer { issuer_id } => {
+        TrustAction::RevokeIssuer(issuer_id) => {
             Self::revoke_issuer(env.clone(), issuer_id);
         }
-        TrustAction::RotateIssuerKey { issuer_id, new_pubkey, old_key_valid_until } => {
+        TrustAction::RotateIssuerKey(issuer_id, new_pubkey, old_key_valid_until) => {
             Self::rotate_issuer_key(env.clone(), issuer_id, new_pubkey, old_key_valid_until);
         }
-        TrustAction::SetIssuerMetadata { issuer_id, name, url, logo } => {
+        TrustAction::SetIssuerMetadata(issuer_id, name, url, logo) => {
             Self::set_issuer_metadata(env.clone(), issuer_id, name, url, logo);
         }
     }
