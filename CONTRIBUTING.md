@@ -45,6 +45,22 @@ Two rules follow. The first is the one whose absence produced the duplicated
    root, `docs/EVENTS.md`; from another file in `docs/`, the sibling `EVENTS.md`;
    from a component, the full walk up (`../../docs/EVENTS.md`).
 
+### Documentation link checking
+
+Automated markdown link checkers can use [`.markdown-link-check.json`](.markdown-link-check.json)
+at the repository root to avoid false positives on intentional local and example URLs in
+documentation:
+
+- Local loopback addresses: `http(s)://localhost`, `127.0.0.1`, `[::1]`, and `0.0.0.0` (with optional port and path).
+- Reserved RFC 2606 example domains: `example.com`, `example.org`, `example.net`, and their subdomains (such as `api.example.com`).
+
+Real external links (such as GitHub repository URLs and Stellar documentation) are never ignored.
+To check links in a markdown file locally:
+
+```bash
+npx markdown-link-check --config .markdown-link-check.json README.md
+```
+
 ### Export pipeline
 
 The admin export system (issues [#783](https://github.com/ToluLabs/StellarCred/issues/783), [#784](https://github.com/ToluLabs/StellarCred/issues/784), and [#788](https://github.com/ToluLabs/StellarCred/issues/788)) lives under:
