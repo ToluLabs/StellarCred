@@ -1159,7 +1159,6 @@ impl CredentialVerifier {
 
     /// Approve an existing VK update proposal (#1011).
     /// Callable by an authorized signer who has not yet approved.
-    #[allow(deprecated)]
     /// Records an approval for an existing verification-key proposal.
     /// Each authorized signer may approve a proposal only once.
     ///
@@ -1171,6 +1170,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the signer is unauthorized, the proposal is absent, or the signer already approved it.
+    #[allow(deprecated)]
     pub fn approve_vk_update(env: Env, approver: Address, credential_type: Symbol, version: u32) {
         approver.require_auth();
 
@@ -1225,7 +1225,6 @@ impl CredentialVerifier {
 
     /// Cancel an active VK update proposal (#1011).
     /// Callable by an authorized signer or root admin.
-    #[allow(deprecated)]
     /// Cancels an active verification-key proposal before it is executed.
     /// An authorized signer or the root admin may cancel it.
     ///
@@ -1237,6 +1236,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the caller is unauthorized or no matching proposal exists.
+    #[allow(deprecated)]
     pub fn cancel_vk_proposal(env: Env, caller: Address, credential_type: Symbol, version: u32) {
         caller.require_auth();
 
