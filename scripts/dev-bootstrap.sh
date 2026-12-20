@@ -18,7 +18,7 @@ echo "==> Starting ephemeral Stellar Standalone"
 $COMPOSE up -d --wait
 
 HORIZON_URL="${HORIZON_URL:-http://127.0.0.1:${STANDALONE_HORIZON_PORT:-8000}}"
-RPC_URL="${RPC_URL:-http://127.0.0.1:${STANDALONE_RPC_PORT:-8000}/soroban/rpc}"
+RPC_URL="${RPC_URL:-http://127.0.0.1:${STANDALONE_RPC_PORT:-8000}/rpc}"
 
 echo "==> Waiting for Horizon and Soroban RPC"
 for _ in $(seq 1 60); do
