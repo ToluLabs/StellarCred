@@ -31,7 +31,10 @@ export function verifySecureDownloadToken(token: string): { isValid: boolean; pa
     const [payloadString, signature] = parts;
     const expectedSignature = crypto.createHmac('sha256', SIGNING_SECRET).update(payloadString).digest('base64url');
 
-    if (signature !== expectedSignature) {
+    const signatureBytes = Buffer.from(signature, 'base64url');
+    const expectedBytes = Buffer.from(expectedSignature, 'base64url');
+    if (signatureBytes.length !== expectedBytes.length ||
+        !crypto.timingSafeEqual(signatureBytes, expectedBytes)) {
       return { isValid: false, error: 'Invalid token signature' };
     }
 
