@@ -98,14 +98,14 @@ banner "Creating demo wallet"
 DEMO_NAME="stcreddemo-$(date +%s)"
 info "Generating key and funding via friendbot..."
 if [ "$NETWORK" = "standalone" ]; then
-  stellar keys generate --global "$DEMO_NAME" --network "$NETWORK" 2>/dev/null || \
+  stellar keys generate "$DEMO_NAME" --network "$NETWORK" 2>/dev/null || \
     fail "Failed to create local wallet. Check that stellar CLI is configured for the standalone network."
   DEMO_ADDRESS="$(stellar keys address "$DEMO_NAME")"
   FRIENDBOT_URL="${FRIENDBOT_URL:-http://127.0.0.1:${STANDALONE_HORIZON_PORT:-8000}/friendbot}"
   curl -fsS "$FRIENDBOT_URL?addr=$DEMO_ADDRESS" >/dev/null || \
     fail "Failed to fund local wallet. Check that local friendbot is reachable at $FRIENDBOT_URL."
 else
-  if ! stellar keys generate --global "$DEMO_NAME" --network "$NETWORK" --fund 2>/dev/null; then
+  if ! stellar keys generate "$DEMO_NAME" --network "$NETWORK" --fund 2>/dev/null; then
     fail "Failed to create/fund wallet. Check that stellar CLI is configured for testnet and friendbot is reachable."
   fi
   DEMO_ADDRESS="$(stellar keys address "$DEMO_NAME")"

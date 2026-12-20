@@ -56,7 +56,7 @@ stellar network add "$NETWORK" \
   --network-passphrase "Standalone Network ; February 2017" >/dev/null 2>&1 || true
 
 if ! stellar keys address "$SOURCE" >/dev/null 2>&1; then
-  stellar keys generate --global "$SOURCE" --network "$NETWORK" >/dev/null
+  stellar keys generate "$SOURCE" --network "$NETWORK" >/dev/null
 fi
 DEPLOYER_ADDRESS="$(stellar keys address "$SOURCE")"
 if ! curl -fsS "$HORIZON_URL/accounts/$DEPLOYER_ADDRESS" >/dev/null 2>&1; then

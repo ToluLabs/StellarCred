@@ -9,7 +9,7 @@
 #
 # Usage:
 #   # One-time: generate and fund a testnet account
-#   stellar keys generate --global benchmarker --network testnet --fund
+#   stellar keys generate benchmarker --network testnet --fund
 #
 #   # Full run (deploys fresh contracts, then benchmarks every function)
 #   SOURCE=benchmarker bash scripts/benchmark.sh
