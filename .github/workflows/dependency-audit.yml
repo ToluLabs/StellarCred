@@ -24,6 +24,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Audit Rust dependencies
         run: cargo install cargo-audit --locked && cargo audit
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
       - name: Audit frontend dependencies
         working-directory: frontend
         run: pnpm audit --audit-level high
