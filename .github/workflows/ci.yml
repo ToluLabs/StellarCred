@@ -425,7 +425,7 @@ jobs:
       - name: Compile circuits
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range age_verification composite_policy fractional_ownership; do
             echo "=== $dir ==="
             (cd "$dir" && nargo compile)
           done
@@ -534,10 +534,15 @@ jobs:
       - name: Check benchmark.sh syntax
         run: bash -n ../scripts/benchmark.sh
 
+      - name: Validate toolchain regression manifest and unit tests (#1033)
+        run: |
+          node scripts/toolchain-regression.mjs --check-manifest
+          node --test scripts/toolchain-regression.test.mjs
+
       - name: Run Noir unit tests (nargo test)
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range; do
+          for dir in lib commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range age_verification composite_policy fractional_ownership; do
             echo "=== nargo test $dir ==="
             (cd "$dir" && nargo test)
           done
