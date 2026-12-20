@@ -283,6 +283,58 @@ const VK_TTL: u32 = 180 * DAY_IN_LEDGERS;
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 90 * 86_400;
 
 #[contracttype]
+#[derive(Clone)]
+pub struct VkTimelockConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct VkProposal {
+    pub credential_type: Symbol,
+    pub version: u32,
+    pub vk: Bytes,
+    pub proposed_by: Address,
+    pub proposed_at: u64,
+    pub approvals: Vec<Address>,
+    pub approved_at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkTimelockConfigured {
+    pub admin: Address,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkProposed {
+    pub proposer: Address,
+    pub version: u32,
+    pub proposed_at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkApproved {
+    pub approver: Address,
+    pub version: u32,
+    pub approvals_count: u32,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkCancelled {
+    pub caller: Address,
+    pub version: u32,
+}
+
+#[contracttype]
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
