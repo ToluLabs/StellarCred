@@ -186,6 +186,7 @@ describe("circuit-artifact-integrity (#1094)", () => {
       }
       if (u === "/circuits/kyc.json") {
         return new Response(new Uint8Array(artifactBytes), { status: 200 });
+        return new Response(artifactBytes.buffer.slice(0) as ArrayBuffer, { status: 200 });
       }
       return new Response("Not Found", { status: 404 });
     }) as unknown as typeof fetch;

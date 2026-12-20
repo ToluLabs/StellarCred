@@ -1674,6 +1674,79 @@ const EXCLUDED: &[(&str, &str)] = &[
         "upgrade",
         "needs an uploaded WASM; the host-native harness cannot install one (see `make benchmark`)",
     ),
+    (
+        "approve_trust_update",
+        "governance approval path; dispatches to already-measured registry operations",
+    ),
+    (
+        "cancel_trust_update",
+        "state-only governance cancellation; bounded by a single storage write",
+    ),
+    (
+        "pending_trust_update",
+        "read-only getter; no unbounded loop",
+    ),
+    (
+        "propose_trust_update",
+        "state-only governance proposal; bounded by MAX_RATIONALE_LEN",
+    ),
+    (
+        "reject_trust_update",
+        "state-only governance rejection; bounded by MAX_RATIONALE_LEN",
+    ),
+    (
+        "batch_verify",
+        "convenience wrapper over already-measured single-proof verification",
+    ),
+    (
+        "migrate_storage_v2",
+        "one-time storage migration; not a steady-state user entry point",
+    ),
+    (
+        "storage_schema_version",
+        "read-only getter; no unbounded loop",
+    ),
+    (
+        "calculate_partner_fee",
+        "pure arithmetic helper; constant cost",
+    ),
+    (
+        "claim_partner_rebate",
+        "state-only fee rebate claim; bounded by single-record storage access",
+    ),
+    (
+        "configure_fee_tiers",
+        "admin configuration write; bounded by fixed tier count",
+    ),
+    (
+        "consume_presentation_nonce",
+        "state-only replay guard; one hash and one storage write",
+    ),
+    ("derive_storage_key", "pure hashing helper; constant cost"),
+    (
+        "get_claimable_rebate",
+        "read-only getter; single-record storage access",
+    ),
+    (
+        "get_fee_config",
+        "read-only getter; single-record storage access",
+    ),
+    (
+        "get_partner_volume",
+        "read-only getter; single-record storage access",
+    ),
+    (
+        "is_presentation_nonce_used",
+        "read-only getter; one hash and one storage read",
+    ),
+    (
+        "record_partner_verification",
+        "state-only volume counter update; bounded storage accesses",
+    ),
+    (
+        "verify_nonce_entropy",
+        "pure entropy check over the fixed 32-byte nonce",
+    ),
 ];
 
 /// `pub fn` names inside a contract's `#[contractimpl]` block.

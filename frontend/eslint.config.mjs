@@ -41,6 +41,7 @@ const eslintConfig = defineConfig([
         projectService: {
           allowDefaultProject: ["lib/theme.test.ts"],
         },
+        projectService: { allowDefaultProject: ["lib/theme.test.ts"] },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -56,6 +57,18 @@ const eslintConfig = defineConfig([
       "prefer-const": "warn",
       "@typescript-eslint/no-floating-promises": ["warn", { ignoreVoid: true }],
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
+    },
+  },
+  {
+    // Soroban-generated contract client bindings contain framework helper
+    // types and declaration merging that trigger these rules. The normal lint
+    // script does not scan packages/, but lint-staged lints any staged entry
+    // point, so keep the generated bindings exempt there too.
+    files: ["packages/*/src/index.ts"],
+    rules: {
+      "@typescript-eslint/no-unused-vars": "off",
+      "@typescript-eslint/ban-ts-comment": "off",
+      "@typescript-eslint/no-unsafe-declaration-merging": "off",
     },
   },
   globalIgnores([

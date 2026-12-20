@@ -28,6 +28,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: 9
+      - name: Install Node and pnpm
 
       - name: Install Node
         uses: actions/setup-node@v7
@@ -56,7 +57,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo install stellar-cli --locked --version 27.0.0
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-1-3
+          curl -fsSL -o /tmp/stellar-cli.tar.gz \
+            https://github.com/stellar/stellar-cli/releases/download/v27.0.0/stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz
+          sudo tar -xzf /tmp/stellar-cli.tar.gz -C /usr/local/bin
           stellar --version
 
       - name: Install Noir and Barretenberg
@@ -75,8 +80,23 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.nargo/bin:$HOME/.bb:$PATH"
-          make dev-setup
-          make e2e-local
+          run_with_annotation() {
+            local name="$1"; shift
+            local log="$RUNNER_TEMP/${name}.log"
+            set +e
+            "$@" >"$log" 2>&1
+            local code=$?
+            set -e
+            cat "$log"
+            if [ "$code" -ne 0 ]; then
+              local msg
+              msg="$(tail -n 60 "$log" | tr '\n' '|' | tr '\r' ' ' | sed 's/%/%25/g')"
+              echo "::error title=${name} failed::${msg}"
+              exit "$code"
+            fi
+          }
+          run_with_annotation dev-setup make dev-setup
+          run_with_annotation e2e-local make e2e-local
 
   happy-path-testnet:
     name: Full happy path on ephemeral testnet
@@ -100,6 +120,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: 9
+      - name: Install Node and pnpm
 
       - name: Install Node
         uses: actions/setup-node@v7
@@ -137,7 +158,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo install stellar-cli --locked --version 27.0.0
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-1-3
+          curl -fsSL -o /tmp/stellar-cli.tar.gz \
+            https://github.com/stellar/stellar-cli/releases/download/v27.0.0/stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz
+          sudo tar -xzf /tmp/stellar-cli.tar.gz -C /usr/local/bin
           stellar --version
 
       - name: Install Noir and Barretenberg

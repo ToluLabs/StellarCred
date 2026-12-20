@@ -548,7 +548,7 @@ export function useCredentialSync(): Credential[] {
   const [credentials, setCredentials] = useState<Credential[]>([]);
 
   const reload = useCallback(() => {
-    loadCredentials().then(setCredentials);
+    void loadCredentials().then(setCredentials);
   }, []);
 
   // Debounced reload to avoid thrash on rapid writes

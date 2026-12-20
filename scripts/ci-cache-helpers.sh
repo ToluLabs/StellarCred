@@ -157,6 +157,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     invalidate|cache-invalidate) ci_cache_invalidate ;;
     build-fast) ci_build_fast ;;
     report) ci_report ;;
+    --help|-h)
+      sed -n '1,23p' "$0" | sed 's/^# \?//'
+      exit 0
+      ;;
     *)
       echo "Usage: $0 {prepare|cache-key|cache-paths|restore|save|invalidate|build-fast|report}" >&2
       exit 1

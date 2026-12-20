@@ -15,7 +15,10 @@ import {
 
 const tmpDirs: string[] = [];
 
-function createMockNextBuild(files: Record<string, string>, appManifest?: Record<string, string[]>) {
+function createMockNextBuild(
+  files: Record<string, string>,
+  appManifest?: Record<string, string[]>,
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-next-bundle-"));
   tmpDirs.push(dir);
 
@@ -94,7 +97,17 @@ describe("bundle-size-diff (#1100)", () => {
       },
     );
 
-    const stats = measureNextBuild(nextDir);
+    const stats = measureNextBuild(nextDir) as unknown as {
+      schemaVersion: number;
+      routes: Record<string, { raw: number; gzip: number; files: number }>;
+      assets: {
+        vendorChunks: { count: number };
+        appChunks: { count: number };
+        sharedChunks: { count: number };
+        totalCss: { count: number };
+      };
+      analyzerReports: string[];
+    };
 
     expect(stats.schemaVersion).toBe(1);
     const routes = stats.routes as Record<string, { gzip: number }>;
@@ -153,10 +166,7 @@ describe("bundle-size-diff (#1100)", () => {
   });
 
   it("wires .github/workflows/bundle-size-diff.yml to @next/bundle-analyzer and PR comment marker", () => {
-    const workflowPath = path.resolve(
-      __dirname,
-      "../../.github/workflows/bundle-size-diff.yml",
-    );
+    const workflowPath = path.resolve(__dirname, "../../.github/workflows/bundle-size-diff.yml");
     const workflow = fs.readFileSync(workflowPath, "utf8");
     expect(workflow).toContain('ANALYZE: "true"');
     expect(workflow).toContain("head/frontend/.next/analyze");

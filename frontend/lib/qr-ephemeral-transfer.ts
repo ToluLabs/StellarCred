@@ -169,22 +169,15 @@ async function deriveSessionMaterial(params: {
 }): Promise<{ aesKey: CryptoKey; sasCode: string }> {
   const peerKey = await importPeerP256PublicKey(params.peerPublicKeyRaw);
   const sharedBits = new Uint8Array(
-    await crypto.subtle.deriveBits(
-      { name: "ECDH", public: peerKey },
-      params.localPrivateKey,
-      256,
-    ),
+    await crypto.subtle.deriveBits({ name: "ECDH", public: peerKey }, params.localPrivateKey, 256),
   );
 
   let hkdfBaseKey: CryptoKey;
   try {
-    hkdfBaseKey = await crypto.subtle.importKey(
-      "raw",
-      sharedBits as BufferSource,
-      "HKDF",
-      false,
-      ["deriveKey", "deriveBits"],
-    );
+    hkdfBaseKey = await crypto.subtle.importKey("raw", sharedBits as BufferSource, "HKDF", false, [
+      "deriveKey",
+      "deriveBits",
+    ]);
   } finally {
     zeroizeBytes(sharedBits);
   }
@@ -219,8 +212,7 @@ async function deriveSessionMaterial(params: {
     ),
   );
 
-  const sasNum =
-    ((sasBits[0] << 24) | (sasBits[1] << 16) | (sasBits[2] << 8) | sasBits[3]) >>> 0;
+  const sasNum = ((sasBits[0] << 24) | (sasBits[1] << 16) | (sasBits[2] << 8) | sasBits[3]) >>> 0;
   const sasCode = String(sasNum % 1_000_000).padStart(6, "0");
   zeroizeBytes(sasBits);
 
@@ -294,7 +286,10 @@ export function parseReceiverOfferQr(uri: string, now: number = Date.now()): QrO
   const expStr = parsed.searchParams.get("exp");
 
   if (!sessionId || !pkB64 || !expStr) {
-    throw new QrTransferProtocolError("INVALID_URI", "Missing required parameters in QR offer URI.");
+    throw new QrTransferProtocolError(
+      "INVALID_URI",
+      "Missing required parameters in QR offer URI.",
+    );
   }
 
   const expiresAt = Number(expStr);
