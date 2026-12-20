@@ -42,7 +42,7 @@ export class IssuerSigner {
         "USING PUBLIC DEMO ISSUER KEY — not for production. Set ISSUER_PRIVATE_KEY to use a real issuer key.",
       );
     }
-    this.client = new IssuerClient({ privateKey: privateKeyHex });
+    this.client = new IssuerClient({ privateKey: key });
   }
 
   publicKey(): { x: number[]; y: number[] } {

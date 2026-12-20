@@ -73,7 +73,12 @@ export function QrScanner({
       const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const code = jsQR(frame.data, frame.width, frame.height);
       if (code?.data) {
-        const { topLeftCorner: a, topRightCorner: b, bottomRightCorner: c, bottomLeftCorner: d } = code.location;
+        const {
+          topLeftCorner: a,
+          topRightCorner: b,
+          bottomRightCorner: c,
+          bottomLeftCorner: d,
+        } = code.location;
         const raw = boundingBoxFromCorners([a, b, c, d]);
         if (raw) setBox(boxToPercent(raw, frame.width, frame.height));
         streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -108,7 +113,7 @@ export function QrScanner({
         if (!video) return;
         video.srcObject = stream;
         await video.play();
-        if (!cancelled) tick();
+        if (!cancelled) void tick();
       } catch (e) {
         if (cancelled) return;
         const name = (e as { name?: string }).name;
@@ -122,7 +127,7 @@ export function QrScanner({
       }
     }
 
-    start();
+    void start();
 
     return () => {
       cancelled = true;
@@ -170,8 +175,13 @@ export function QrScanner({
             background: "#000",
           }}
         >
-          {/* eslint-disable-next-line jsx-a11y/media-has-caption -- live camera feed, not pre-recorded media */}
-          <video ref={videoRef} muted playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          {}
+          <video
+            ref={videoRef}
+            muted
+            playsInline
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
           {/* Targeting frame: always-visible guide so users know where to aim */}
           <div
             aria-hidden="true"
@@ -207,7 +217,12 @@ export function QrScanner({
               aria-label="Select camera"
               value={deviceId ?? ""}
               onChange={(e) => setDeviceId(e.target.value || undefined)}
-              style={{ flex: 1, padding: "0.4rem", borderRadius: "var(--radius)", border: "1px solid var(--border)" }}
+              style={{
+                flex: 1,
+                padding: "0.4rem",
+                borderRadius: "var(--radius)",
+                border: "1px solid var(--border)",
+              }}
             >
               <option value="">Default (rear) camera</option>
               {cameras.map((c) => (
