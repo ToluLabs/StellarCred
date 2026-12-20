@@ -7,8 +7,6 @@ on:
   schedule:
     - cron: "17 3 * * *"
 
-# This workflow is intentionally not attached to pull_request. Protected
-# environment secrets are never available to fork PRs or arbitrary branches.
 permissions:
   contents: read
 
@@ -27,15 +25,16 @@ jobs:
           toolchain: "1.93.1"
           targets: wasm32v1-none
 
-      - name: Install Node and pnpm
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Install Node
         uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 9
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -86,15 +85,17 @@ jobs:
           toolchain: "1.93.1"
           targets: wasm32v1-none
 
-      - name: Install Node and pnpm
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Install Node
         uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 9
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
@@ -106,8 +107,7 @@ jobs:
       - name: Run browser prover E2E test
         shell: bash
         working-directory: frontend
-        run: |
-          pnpm exec playwright test e2e/browser-prover-e2e.spec.ts
+        run: pnpm exec playwright test e2e/browser-prover-e2e.spec.ts
 
       - name: Install Stellar CLI
         shell: bash
@@ -166,4 +166,3 @@ jobs:
           name: stellarcred-e2e-log
           path: e2e.log
           retention-days: 7
-
