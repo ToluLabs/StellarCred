@@ -17,7 +17,7 @@ BB_VERSION      := 0.87.0
 NODE_MAJOR      := 20
 PNPM_MAJOR      := 9
 
-.PHONY: help all build test lint fmt clean check-api-reference doctor \
+.PHONY: help all build test lint fmt clean check-api-reference check-package-engines doctor \
         dev-setup bootstrap e2e-local \
         verify-deployment \
         build-contracts test-contracts lint-contracts \
@@ -101,6 +101,11 @@ fmt:
 ## check-api-reference: Verify the ProofRegistry API reference matches the contract source
 check-api-reference:
 	node .github/scripts/check-api-reference.mjs
+
+## check-package-engines: Verify every package.json declares the same engines.node range
+check-package-engines:
+	node .github/scripts/check-package-engines.mjs
+	node --test .github/scripts/check-package-engines.test.mjs
 
 ## verify-deployment: Verify contract IDs, versions, WASM hashes, and VKs end to end for a network
 NETWORK ?= testnet
