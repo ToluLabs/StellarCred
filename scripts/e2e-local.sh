@@ -15,7 +15,7 @@ set -a
 source .soroban/local-deployment.env
 set +a
 export STELLAR_NETWORK=standalone
-export STELLAR_RPC_URL="${NEXT_PUBLIC_RPC_URL:-http://127.0.0.1:8000/soroban/rpc}"
+export STELLAR_RPC_URL="${NEXT_PUBLIC_RPC_URL:-http://127.0.0.1:8000/rpc}"
 
 SOURCE="${SOURCE:-stellarcred-local}"
 DEMO_NAME="stellarcred-e2e-$$"

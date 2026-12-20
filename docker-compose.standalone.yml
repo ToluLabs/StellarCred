@@ -1,7 +1,10 @@
 services:
   stellar:
     image: stellar/quickstart:latest
-    command: --standalone --enable-soroban-rpc --enable-log-file
+    # Current quickstart flags: --standalone is deprecated (replaced by
+    # --local) and --enable-log-file no longer exists (unknown args make
+    # the container exit 1 immediately); --logs streams service logs.
+    command: --local --enable core,horizon,rpc --logs
     ports:
       - "${STANDALONE_HORIZON_PORT:-8000}:8000"
       - "${STANDALONE_RPC_PORT:-8001}:8001"
@@ -10,9 +13,12 @@ services:
         - CMD-SHELL
         - |
           curl -fsS http://localhost:8000/friendbot >/dev/null &&
-          curl -fsS -X POST http://localhost:8000/soroban/rpc \
+          (curl -fsS -X POST http://localhost:8000/rpc \
             -H 'Content-Type: application/json' \
-            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null ||
+           curl -fsS -X POST http://localhost:8000/soroban/rpc \
+            -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null)
       interval: 5s
       timeout: 5s
       retries: 30
