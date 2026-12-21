@@ -15,6 +15,7 @@ import { auditLogAppend, auditLogBootstrap, auditLogFilePath, auditLogPersist } 
 import { logger, stripSensitiveFields } from "./logger";
 import { resolveSigningKey } from "./secrets-vault";
 import { demoIssuerPrivateKeyHex } from "./issuer-service";
+import { attributesForType } from "./attribute-normalizer";
 
 export interface SignParams {
   type: CredentialType;
@@ -72,7 +73,9 @@ export class IssuerSigner {
       issuerId,
       issuerName,
       expiry,
-      attribute,
+      // See lib/issuer-service: the per-type SDK schema is `.strict()`, so a
+      // multi-type attribute map must be narrowed to this type's keys.
+      attribute: attributesForType(type, attribute),
       claimParams,
     });
 

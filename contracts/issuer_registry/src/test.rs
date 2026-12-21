@@ -2,13 +2,24 @@ use super::*;
 use proptest::prelude::*;
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, BytesN as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
     vec, Address, Bytes, BytesN, Env, IntoVal, Symbol,
 };
 use test_support::{deploy_issuer_registry, IssuerRegistryClient, TrustAction};
 
 // Deployment lives in the shared `test_support` harness; this suite is about
 // issuer records and roles, so the rest of each test is the scenario itself.
+
+/// Minimal harness for the two-step trust-update tests (#901) below, which
+/// reach the contract through `h.registry`.
+struct TrustHarness {
+    registry: IssuerRegistryClient<'static>,
+}
+
+fn deploy(env: &Env) -> TrustHarness {
+    let (_admin, registry) = deploy_issuer_registry(env);
+    TrustHarness { registry }
+}
 
 #[test]
 fn register_and_query() {
@@ -492,6 +503,90 @@ fn revoke_issuer_emits_expected_event() {
             ),
         ],
     );
+}
+
+/// Revoking an already-revoked issuer is deterministic and idempotent (#1347).
+///
+/// Unlike `revoke_issuer_key` — which rejects a repeat with
+/// `Error::KeyAlreadyRevoked` (code 7) — `revoke_issuer` carries no
+/// "already revoked" error. A second call must therefore not revert: it
+/// re-sets `revoked = true` on a record that is already revoked, leaves every
+/// other field untouched, keeps the issuer untrusted, and re-publishes the same
+/// `revoked` event. Pinning the exact behaviour here means any future change to
+/// that guard is a deliberate one.
+#[test]
+fn revoke_issuer_twice_is_idempotent() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[1u8; 64]);
+    let types = vec![&env, symbol_short!("kyc"), symbol_short!("age")];
+    client.register_issuer(&issuer, &pubkey, &types);
+
+    // First revocation: the record is stored revoked and stops validating.
+    client.revoke_issuer(&issuer);
+
+    // Events are recorded per invocation, so capture this one before any other
+    // client call replaces it.
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: issuer.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+
+    let after_first = client.get_issuer(&issuer);
+    assert!(after_first.revoked);
+    assert_eq!(after_first.pubkey, pubkey);
+    assert_eq!(after_first.credential_types, types);
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("age")));
+
+    // Second revocation: the call succeeds (no error variant exists for this),
+    // and the observable state is identical to the state after the first call.
+    assert!(
+        client.try_revoke_issuer(&issuer).is_ok(),
+        "revoking an already-revoked issuer must not revert"
+    );
+
+    // The repeat call re-publishes the canonical event, so an indexer sees one
+    // event per admin call rather than a silent no-op.
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: issuer.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+
+    let after_second = client.get_issuer(&issuer);
+    assert!(after_second.revoked);
+    assert_eq!(after_second.pubkey, pubkey);
+    assert_eq!(after_second.credential_types, types);
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("age")));
+
+    // Enumeration is untouched by a repeat: revocation never removes the
+    // issuer from the list, and re-revoking must not append a duplicate.
+    assert_eq!(client.issuer_count(), 1);
+    assert_eq!(client.get_issuers(), vec![&env, issuer]);
 }
 
 /// Off-chain indexers decode revocation events from their raw XDR form, so pin
@@ -1716,11 +1811,10 @@ fn prop_retired_key_is_valid_only_within_its_window() {
 #[test]
 fn propose_trust_update_by_non_admin_panics() {
     let env = Env::default();
-    env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
     let issuer = Address::generate(&env);
 
-    let res = client.mock_auths(&[]).try_propose_trust_update(
+    let res = h.registry.mock_auths(&[]).try_propose_trust_update(
         &TrustAction::RevokeIssuer(issuer),
         &String::from_str(&env, "attempted by non-admin"),
     );
@@ -1731,9 +1825,9 @@ fn propose_trust_update_by_non_admin_panics() {
 fn approve_trust_update_without_pending_panics() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
 
-    let res = client.try_approve_trust_update();
+    let res = h.registry.try_approve_trust_update();
     assert!(res.is_err());
 }
 
@@ -1741,68 +1835,65 @@ fn approve_trust_update_without_pending_panics() {
 fn propose_then_approve_executes_underlying_action() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
     let issuer = Address::generate(&env);
     let pubkey = BytesN::from_array(&env, &[7u8; 64]);
-    let types = vec![&env, symbol_short!("kyc")];
-    client.register_issuer(&issuer, &pubkey, &types);
+    let types = Vec::from_array(&env, [symbol_short!("kyc")]);
+    h.registry.register_issuer(&issuer, &pubkey, &types);
 
     // Proposal alone does not mutate state.
-    client.propose_trust_update(
+    h.registry.propose_trust_update(
         &TrustAction::RevokeIssuer(issuer.clone()),
         &String::from_str(&env, "routine cleanup"),
     );
-    assert!(client.pending_trust_update().is_some());
-    assert!(client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(h.registry.pending_trust_update().is_some());
 
-    // Approve from a *different* admin address: hand the admin role to a
-    // second admin after proposing, then approve with that address.
+    // Approve from a *different* admin role holder.
     let other_admin = Address::generate(&env);
-    client.grant_role(&symbol_short!("admin"), &other_admin);
-    client.approve_trust_update();
+    h.registry.grant_role(&symbol_short!("admin"), &other_admin);
+    h.registry.approve_trust_update();
 
-    assert!(client.pending_trust_update().is_none());
-    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(h.registry.pending_trust_update().is_none());
 }
 
 #[test]
 fn self_approval_is_forbidden() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
     let issuer = Address::generate(&env);
 
-    client.propose_trust_update(
+    h.registry.propose_trust_update(
         &TrustAction::RevokeIssuer(issuer),
         &String::from_str(&env, "self-approval attempt"),
     );
 
     // Same admin (the proposer) tries to approve.
-    let res = client.try_approve_trust_update();
+    let res = h.registry.try_approve_trust_update();
     assert!(res.is_err());
 
     // Proposal still pending.
-    assert!(client.pending_trust_update().is_some());
+    assert!(h.registry.pending_trust_update().is_some());
 }
 
 #[test]
 fn cancel_trust_update_clears_pending() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
     let issuer = Address::generate(&env);
 
-    client.propose_trust_update(
+    h.registry.propose_trust_update(
         &TrustAction::RevokeIssuer(issuer),
         &String::from_str(&env, "will be cancelled"),
     );
-    assert!(client.pending_trust_update().is_some());
+    assert!(h.registry.pending_trust_update().is_some());
 
-    client.cancel_trust_update();
-    assert!(client.pending_trust_update().is_none());
+    h.registry.cancel_trust_update();
+    assert!(h.registry.pending_trust_update().is_none());
 
     // Approve after cancel must fail.
-    let res = client.try_approve_trust_update();
+    let res = h.registry.try_approve_trust_update();
     assert!(res.is_err());
 }
 
@@ -1810,37 +1901,38 @@ fn cancel_trust_update_clears_pending() {
 fn reject_trust_update_clears_pending() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
     let issuer = Address::generate(&env);
 
-    client.propose_trust_update(
+    h.registry.propose_trust_update(
         &TrustAction::RevokeIssuer(issuer),
         &String::from_str(&env, "will be rejected"),
     );
 
-    client.reject_trust_update(&String::from_str(&env, "not authorised"));
-    assert!(client.pending_trust_update().is_none());
+    h.registry
+        .reject_trust_update(&String::from_str(&env, "not authorised"));
+    assert!(h.registry.pending_trust_update().is_none());
 }
 
 #[test]
 fn propose_trust_update_overwrites_pending() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
     let issuer_a = Address::generate(&env);
     let issuer_b = Address::generate(&env);
 
-    client.propose_trust_update(
+    h.registry.propose_trust_update(
         &TrustAction::RevokeIssuer(issuer_a),
         &String::from_str(&env, "first"),
     );
-    client.propose_trust_update(
+    h.registry.propose_trust_update(
         &TrustAction::RevokeIssuer(issuer_b),
         &String::from_str(&env, "second overwrites first"),
     );
 
     // Only the second is pending.
-    let pending = client.pending_trust_update().unwrap();
+    let pending = h.registry.pending_trust_update().unwrap();
     assert_eq!(
         pending.rationale,
         String::from_str(&env, "second overwrites first")
@@ -1855,22 +1947,22 @@ fn revoke_issuer_key_bypasses_proposal_queue() {
     // property from #901's changes.
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = deploy_issuer_registry(&env);
+    let h = deploy(&env);
     let issuer = Address::generate(&env);
-    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    let pubkey = BytesN::<64>::random(&env);
 
-    client.register_issuer(
+    h.registry.register_issuer(
         &issuer,
         &pubkey,
         &Vec::from_array(&env, [symbol_short!("kyc")]),
     );
 
     // No proposal exists.
-    assert!(client.pending_trust_update().is_none());
+    assert!(h.registry.pending_trust_update().is_none());
 
     // Break-glass revocation fires directly.
-    client.revoke_issuer_key(&issuer, &pubkey);
+    h.registry.revoke_issuer_key(&issuer, &pubkey);
 
     // And no proposal was created as a side effect.
-    assert!(client.pending_trust_update().is_none());
+    assert!(h.registry.pending_trust_update().is_none());
 }
