@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { previewCredential, type CredentialType } from "@stellarcred/issuer";
+import { attributesForType } from "@/lib/attribute-normalizer";
 import { bodyErrorResponse } from "@/lib/request-limits";
 import { logger, stripSensitiveFields, resolveRequestId } from "@/lib/logger";
 import { recordIssuance } from "@/lib/metrics";
@@ -233,14 +234,6 @@ async function executeRequest(
 
   if (validated.request.preview === true) {
     try {
-      const attributeKeysByType: Record<string, readonly string[]> = {
-        age: ["date_of_birth"],
-        income: ["income"],
-        jurisdiction: ["country_code"],
-        funds: ["balance"],
-        accreditation: ["net_worth"],
-        employment: ["seniority"],
-      };
       const previews = await Promise.all(
         Array.from(new Set(validated.request.credentialTypes), (type) =>
           previewCredential({
@@ -249,14 +242,7 @@ async function executeRequest(
             issuerId: validated.request.issuerId,
             issuerName: validated.request.issuerName,
             expiry: validated.request.expiry,
-            attribute:
-              type === "kyc"
-                ? validated.request.attributes
-                : Object.fromEntries(
-                    Object.entries(validated.request.attributes).filter(([key]) =>
-                      (attributeKeysByType[type] ?? []).includes(key),
-                    ),
-                  ),
+            attribute: attributesForType(type, validated.request.attributes),
             claimParams: validated.request.claimParams,
           }),
         ),

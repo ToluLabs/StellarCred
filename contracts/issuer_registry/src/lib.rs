@@ -185,7 +185,6 @@ pub enum DataKey {
     PendingAdmin,
     /// RBAC: role name (Symbol) â†’ current holder (Address).
     Roles,
-    PendingTrustUpdate,
     Issuer(Address),
     /// Retired signing keys of an issuer, oldest first. Each entry carries its
     /// own validity window, so a rotation does not invalidate credentials that
@@ -203,6 +202,8 @@ pub enum DataKey {
     /// Total number of registered issuers; kept in sync with IssuerList so
     /// callers can size pagination requests without loading the whole list.
     IssuerCount,
+    /// Pending two-step credential trust update proposal (#901).
+    PendingTrustUpdate,
 }
 
 /// Errors returned by issuer-registry operations.
@@ -239,9 +240,10 @@ pub enum Error {
     KeyChangeRequiresRotation = 12,
     /// `accept_admin` was called with no pending proposal (#342).
     NoPendingAdmin = 13,
-    /// No two-step credential trust update is awaiting action.
+    /// `approve_trust_update` / `cancel_trust_update` / `reject_trust_update`
+    /// was called with no pending trust update proposal (#901).
     NoPendingTrustUpdate = 14,
-    /// A trust update must be approved by a different admin than its proposer.
+    /// The proposer of a trust update attempted to approve their own proposal (#901).
     SelfApprovalForbidden = 15,
 }
 
@@ -259,10 +261,10 @@ const MAX_KEY_RETENTION_SECS: u64 = 366 * 24 * 60 * 60;
 /// Maximum byte length for on-chain metadata fields.
 /// These caps prevent unbounded storage blobs that would inflate rent
 /// and read costs.
-const MAX_RATIONALE_LEN: u32 = 512;
 const MAX_NAME_LEN: u32 = 64;
 const MAX_URL_LEN: u32 = 256;
 const MAX_LOGO_LEN: u32 = 256;
+const MAX_RATIONALE_LEN: u32 = 256;
 
 /// An issuer-trust operation that can be staged for two-admin approval.
 #[contracttype]
@@ -328,6 +330,12 @@ impl IssuerRegistry {
         Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
     }
 
+    /// `register_issuer` without the admin-role check.
+    ///
+    /// Split out so `approve_trust_update` can dispatch to it: the approver has
+    /// already been authorized in this frame, and calling `require_auth` a
+    /// second time for the same address in one frame is rejected by the host
+    /// with `Error(Auth, ExistingValue)`.
     #[allow(deprecated)]
     fn register_issuer_inner(
         env: &Env,
@@ -401,6 +409,8 @@ impl IssuerRegistry {
         Self::revoke_issuer_inner(&env, issuer_id);
     }
 
+    /// `revoke_issuer` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
     #[allow(deprecated)]
     fn revoke_issuer_inner(env: &Env, issuer_id: Address) {
         let key = DataKey::Issuer(issuer_id.clone());
@@ -554,6 +564,8 @@ impl IssuerRegistry {
         Self::rotate_issuer_key_inner(&env, issuer_id, new_pubkey, old_key_valid_until);
     }
 
+    /// `rotate_issuer_key` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
     #[allow(deprecated)]
     fn rotate_issuer_key_inner(
         env: &Env,
@@ -808,6 +820,8 @@ impl IssuerRegistry {
         Self::set_issuer_metadata_inner(&env, issuer, name, url, logo);
     }
 
+    /// `set_issuer_metadata` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
     fn set_issuer_metadata_inner(
         env: &Env,
         issuer: Address,
@@ -1068,7 +1082,7 @@ impl IssuerRegistry {
         if rationale.len() > MAX_RATIONALE_LEN {
             panic_with_error!(&env, Error::MetadataTooLong);
         }
-        let proposer: Address = Self::roles(&env)
+        let proposer = Self::roles(&env)
             .get(symbol_short!("admin"))
             .unwrap_or_else(|| panic_with_error!(&env, Error::RoleNotHeld));
         let now = env.ledger().timestamp();
@@ -1082,8 +1096,9 @@ impl IssuerRegistry {
             .instance()
             .set(&DataKey::PendingTrustUpdate, &pending);
 
+        #[allow(deprecated)]
         env.events().publish(
-            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_prop")),
+            (symbol_short!("iss_reg"), symbol_short!("trst_prop")),
             (proposer, action, now),
         );
     }
@@ -1103,7 +1118,7 @@ impl IssuerRegistry {
             .get(&DataKey::PendingTrustUpdate)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
 
-        let approver: Address = Self::roles(&env)
+        let approver = Self::roles(&env)
             .get(symbol_short!("admin"))
             .unwrap_or_else(|| panic_with_error!(&env, Error::RoleNotHeld));
 
@@ -1116,8 +1131,11 @@ impl IssuerRegistry {
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
 
-        // Dispatch to the underlying operation. Each callee re-checks the admin
-        // role (already satisfied by us) and emits its own canonical event.
+        // Dispatch to the underlying operation through its auth-free inner
+        // helper: the approver's admin role was checked above, and re-running
+        // `require_auth` for the same address in this frame is rejected by the
+        // host (`Error(Auth, ExistingValue)`). Each helper still emits its own
+        // canonical `register` / `revoked` / `key_rot` / `metadata` event.
         match pending.action.clone() {
             TrustAction::RegisterIssuer(issuer_id, pubkey, credential_types) => {
                 Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
@@ -1133,8 +1151,9 @@ impl IssuerRegistry {
             }
         }
 
+        #[allow(deprecated)]
         env.events().publish(
-            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_appr")),
+            (symbol_short!("iss_reg"), symbol_short!("trst_appr")),
             (approver, pending.action, now),
         );
     }
@@ -1154,10 +1173,9 @@ impl IssuerRegistry {
         env.storage()
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
-        env.events().publish(
-            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_canc")),
-            (),
-        );
+        #[allow(deprecated)]
+        env.events()
+            .publish((symbol_short!("iss_reg"), symbol_short!("trst_canc")), ());
     }
 
     /// Reject the pending trust update with a reason. Admin role required.
@@ -1178,6 +1196,7 @@ impl IssuerRegistry {
         env.storage()
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
+        #[allow(deprecated)]
         env.events().publish(
             (symbol_short!("iss_reg"), symbol_short!("trust_rej")),
             reason,

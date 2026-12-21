@@ -58,6 +58,11 @@ without recalibrating fails the build.
 | Registered issuers | 500 (no contract cap) | suite promise |
 | VK timelock signers | 50, all required (no contract cap) | suite promise |
 | `trusted_issuers` filter | 50 (no contract cap) | suite promise |
+| Proofs per `batch_verify` call | 5 (no contract cap) | suite promise |
+| Partner fee tiers | 16 | `MAX_FEE_TIERS`, `proof_registry` |
+| Presentation nonce | 32 B, full entropy | `MIN_NONCE_BYTES`, `proof_registry` |
+| `derive_storage_key` fields | 256 B each (no contract cap) | suite promise |
+| Trust-update rationale / rejection reason | 256 chars | `MAX_RATIONALE_LEN`, `issuer_registry` |
 
 Inputs with no contract cap are the ones to watch: `get_issuers`, a very wide
 issuer, or a very large signer set grow linearly. Adding an on-chain cap is the

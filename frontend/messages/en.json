@@ -7,7 +7,9 @@
     "show": "Show",
     "hide": "Hide",
     "selectLanguage": "Select language",
-    "dismiss": "Dismiss notification"
+    "dismiss": "Dismiss notification",
+    "skipToContent": "Skip to main content",
+    "currentLanguage": "Current language: {language}"
   },
   "nav": {
     "brand": "StellarCred",
@@ -66,7 +68,8 @@
       "types": "Credential types",
       "system": "ZK proof system",
       "generation": "Proof generation",
-      "validity": "Proof validity"
+      "validity": "Proof validity",
+      "validityValue": "30 days"
     },
     "how_it_works": {
       "title": "How StellarCred works",
@@ -75,7 +78,8 @@
       "step_02_title": "Prove",
       "step_02_body": "Generate a zero-knowledge proof locally in your browser. Only the claim leaves; the data behind it never does.",
       "step_03_title": "Verify",
-      "step_03_body": "Any Stellar protocol reads ProofRegistry on-chain. One proof, valid across every protocol, for 30 days."
+      "step_03_body": "Any Stellar protocol reads ProofRegistry on-chain. One proof, valid across every protocol, for 30 days.",
+      "eyebrow": "Protocol"
     },
     "trusted_everywhere": {
       "title": "Verified once. Trusted everywhere.",
@@ -84,7 +88,11 @@
       "direct_verify_body": "Visit StellarCred before using any app. Your credentials work everywhere, instantly.",
       "get_verified": "Get verified",
       "verify_through_app": "Verify through an app",
-      "verify_through_app_body": "Apps that integrate StellarCred show a \"Verify\" button. Complete verification and return automatically."
+      "verify_through_app_body": "Apps that integrate StellarCred show a \"Verify\" button. Complete verification and return automatically.",
+      "eyebrow": "Infrastructure",
+      "subtitle_full": "Any protocol on Stellar can verify your credentials in one contract call. No API. No backend. No re-verification.",
+      "flowsEyebrow": "Flows",
+      "flowsTitle": "Two ways to get verified"
     },
     "developers": {
       "title": "Built for developers",
@@ -92,13 +100,24 @@
       "redirect": "Redirect if needed",
       "verified": "User returns verified",
       "verified_body": "On-chain proof, read in one call. No backend needed.",
-      "learn_more": "Read the developer docs"
+      "learn_more": "Read the developer docs",
+      "eyebrow": "Developers"
     },
     "cta": {
       "title": "Ready to try it?",
       "subtitle": "Connect a Stellar wallet on testnet, get a credential, generate your first on-chain ZK proof in under a minute.",
       "get_started": "Get started",
       "dashboard": "Open dashboard"
+    },
+    "card": {
+      "issuer": "StellarCred Authority",
+      "type": "Identity Credential",
+      "kycStatus": "KYC status",
+      "verified": "verified",
+      "age": "Age",
+      "country": "Country",
+      "incomeRange": "Income range",
+      "validity": "valid 30 days"
     }
   },
   "network": {
@@ -252,5 +271,9 @@
       "continueSetup": "Continue setup",
       "dismiss": "Dismiss nudge"
     }
+  },
+  "meta": {
+    "title": "StellarCred — Prove anything. Reveal nothing.",
+    "description": "Zero-knowledge credentials on Stellar. Prove facts about yourself without the underlying data ever touching the chain."
   }
 }
