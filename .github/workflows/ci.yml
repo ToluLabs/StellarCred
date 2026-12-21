@@ -441,6 +441,7 @@ sdk-layout:
       - name: Compile circuits
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range age_verification composite_policy fractional_ownership scoped_credential_proof; do
           for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range age_verification composite_policy fractional_ownership selective_disclosure; do
             echo "=== $dir ==="
             (cd "$dir" && nargo compile)
@@ -558,6 +559,7 @@ sdk-layout:
       - name: Run Noir unit tests (nargo test)
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
+          for dir in lib commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range age_verification composite_policy fractional_ownership scoped_credential_proof; do
           for dir in lib commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range age_verification composite_policy fractional_ownership selective_disclosure; do
             echo "=== nargo test $dir ==="
             (cd "$dir" && nargo test)
