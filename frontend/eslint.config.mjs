@@ -1,7 +1,6 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
-import tseslint from "@typescript-eslint/eslint-plugin";
 import tsParser from "@typescript-eslint/parser";
 
 // Flat-config replacement for the legacy .eslintrc.json that used to back
@@ -25,7 +24,10 @@ const eslintConfig = defineConfig([
   {
     languageOptions: {
       parser: tsParser,
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+      parserOptions: {
+        projectService: { allowDefaultProject: ["lib/theme.test.ts"] },
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     rules: {
       "react-hooks/exhaustive-deps": "error",
@@ -40,7 +42,18 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-floating-promises": ["error", { ignoreVoid: true }],
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
     },
-    plugins: { "@typescript-eslint": tseslint },
+  },
+  {
+    // Soroban-generated contract client bindings contain framework helper
+    // types and declaration merging that trigger these rules. The normal lint
+    // script does not scan packages/, but lint-staged lints any staged entry
+    // point, so keep the generated bindings exempt there too.
+    files: ["packages/*/src/index.ts"],
+    rules: {
+      "@typescript-eslint/no-unused-vars": "off",
+      "@typescript-eslint/ban-ts-comment": "off",
+      "@typescript-eslint/no-unsafe-declaration-merging": "off",
+    },
   },
   globalIgnores([
     // Default ignores of eslint-config-next (re-declared because globalIgnores

@@ -54,7 +54,7 @@ use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env, Symbol, 
 // harness hands back lets every suite speak one client vocabulary.
 pub use credential_verifier::CredentialVerifierClient;
 pub use gated_pool::GatedPoolClient;
-pub use issuer_registry::IssuerRegistryClient;
+pub use issuer_registry::{IssuerRegistryClient, TrustAction};
 pub use proof_registry::ProofRegistryClient;
 
 /// Include a raw artifact from `fixtures/<circuit>/<part>`.
@@ -441,7 +441,14 @@ impl Contracts {
         circuit: &Circuit,
         expiry: u64,
     ) -> bool {
-        self.try_submit_with(env, holder, issuer, circuit, &circuit.proof_bytes(env), expiry)
+        self.try_submit_with(
+            env,
+            holder,
+            issuer,
+            circuit,
+            &circuit.proof_bytes(env),
+            expiry,
+        )
     }
 
     /// Same as [`Contracts::try_submit`], with `proof` substituted for the real
@@ -492,9 +499,7 @@ impl Contracts {
 
     /// Whether `holder` currently has a valid claim for `circuit`.
     pub fn verify(&self, env: &Env, holder: &Address, circuit: &Circuit) -> bool {
-        self.registry
-            .is_verified(holder, &circuit.ct(env), &None)
-            .0
+        self.registry.is_verified(holder, &circuit.ct(env), &None).0
     }
 
     /// Whether `circuit`'s real proof verifies directly on the verifier.
@@ -552,15 +557,15 @@ impl Contracts {
 /// [`Contracts::aggregate_call`]; submit it with [`AggregateCall::submit`].
 pub struct AggregateCall {
     /// One issuer per slot, in slot order.
-    issuer_ids: Vec<Address>,
+    pub issuer_ids: Vec<Address>,
     /// One credential type per slot, in slot order.
-    credential_types: Vec<Symbol>,
+    pub credential_types: Vec<Symbol>,
     /// The real aggregate proof.
-    proof: Bytes,
+    pub proof: Bytes,
     /// The real aggregate public inputs.
-    public_inputs: Bytes,
+    pub public_inputs: Bytes,
     /// One expiry per slot.
-    expiries: Vec<u64>,
+    pub expiries: Vec<u64>,
 }
 
 impl AggregateCall {

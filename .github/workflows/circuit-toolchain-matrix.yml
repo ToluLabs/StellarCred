@@ -1,0 +1,157 @@
+name: Circuit Toolchain Regression Matrix
+
+# Formal circuit constraint, determinism, ABI, and cross-version proof/VK
+# regression suite across supported ACVM & Noir compiler releases (issue #1033).
+#
+# Verifies on every PR touching circuits/fixtures/baselines (and weekly on schedule):
+#   1. Manifest consistency & offline regression runner unit tests.
+#   2. Multi-version Noir + Barretenberg (ACVM) matrix:
+#        - nargo test across credential_lib and all production circuits
+#        - deterministic compilation (2x clean builds yield byte-identical ACIR)
+#        - ACIR constraint baseline compliance
+#        - public-input ABI layout stability against staged artifacts
+#        - UltraHonk proof generation + bb verify across all supported releases
+#        - strict VK SHA-256 & testvector identity on the pinned toolchain
+#   3. Cross-version aggregation report comparing constraints, ABI hashes,
+#      VK hashes, and proof verification results across all matrix legs.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'circuits/**'
+      - 'fixtures/**'
+      - 'perf/circuit-constraint-baselines.json'
+      - '.github/workflows/circuit-toolchain-matrix.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'circuits/**'
+      - 'fixtures/**'
+      - 'perf/circuit-constraint-baselines.json'
+      - '.github/workflows/circuit-toolchain-matrix.yml'
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: circuit-toolchain-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  manifest-and-unit-tests:
+    name: Validate toolchain matrix & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Validate circuits/toolchain-matrix.json
+        run: node circuits/scripts/toolchain-regression.mjs --check-manifest
+
+      - name: Run toolchain regression unit tests
+        run: node --test circuits/scripts/toolchain-regression.test.mjs
+
+  toolchain-matrix:
+    name: Regression (${{ matrix.id }})
+    needs: manifest-and-unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: noir-1.0.0-beta.8
+            noir_version: "1.0.0-beta.8"
+            bb_version: "0.87.0"
+          - id: noir-1.0.0-beta.9
+            noir_version: "1.0.0-beta.9"
+            bb_version: "0.87.0"
+          - id: noir-1.0.0-beta.10
+            noir_version: "1.0.0-beta.10"
+            bb_version: "0.87.0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Restore / install Noir ${{ matrix.noir_version }}
+        uses: actions/cache@v4
+        id: cache-noir
+        with:
+          path: ~/.nargo
+          key: nargo-${{ runner.os }}-${{ matrix.noir_version }}
+      - if: steps.cache-noir.outputs.cache-hit != 'true'
+        name: Download Noir ${{ matrix.noir_version }}
+        shell: bash
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/noir-lang/noirup/324a51fca2c410d2477400316efc5ce0d743a5b3/install | bash
+          export PATH="$HOME/.nargo/bin:$PATH"
+          noirup -v ${{ matrix.noir_version }}
+
+      - name: Restore / install Barretenberg ${{ matrix.bb_version }}
+        uses: actions/cache@v4
+        id: cache-bb
+        with:
+          path: ~/.bb
+          key: bb-${{ runner.os }}-${{ matrix.bb_version }}
+      - if: steps.cache-bb.outputs.cache-hit != 'true'
+        name: Download Barretenberg ${{ matrix.bb_version }}
+        shell: bash
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/AztecProtocol/aztec-packages/refs/heads/next/barretenberg/bbup/install | bash
+          export PATH="$HOME/.bb:$PATH"
+          source "$HOME/.bashrc" 2>/dev/null || true
+          bbup -v ${{ matrix.bb_version }}
+
+      - name: Run formal circuit constraint & VK regression suite
+        shell: bash
+        run: |
+          export PATH="$HOME/.nargo/bin:$HOME/.bb:$HOME/.bb/bin:$PATH"
+          node circuits/scripts/toolchain-regression.mjs \
+            --matrix-id "${{ matrix.id }}" \
+            --verify-determinism \
+            --verify-proofs \
+            --output "toolchain-reports/${{ matrix.id }}.json"
+
+      - name: Upload regression report (${{ matrix.id }})
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: toolchain-report-${{ matrix.id }}
+          path: toolchain-reports/${{ matrix.id }}.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  cross-version-summary:
+    name: Cross-version regression summary
+    needs: toolchain-matrix
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Download all toolchain regression reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: toolchain-report-*
+          path: toolchain-reports
+          merge-multiple: true
+
+      - name: Compare reports across Noir & ACVM versions
+        run: node circuits/scripts/toolchain-regression.mjs --compare-reports toolchain-reports

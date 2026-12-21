@@ -15,7 +15,7 @@ cleanup() {
   status=$?
   set +e
   if stellar keys address "$SOURCE" >/dev/null 2>&1; then
-    stellar keys delete --global "$SOURCE" >/dev/null 2>&1 || true
+    stellar keys rm --force "$SOURCE" >/dev/null 2>&1 || true
   fi
   rm -rf "$TMP"
   elapsed=$(( $(date +%s) - STARTED_AT ))
@@ -31,7 +31,7 @@ command -v node >/dev/null || { echo "node is required" >&2; exit 1; }
 # A fresh funded wallet makes every run independent. The private issuer key is
 # supplied by the protected GitHub environment and is never written to disk.
 echo "Creating ephemeral testnet wallet"
-stellar keys generate --global "$SOURCE" --network "$NETWORK" --fund >/dev/null
+stellar keys generate "$SOURCE" --network "$NETWORK" --fund >/dev/null
 
 cd "$ROOT"
 echo "Deploying contracts and registering issuer"

@@ -12,7 +12,6 @@ import {
   type CredentialType,
   type ClaimParams,
 } from "@stellarcred/issuer";
-import { env } from "./env";
 import { logger, stripSensitiveFields } from "./logger";
 import { auditLogAppend, auditLogBootstrap, auditLogFilePath, auditLogPersist } from "./audit-log";
 import { enqueueOutboundEvent } from "./outbound-sink";
@@ -20,34 +19,51 @@ import { enqueueOutboundEvent } from "./outbound-sink";
 import { resolveSigningKey } from "./secrets-vault";
 
 // Server-side only — never shipped to the browser.
-// Set ISSUER_PRIVATE_KEY in .env.local to the 64-char hex secp256k1 private
-// key whose public key was registered in IssuerRegistry. The registered pubkey
-// and the signing key must match or ProofRegistry will reject every proof.
-// Falls back to a deterministic demo key so the app runs without one set.
-export function getIssuerPrivateKeyHex(): string {
-  return (
-    env.ISSUER_PRIVATE_KEY ||
-    Buffer.from(sha256(new TextEncoder().encode("stellarcred-demo-issuer"))).toString("hex")
-  );
+// Issuer signing keys are never read from the environment here: they are
+// resolved through the secrets provider abstraction in lib/secrets-vault.ts
+// (Vault KV in production, EnvSecretsProvider for local/CI fallback). The key
+// below is the deterministic public demo key of last resort, derived from a
+// public string, so the app and tests run with zero configuration. The
+// registered pubkey and the resolved signing key must match or ProofRegistry
+// will reject every proof.
+export function demoIssuerPrivateKeyHex(): string {
+  return Buffer.from(sha256(new TextEncoder().encode("stellarcred-demo-issuer"))).toString("hex");
 }
+
+let demoKeyWarned = false;
 
 /**
  * Dynamically resolves an issuer signing key from the active secrets provider
- * (e.g. Vault or Env), falling back to getIssuerPrivateKeyHex().
+ * (Vault, env fallback, or a tenant secret reference), falling back to the
+ * public demo issuer key when no secret is configured.
  */
 export async function resolveIssuerSigningKey(secretRef?: string): Promise<string> {
   const resolved = await resolveSigningKey(secretRef);
-  return resolved || getIssuerPrivateKeyHex();
+  if (resolved) {
+    return resolved;
+  }
+  if (!demoKeyWarned) {
+    demoKeyWarned = true;
+    logger.warn(
+      stripSensitiveFields({ event: "demo_issuer_key_active" }),
+      "USING PUBLIC DEMO ISSUER KEY — not for production. Store the issuer signing key in Vault (or ISSUER_PRIVATE_KEY for local development) to use a real issuer key.",
+    );
+  }
+  return demoIssuerPrivateKeyHex();
 }
 
-if (!env.ISSUER_PRIVATE_KEY) {
-  logger.warn(
-    stripSensitiveFields({ event: "demo_issuer_key_active" }),
-    "USING PUBLIC DEMO ISSUER KEY — not for production. Set ISSUER_PRIVATE_KEY to use a real issuer key.",
-  );
-}
+let demoClient: IssuerClient | null = null;
 
-export const issuer = new IssuerClient({ privateKey: getIssuerPrivateKeyHex() });
+/**
+ * Lazily constructed demo-key client, used only when a caller passes no
+ * provider-resolved client or signing key (unit tests, zero-config demos).
+ */
+function demoIssuerClient(): IssuerClient {
+  if (!demoClient) {
+    demoClient = new IssuerClient({ privateKey: demoIssuerPrivateKeyHex() });
+  }
+  return demoClient;
+}
 
 /**
  * Creates an IssuerClient instance configured with the specified private key.
@@ -57,13 +73,32 @@ export function createIssuerClient(privateKeyHex: string): IssuerClient {
 }
 
 /**
- * The server's own public key (x || y, 64 bytes) — derived from the same key
- * `issuer` signs with, via the package's publicKey(), not re-derived locally.
+ * The server's own public key (x || y, 64 bytes) — derived from the signing
+ * client's key via the package's publicKey(), not re-derived locally.
  * If a custom client is provided, uses its public key instead.
  */
 export function localIssuerPubkeyBytes(customClient?: IssuerClient): Buffer {
-  const { x, y } = (customClient || issuer).publicKey();
+  const { x, y } = (customClient || demoIssuerClient()).publicKey();
   return Buffer.from([...x, ...y]);
+}
+
+const ATTRIBUTE_KEYS_BY_TYPE: Record<string, readonly string[]> = {
+  age: ["date_of_birth"],
+  income: ["income"],
+  jurisdiction: ["country_code"],
+  funds: ["balance"],
+  accreditation: ["net_worth"],
+  employment: ["seniority"],
+};
+
+/** Keep only the attribute keys that belong to the given credential type. */
+function attributesForType(
+  type: string,
+  attributes: Record<string, string>,
+): Record<string, string> {
+  if (type === "kyc") return attributes;
+  const allowed = ATTRIBUTE_KEYS_BY_TYPE[type] ?? [];
+  return Object.fromEntries(Object.entries(attributes).filter(([key]) => allowed.includes(key)));
 }
 
 export interface IssueAndAuditParams {
@@ -97,7 +132,8 @@ export async function issueAndAuditCredentials(params: IssueAndAuditParams): Pro
     signingKeyHex,
   } = params;
 
-  const client = issuerClient || (signingKeyHex ? createIssuerClient(signingKeyHex) : issuer);
+  const client =
+    issuerClient || createIssuerClient(signingKeyHex ?? (await resolveIssuerSigningKey()));
 
   const uniqueTypes = Array.from(new Set(credentialTypes));
   const credentials: Credential[] = [];
@@ -119,7 +155,7 @@ export async function issueAndAuditCredentials(params: IssueAndAuditParams): Pro
       issuerId,
       issuerName,
       expiry,
-      attribute: attributes,
+      attribute: attributesForType(type, attributes),
       claimParams,
     });
     credentials.push(credential);
