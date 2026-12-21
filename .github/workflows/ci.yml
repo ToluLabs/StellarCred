@@ -1230,8 +1230,8 @@ sdk-layout:
         run: node .github/scripts/check-coverage.mjs
         env:
           COVERAGE_DIR: coverage-artifacts
-          # Floor set to the tree's actual merged coverage (lines 33.18%,
-          # functions 79.09%, branches 76.64%, statements 33.22%) — the
+          # Floor set to the tree's actual merged coverage (lines 43.70%,
+          # functions 79.38%, branches 76.75%, statements 43.73%) — the
           # original 80/75/70/80 targets were never enforced because the
           # workflow could not run (the YAML-separator breakage repaired
           # in this branch). Re-measured after merging current main, whose

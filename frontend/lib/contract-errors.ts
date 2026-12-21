@@ -8,6 +8,51 @@ import {
 } from "../packages/sdk/src/errors";
 
 export const PROOF_REGISTRY_ERRORS: Record<number, string> = PROOF_REGISTRY_ERROR_MESSAGES;
+/**
+ * Maps ProofRegistry on-chain error codes to human-readable messages.
+ * Must stay in sync with the Rust contract's `Error` enum:
+ *
+ *   NotInitialized          = 1
+ *   VerificationFailed      = 2
+ *   NotAuthorized           = 3
+ *   IssuerNotTrusted        = 4
+ *   IssuerKeyMismatch       = 5
+ *   ProofNotFound           = 6
+ *   BatchTooLarge           = 7
+ *   BatchEmpty              = 8
+ *   DuplicateCredentialType = 9
+ *   AggregateLayoutInvalid  = 10
+ *   SubmissionsPaused       = 11
+ *   InvalidExpiry           = 12
+ *   RoleNotHeld             = 13
+ *   RoleHolderMismatch      = 14
+ *   NoPendingAdmin          = 15
+ *   NullifierAlreadyUsed    = 16
+ *   WeakNonceEntropy        = 17
+ *   NonceAlreadyUsed        = 18
+ *   InvalidFeeConfig        = 19
+ */
+export const PROOF_REGISTRY_ERRORS: Record<number, string> = {
+  1: "Contracts not initialised — check that all contract IDs are set in the environment.",
+  2: "Proof verification failed — the ZK proof is invalid or was generated against the wrong circuit VK.",
+  3: "Not authorised — wallet signature missing or wrong account.",
+  4: "Issuer not trusted — the issuer address isn't registered for this credential type.",
+  5: "Issuer key mismatch — this credential was signed with a key that doesn't match what's registered on-chain. Re-issue the credential and try again.",
+  6: "Proof not found — no on-chain proof exists for this holder and credential type.",
+  7: "Batch too large — reduce the number of proofs and try again.",
+  8: "Batch is empty — include at least one proof submission.",
+  9: "Duplicate credential type — the batch contains two proofs for the same claim type. Remove the duplicate and try again.",
+  10: "Aggregate proof layout invalid — the number of credentials or public inputs don't match the expected format. Re-generate the aggregate proof.",
+  11: "Submissions paused — the protocol admin has temporarily halted new proof submissions. Try again later.",
+  12: "Invalid expiry — the credential expiry is either in the past or too far in the future. Re-issue with a valid validity window.",
+  13: "Role not held - caller does not hold the required role for this action.",
+  14: "Role holder mismatch - specified address is not the current holder of the role.",
+  15: "No pending admin - accept admin called with no active admin proposal.",
+  16: "Nullifier already used - this credential has already been consumed in this context.",
+  17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
+  18: "Nonce already used - presentation nonce replay rejected for this verification session.",
+  19: "Invalid fee configuration - partner fee tiers must be non-negative and monotonic.",
+};
 
 export interface ContractError {
   friendly: string;

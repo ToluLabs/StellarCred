@@ -54,8 +54,14 @@ use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env, Symbol, 
 // harness hands back lets every suite speak one client vocabulary.
 pub use credential_verifier::CredentialVerifierClient;
 pub use gated_pool::GatedPoolClient;
-pub use issuer_registry::{IssuerRegistryClient, TrustAction};
+pub use issuer_registry::IssuerRegistryClient;
 pub use proof_registry::ProofRegistryClient;
+
+// Contract-defined types that harness clients take as arguments need the same
+// treatment: a suite builds them from the crate under test, but the client
+// validates them against the `test_support` copy. Re-exporting the latter lets
+// a suite name the one the client will accept.
+pub use issuer_registry::TrustAction;
 
 /// Include a raw artifact from `fixtures/<circuit>/<part>`.
 ///
