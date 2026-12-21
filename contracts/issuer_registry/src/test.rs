@@ -686,6 +686,86 @@ fn revoke_issuer_event_has_exact_topics_and_payload() {
     assert!(!client.get_issuer(&kept).revoked);
 }
 
+/// Off-chain indexers decode registration events from their raw XDR form, so
+/// pin the exact wire shape `register_issuer` publishes (Issue #1354): one
+/// contract event from the registry whose topics are exactly
+/// `[Symbol("iss_reg"), Symbol("register")]` and whose data is the
+/// `EventIssuerRegistered` map holding `issuer -> <address>` and
+/// `pubkey -> <bytes>`.
+#[test]
+fn register_issuer_event_has_exact_topics_and_payload() {
+    extern crate std;
+    use soroban_sdk::xdr::{
+        ContractEventBody, ContractEventType, ScAddress, ScBytes, ScMap, ScMapEntry, ScSymbol,
+        ScVal,
+    };
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    // A second, untouched issuer proves the payload names the registered one.
+    let kept = Address::generate(&env);
+    let registered = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    let types = vec![&env, symbol_short!("kyc")];
+    client.register_issuer(&kept, &pubkey, &types);
+    client.register_issuer(&registered, &pubkey, &types);
+
+    // Registration emits exactly one event, and it comes from the registry.
+    let all = env.events().all();
+    assert_eq!(all.events().len(), 1);
+    assert_eq!(all.filter_by_contract(&client.address).events().len(), 1);
+
+    let event = &all.events()[0];
+    assert_eq!(event.type_, ContractEventType::Contract);
+    let ContractEventBody::V0(body) = &event.body;
+
+    let symbol = |s: &str| ScVal::Symbol(ScSymbol(s.try_into().unwrap()));
+
+    // Topics: exactly ("iss_reg", "register"), no credential-type third topic.
+    assert_eq!(
+        body.topics.as_slice(),
+        &[symbol("iss_reg"), symbol("register")]
+    );
+
+    // Data: EventIssuerRegistered { issuer, pubkey } encoded as a two-entry map.
+    let expected_data = ScVal::Map(Some(ScMap(
+        std::vec![
+            ScMapEntry {
+                key: symbol("issuer"),
+                val: ScVal::Address(ScAddress::from(&registered)),
+            },
+            ScMapEntry {
+                key: symbol("pubkey"),
+                val: ScVal::Bytes(ScBytes(pubkey.to_array().to_vec().try_into().unwrap())),
+            },
+        ]
+        .try_into()
+        .unwrap(),
+    )));
+    assert_eq!(body.data, expected_data);
+
+    // The same event, compared through the SDK's typed view.
+    assert_eq!(
+        all.filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("register")).into_val(&env),
+                EventIssuerRegistered {
+                    issuer: registered.clone(),
+                    pubkey: pubkey.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+    assert!(client.is_valid_issuer(&registered, &symbol_short!("kyc")));
+    assert!(client.is_valid_issuer(&kept, &symbol_short!("kyc")));
+}
+
 #[test]
 fn set_issuer_metadata_emits_no_events() {
     let env = Env::default();
