@@ -2070,3 +2070,243 @@ fn revoke_issuer_key_bypasses_proposal_queue() {
     // And no proposal was created as a side effect.
     assert!(h.registry.pending_trust_update().is_none());
 }
+
+#[test]
+fn non_admin_cannot_call_admin_only_methods() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(T0);
+    let (admin, client) = deploy_issuer_registry(&env);
+    let contract_id = client.address.clone();
+
+    let issuer = Address::generate(&env);
+    let k0 = register_k0(&env, &client, &issuer);
+    let k1 = BytesN::from_array(&env, &key(2));
+    let new_admin = Address::generate(&env);
+    let target = Address::generate(&env);
+
+    let stranger = Address::generate(&env);
+    assert_ne!(stranger, admin);
+    assert!(!client.has_role(&symbol_short!("admin"), &stranger));
+
+    let kyc = vec![&env, symbol_short!("kyc")];
+    let metadata_name = Some(String::from_str(&env, "Sneaky"));
+    let rationale = String::from_str(&env, "stranger attempt");
+
+    // register_issuer
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "register_issuer",
+                args: (target.clone(), k1.clone(), kyc.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_register_issuer(&target, &k1, &kyc);
+    assert!(res.is_err());
+    assert!(!client.is_valid_issuer(&target, &symbol_short!("kyc")));
+
+    // revoke_issuer
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "revoke_issuer",
+                args: (issuer.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_revoke_issuer(&issuer);
+    assert!(res.is_err());
+    assert!(client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+
+    // set_issuer_metadata
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "set_issuer_metadata",
+                args: (
+                    issuer.clone(),
+                    metadata_name.clone(),
+                    None::<String>,
+                    None::<String>,
+                )
+                    .into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_set_issuer_metadata(&issuer, &metadata_name, &None, &None);
+    assert!(res.is_err());
+    assert!(client.get_issuer_metadata(&issuer).is_none());
+
+    // rotate_issuer_key
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "rotate_issuer_key",
+                args: (issuer.clone(), k1.clone(), T0_WINDOW_END).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_rotate_issuer_key(&issuer, &k1, &T0_WINDOW_END);
+    assert!(res.is_err());
+    assert_eq!(client.get_issuer_pubkey(&issuer), k0);
+
+    // revoke_issuer_key
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "revoke_issuer_key",
+                args: (issuer.clone(), k0.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_revoke_issuer_key(&issuer, &k0);
+    assert!(res.is_err());
+    assert!(client.is_valid_issuer_key(&issuer, &k0));
+
+    // refresh_issuer_keys_ttl
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "refresh_issuer_keys_ttl",
+                args: (issuer.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_refresh_issuer_keys_ttl(&issuer);
+    assert!(res.is_err());
+
+    // propose_admin
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "propose_admin",
+                args: (new_admin.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_propose_admin(&new_admin);
+    assert!(res.is_err());
+    assert_eq!(client.pending_admin(), None);
+
+    // cancel_admin_proposal
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "cancel_admin_proposal",
+                args: ().into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_cancel_admin_proposal();
+    assert!(res.is_err());
+
+    // grant_role
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "grant_role",
+                args: (symbol_short!("admin"), stranger.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_grant_role(&symbol_short!("admin"), &stranger);
+    assert!(res.is_err());
+    assert!(!client.has_role(&symbol_short!("admin"), &stranger));
+    assert!(client.has_role(&symbol_short!("admin"), &admin));
+
+    // revoke_role
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "revoke_role",
+                args: (symbol_short!("admin"), admin.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_revoke_role(&symbol_short!("admin"), &admin);
+    assert!(res.is_err());
+    assert!(client.has_role(&symbol_short!("admin"), &admin));
+
+    // propose_trust_update
+    let action = TrustAction::RevokeIssuer(issuer.clone());
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "propose_trust_update",
+                args: (action.clone(), rationale.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_propose_trust_update(&action, &rationale);
+    assert!(res.is_err());
+    assert!(client.pending_trust_update().is_none());
+
+    // approve_trust_update
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "approve_trust_update",
+                args: ().into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_approve_trust_update();
+    assert!(res.is_err());
+
+    // cancel_trust_update
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "cancel_trust_update",
+                args: ().into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_cancel_trust_update();
+    assert!(res.is_err());
+
+    // reject_trust_update
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "reject_trust_update",
+                args: (rationale.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_reject_trust_update(&rationale);
+    assert!(res.is_err());
+
+    // The root admin and the issuer record never changed.
+    assert_eq!(client.admin(), admin);
+    assert!(client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+}

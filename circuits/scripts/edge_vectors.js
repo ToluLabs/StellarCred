@@ -34,6 +34,7 @@ const path = require("path");
 
 const { poseidon2Hash, buildTree, merklePathForIndex, DEPTH } = require("./merkle_tree.js");
 const { sign } = require("./sign.js");
+const { requireNargo } = require("./require-nargo.js");
 
 const CIRCUITS_ROOT = path.join(__dirname, "..");
 const OUT_DIR = path.join(CIRCUITS_ROOT, "testvectors", "edge");
@@ -999,6 +1000,7 @@ function cmdCheck(circuits) {
 }
 
 function cmdExecute(circuits) {
+  requireNargo();
   let mismatches = 0;
   let total = 0;
   for (const circuit of circuits) {
