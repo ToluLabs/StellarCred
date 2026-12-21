@@ -114,6 +114,22 @@ jobs:
       - name: Verify contract error codes compatibility (#967)
         run: node scripts/verify-contract-errors.mjs
 
+sdk-layout:
+  name: Canonical SDK layout check
+  runs-on: ubuntu-latest
+  permissions:
+    contents: read
+  steps:
+    - uses: actions/checkout@v7
+    - name: Setup Node
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+    - name: Check canonical SDK layout
+      run: node .github/scripts/check-sdk-layout.mjs
+    - name: Run SDK layout tests
+      run: node --test test/sdk-layout.test.js
+
   # ── Docs: no new process artifacts (issue #684) ──────────────────────────
   # Implementation summaries, status reports and PR descriptions document how a
   # change was made rather than how the system works, go stale at merge, and bury
@@ -425,7 +441,7 @@ jobs:
       - name: Compile circuits
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range age_verification composite_policy fractional_ownership; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range age_verification composite_policy fractional_ownership selective_disclosure; do
             echo "=== $dir ==="
             (cd "$dir" && nargo compile)
           done
@@ -542,7 +558,7 @@ jobs:
       - name: Run Noir unit tests (nargo test)
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in lib commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range age_verification composite_policy fractional_ownership; do
+          for dir in lib commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range age_verification composite_policy fractional_ownership selective_disclosure; do
             echo "=== nargo test $dir ==="
             (cd "$dir" && nargo test)
           done
