@@ -15,6 +15,7 @@ import {
 import { logger, stripSensitiveFields } from "./logger";
 import { auditLogAppend, auditLogBootstrap, auditLogFilePath, auditLogPersist } from "./audit-log";
 import { enqueueOutboundEvent } from "./outbound-sink";
+import { attributesForType } from "./attribute-normalizer";
 
 import { resolveSigningKey } from "./secrets-vault";
 
@@ -82,25 +83,6 @@ export function localIssuerPubkeyBytes(customClient?: IssuerClient): Buffer {
   return Buffer.from([...x, ...y]);
 }
 
-const ATTRIBUTE_KEYS_BY_TYPE: Record<string, readonly string[]> = {
-  age: ["date_of_birth"],
-  income: ["income"],
-  jurisdiction: ["country_code"],
-  funds: ["balance"],
-  accreditation: ["net_worth"],
-  employment: ["seniority"],
-};
-
-/** Keep only the attribute keys that belong to the given credential type. */
-function attributesForType(
-  type: string,
-  attributes: Record<string, string>,
-): Record<string, string> {
-  if (type === "kyc") return attributes;
-  const allowed = ATTRIBUTE_KEYS_BY_TYPE[type] ?? [];
-  return Object.fromEntries(Object.entries(attributes).filter(([key]) => allowed.includes(key)));
-}
-
 export interface IssueAndAuditParams {
   credentialTypes: string[];
   holder: string;
@@ -155,6 +137,9 @@ export async function issueAndAuditCredentials(params: IssueAndAuditParams): Pro
       issuerId,
       issuerName,
       expiry,
+      // Each credential type's SDK schema is `.strict()`, so hand it only the
+      // keys it accepts: a multi-type request carries one attribute per type
+      // and the others would be rejected as "Unrecognized key".
       attribute: attributesForType(type, attributes),
       claimParams,
     });

@@ -7,7 +7,9 @@
     "show": "Mostrar",
     "hide": "Ocultar",
     "selectLanguage": "Seleccionar idioma",
-    "dismiss": "Descartar notificación"
+    "dismiss": "Descartar notificación",
+    "skipToContent": "Saltar al contenido principal",
+    "currentLanguage": "Idioma actual: {language}"
   },
   "nav": {
     "brand": "StellarCred",
@@ -66,7 +68,8 @@
       "types": "Tipos de credenciales",
       "system": "Sistema de prueba ZK",
       "generation": "Generación de prueba",
-      "validity": "Validez de la prueba"
+      "validity": "Validez de la prueba",
+      "validityValue": "30 días"
     },
     "how_it_works": {
       "title": "Cómo funciona StellarCred",
@@ -75,7 +78,8 @@
       "step_02_title": "Probar",
       "step_02_body": "Genera una prueba de conocimiento cero localmente en tu navegador. Solo el reclamo se va; los datos detrás de él nunca lo hacen.",
       "step_03_title": "Verificar",
-      "step_03_body": "Cualquier protocolo de Stellar lee ProofRegistry en la cadena. Una prueba, válida en todos los protocolos, durante 30 días."
+      "step_03_body": "Cualquier protocolo de Stellar lee ProofRegistry en la cadena. Una prueba, válida en todos los protocolos, durante 30 días.",
+      "eyebrow": "Protocolo"
     },
     "trusted_everywhere": {
       "title": "Verificado una vez. De confianza en todas partes.",
@@ -84,7 +88,11 @@
       "direct_verify_body": "Visita StellarCred antes de usar cualquier aplicación. Tus credenciales funcionan en todas partes, al instante.",
       "get_verified": "Verificarse",
       "verify_through_app": "Verificar a través de una aplicación",
-      "verify_through_app_body": "Las aplicaciones que integran StellarCred muestran un botón \"Verificar\". Completa la verificación y vuelve automáticamente."
+      "verify_through_app_body": "Las aplicaciones que integran StellarCred muestran un botón \"Verificar\". Completa la verificación y vuelve automáticamente.",
+      "eyebrow": "Infraestructura",
+      "subtitle_full": "Cualquier protocolo en Stellar puede verificar tus credenciales en una llamada de contrato. Sin API. Sin backend. Sin reverificación.",
+      "flowsEyebrow": "Flujos",
+      "flowsTitle": "Dos formas de verificarse"
     },
     "developers": {
       "title": "Construido para desarrolladores",
@@ -92,13 +100,24 @@
       "redirect": "Redirigir si es necesario",
       "verified": "El usuario regresa verificado",
       "verified_body": "Prueba en la cadena, lectura en una llamada. No se necesita backend.",
-      "learn_more": "Leer la documentación del desarrollador"
+      "learn_more": "Leer la documentación del desarrollador",
+      "eyebrow": "Desarrolladores"
     },
     "cta": {
       "title": "¿Listo para probarlo?",
       "subtitle": "Conecta una cartera Stellar en testnet, obtén una credencial y genera tu primera prueba ZK en la cadena en menos de un minuto.",
       "get_started": "Empezar",
       "dashboard": "Abrir panel de control"
+    },
+    "card": {
+      "issuer": "Autoridad StellarCred",
+      "type": "Credencial de identidad",
+      "kycStatus": "Estado KYC",
+      "verified": "verificado",
+      "age": "Edad",
+      "country": "País",
+      "incomeRange": "Rango de ingresos",
+      "validity": "válida 30 días"
     }
   },
   "network": {
@@ -252,5 +271,9 @@
       "continueSetup": "Continuar configuración",
       "dismiss": "Descartar aviso"
     }
+  },
+  "meta": {
+    "title": "StellarCred — Compruébalo todo. No reveles nada.",
+    "description": "Credenciales de conocimiento cero en Stellar. Comprueba datos sobre ti sin que los datos subyacentes toquen nunca la cadena."
   }
 }

@@ -54,8 +54,14 @@ use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env, Symbol, 
 // harness hands back lets every suite speak one client vocabulary.
 pub use credential_verifier::CredentialVerifierClient;
 pub use gated_pool::GatedPoolClient;
-pub use issuer_registry::{IssuerRegistryClient, TrustAction};
+pub use issuer_registry::IssuerRegistryClient;
 pub use proof_registry::ProofRegistryClient;
+
+// Contract-defined types that harness clients take as arguments need the same
+// treatment: a suite builds them from the crate under test, but the client
+// validates them against the `test_support` copy. Re-exporting the latter lets
+// a suite name the one the client will accept.
+pub use issuer_registry::TrustAction;
 
 /// Include a raw artifact from `fixtures/<circuit>/<part>`.
 ///
@@ -211,6 +217,59 @@ pub fn public_inputs_to_u32(env: &Env, public_inputs: &[u8]) -> Vec<u32> {
         out.push_back(u32::from_be_bytes(word));
     }
     out
+}
+
+// ── Sample credential builder ────────────────────────────────────────────────
+
+/// Fluent builder for a sample test credential — a [`ProofSubmission`] against
+/// a real [`Circuit`] fixture.
+///
+/// Suites used to repeat the same six-field `ProofSubmission` literal just to
+/// vary `expiry` or `vk_version`; this collapses that into one line. The
+/// credential type, proof, and public inputs all come from `circuit`, leaving
+/// only the issuer and the two rarely-changed fields for the caller to set.
+#[derive(Clone, Copy)]
+pub struct SampleCredential<'a> {
+    circuit: &'a Circuit,
+    expiry: u64,
+    vk_version: Option<u32>,
+}
+
+impl<'a> SampleCredential<'a> {
+    /// Start from `circuit`'s real fixture with a long-lived expiry and the
+    /// latest verification key (`None`).
+    pub fn for_circuit(circuit: &'a Circuit) -> Self {
+        Self {
+            circuit,
+            expiry: 1_000_000,
+            vk_version: None,
+        }
+    }
+
+    /// Override the credential's expiry, in ledger seconds.
+    pub fn expiring_at(mut self, expiry: u64) -> Self {
+        self.expiry = expiry;
+        self
+    }
+
+    /// Pin the credential to a specific verification-key version instead of the
+    /// latest.
+    pub fn at_vk_version(mut self, version: u32) -> Self {
+        self.vk_version = Some(version);
+        self
+    }
+
+    /// Build the `ProofSubmission` as if signed by `issuer`.
+    pub fn submission(&self, env: &Env, issuer: &Address) -> ProofSubmission {
+        ProofSubmission {
+            credential_type: self.circuit.ct(env),
+            proof: self.circuit.proof_bytes(env),
+            public_inputs: public_inputs_to_u32(env, self.circuit.public_inputs),
+            issuer_id: issuer.clone(),
+            expiry: self.expiry,
+            vk_version: self.vk_version,
+        }
+    }
 }
 
 // ── Standalone deploys ───────────────────────────────────────────────────────
@@ -400,14 +459,9 @@ impl Contracts {
         circuit: &Circuit,
         expiry: u64,
     ) -> ProofSubmission {
-        ProofSubmission {
-            credential_type: circuit.ct(env),
-            proof: circuit.proof_bytes(env),
-            public_inputs: public_inputs_to_u32(env, circuit.public_inputs),
-            issuer_id: issuer.clone(),
-            expiry,
-            vk_version: None,
-        }
+        SampleCredential::for_circuit(circuit)
+            .expiring_at(expiry)
+            .submission(env, issuer)
     }
 
     /// Submit `circuit`'s real proof for `holder` via `submit_proof`.
