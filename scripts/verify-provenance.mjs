@@ -191,6 +191,17 @@ export function verifyProvenance({
   };
 }
 
+function usage() {
+  return [
+    "Usage: node scripts/verify-provenance.mjs [--provenance <path>] [--artifacts-dir <dir>]",
+    "",
+    "Verify release provenance and artifact checksums.",
+    "  --provenance <path>   Provenance statement (default: ./build-provenance.json)",
+    "  --artifacts-dir <dir> Directory containing release artifacts",
+    "  --help, -h            Show this help message",
+  ].join("\n");
+}
+
 function parseCliArgs() {
   const args = process.argv.slice(2);
   let provenancePath = path.join(process.cwd(), "build-provenance.json");
@@ -201,8 +212,8 @@ function parseCliArgs() {
       provenancePath = path.resolve(args[++i]);
     } else if (args[i] === "--artifacts-dir" && i + 1 < args.length) {
       artifactsDir = path.resolve(args[++i]);
-    } else if (args[i] === "--help") {
-      console.log("Usage: node verify-provenance.mjs [--provenance <path>] [--artifacts-dir <dir>]");
+    } else if (args[i] === "--help" || args[i] === "-h") {
+      console.log(usage());
       process.exit(0);
     }
   }

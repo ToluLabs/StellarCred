@@ -16,4 +16,7 @@ members = [
     "aggregate_proof",
     "set_membership",
     "non_revocation",
+    "age_verification",
+    "composite_policy",
+    "fractional_ownership",
 ]

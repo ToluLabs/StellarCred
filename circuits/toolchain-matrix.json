@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "description": "Supported Noir compiler and Barretenberg (ACVM) toolchain compatibility matrix for formal circuit constraint, ABI, determinism, and VK regression testing (#1033).",
+  "pinnedId": "noir-1.0.0-beta.9",
+  "policy": {
+    "maxConstraintIncreaseRatio": 0.15,
+    "requireDeterminism": true,
+    "requireAbiStability": true,
+    "requireProofVerification": true
+  },
+  "helperCircuits": [
+    "commit",
+    "commit3"
+  ],
+  "productionCircuits": [
+    "kyc_proof",
+    "age_proof",
+    "income_proof",
+    "jurisdiction_proof",
+    "funds_proof",
+    "accreditation_proof",
+    "employment_proof",
+    "aggregate_proof",
+    "set_membership",
+    "date_range",
+    "range_proof",
+    "age_verification",
+    "composite_policy"
+  ],
+  "strictVkCircuits": [
+    "kyc_proof",
+    "age_proof",
+    "income_proof",
+    "jurisdiction_proof",
+    "funds_proof",
+    "accreditation_proof",
+    "employment_proof",
+    "aggregate_proof",
+    "set_membership",
+    "date_range"
+  ],
+  "toolchains": [
+    {
+      "id": "noir-1.0.0-beta.8",
+      "label": "Previous (Noir 1.0.0-beta.8 / BB 0.87.0)",
+      "role": "previous",
+      "noirVersion": "1.0.0-beta.8",
+      "bbVersion": "0.87.0",
+      "enforceVkIdentity": false,
+      "enforceTestVectors": false
+    },
+    {
+      "id": "noir-1.0.0-beta.9",
+      "label": "Pinned (Noir 1.0.0-beta.9 / BB 0.87.0)",
+      "role": "pinned",
+      "noirVersion": "1.0.0-beta.9",
+      "bbVersion": "0.87.0",
+      "enforceVkIdentity": true,
+      "enforceTestVectors": true
+    },
+    {
+      "id": "noir-1.0.0-beta.10",
+      "label": "Candidate (Noir 1.0.0-beta.10 / BB 0.87.0)",
+      "role": "candidate",
+      "noirVersion": "1.0.0-beta.10",
+      "bbVersion": "0.87.0",
+      "enforceVkIdentity": false,
+      "enforceTestVectors": false
+    }
+  ]
+}
