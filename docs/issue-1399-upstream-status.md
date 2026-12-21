@@ -1,3 +1,5 @@
+<!-- cspell:ignore serde RUSTSEC dalek -->
+
 # Issue #1399: CI and dependency status
 
 This note records the status of the items reviewed for [ToluLabs/StellarCred#1399](https://github.com/ToluLabs/StellarCred/issues/1399).
