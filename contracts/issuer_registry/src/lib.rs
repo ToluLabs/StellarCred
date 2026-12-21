@@ -1186,7 +1186,7 @@ impl IssuerRegistry {
 
     /// Read the current pending trust update, if any (#901).
     /// Returns the currently pending trust update, if any.
-    pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate) {
+    pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate> {
         env.storage().instance().get(&DataKey::PendingTrustUpdate)
     }
 }
