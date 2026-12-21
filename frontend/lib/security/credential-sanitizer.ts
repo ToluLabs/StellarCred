@@ -223,6 +223,11 @@ export function sanitizeCredentialText(value: unknown, options: SanitizeTextOpti
     return leading && /[\s"'(=]/.test(leading) ? leading : "";
   });
 
+  // Remove stray angle brackets left from malformed unclosed tags. Only `<`
+  // can open a tag, so only it is stripped: a literal `>` is valid text and
+  // appears in real claim labels such as "income > $200,000".
+  cleaned = cleaned.replace(/</g, "");
+
   if (cleaned.length > maxLength) {
     return cleaned.slice(0, maxLength);
   }

@@ -51,7 +51,7 @@ export const PROOF_REGISTRY_ERRORS: Record<number, string> = {
   16: "Nullifier already used - this credential has already been consumed in this context.",
   17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
   18: "Nonce already used - presentation nonce replay rejected for this verification session.",
-  19: "Invalid fee config - the configured partner fee tiers or fee arithmetic are invalid.",
+  19: "Invalid fee configuration - partner fee tiers must be non-negative and monotonic.",
 };
 
 // ── ContractError ─────────────────────────────────────────────────────────────

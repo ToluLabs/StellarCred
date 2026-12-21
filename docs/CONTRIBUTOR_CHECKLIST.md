@@ -207,7 +207,7 @@ release scripts).
 | `::error::frontend/app/holder/HolderPageClient.tsx has N lines, which exceeds the 520-line limit` | Inline feature code added to the route shell | Move logic to `lib/hooks/`, UI to `components/holder/` — [CONTRIBUTING.md § Holder page architecture](../CONTRIBUTING.md#holder-page-architecture) |
 | `pnpm install --frozen-lockfile` fails in CI | Lockfile not committed / edited by hand | Regenerate with `pnpm install` in `frontend/` and commit `pnpm-lock.yaml` |
 | Format/lint problems appear only in CI | `core.hooksPath` is unset, so `.husky/pre-commit` never ran | `cd frontend && pnpm install` (its `prepare` step installs the hooks), or run `pnpm format` and `pnpm lint` before committing |
-| i18n parity failure | A key added to one locale only | Add it to every `frontend/public/locales/*.json`, then `pnpm check:i18n` |
+| i18n parity failure | A key added to one locale only | Add it to every `frontend/messages/*.json`, then `pnpm check:i18n` |
 
 ## 9 · Before you push
 

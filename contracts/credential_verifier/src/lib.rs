@@ -256,6 +256,68 @@ pub struct EventVerifierRotationEnacted {
     pub enacted_at: u64,
 }
 
+/// Payload emitted when a verification key update proposal is submitted (#1011).
+/// Topics: ("cred_ver", "vk_prop", credential_type)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkProposed {
+    pub proposer: Address,
+    pub version: u32,
+    pub proposed_at: u64,
+}
+
+/// Payload emitted when a verification key update proposal receives an approval (#1011).
+/// Topics: ("cred_ver", "vk_appr", credential_type)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkApproved {
+    pub approver: Address,
+    pub version: u32,
+    pub approvals_count: u32,
+    pub threshold: u32,
+}
+
+/// Payload emitted when a pending verification key update proposal is cancelled (#1011).
+/// Topics: ("cred_ver", "vk_canc", credential_type)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkCancelled {
+    pub caller: Address,
+    pub version: u32,
+}
+
+/// Payload emitted when the verification key timelock/multisig configuration is updated (#1011).
+/// Topics: ("cred_ver", "tl_cfg")
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVkTimelockConfigured {
+    pub admin: Address,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+/// Multi-signature and timelock configuration for verification key updates (#1011).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VkTimelockConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+    pub delay_seconds: u64,
+}
+
+/// A pending verification key update proposal (#1011).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VkProposal {
+    pub credential_type: Symbol,
+    pub version: u32,
+    pub vk: Bytes,
+    pub proposed_by: Address,
+    pub proposed_at: u64,
+    pub approvals: Vec<Address>,
+    pub approved_at: u64,
+}
+
 // ── Contract versioning ──────────────────────────────────────────────────────
 // Semantic version: MAJOR.MINOR.PATCH
 // Increment MAJOR on breaking changes (new entry points, changed ABI)
@@ -281,58 +343,6 @@ const VK_TTL: u32 = 180 * DAY_IN_LEDGERS;
 // SUPPORT_POLICY.md (section "VK Versions and the Pruning Rule") in the same
 // commit. See: SUPPORT_POLICY.md
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 90 * 86_400;
-
-#[contracttype]
-#[derive(Clone)]
-pub struct VkTimelockConfig {
-    pub signers: Vec<Address>,
-    pub threshold: u32,
-    pub delay_seconds: u64,
-}
-
-#[contracttype]
-#[derive(Clone)]
-pub struct VkProposal {
-    pub credential_type: Symbol,
-    pub version: u32,
-    pub vk: Bytes,
-    pub proposed_by: Address,
-    pub proposed_at: u64,
-    pub approvals: Vec<Address>,
-    pub approved_at: u64,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkTimelockConfigured {
-    pub admin: Address,
-    pub threshold: u32,
-    pub delay_seconds: u64,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkProposed {
-    pub proposer: Address,
-    pub version: u32,
-    pub proposed_at: u64,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkApproved {
-    pub approver: Address,
-    pub version: u32,
-    pub approvals_count: u32,
-    pub threshold: u32,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVkCancelled {
-    pub caller: Address,
-    pub version: u32,
-}
 
 #[contracttype]
 /// Enumerates the contract's stored keys or supported actions.
@@ -1159,6 +1169,7 @@ impl CredentialVerifier {
 
     /// Approve an existing VK update proposal (#1011).
     /// Callable by an authorized signer who has not yet approved.
+    #[allow(deprecated)]
     /// Records an approval for an existing verification-key proposal.
     /// Each authorized signer may approve a proposal only once.
     ///
@@ -1170,7 +1181,6 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the signer is unauthorized, the proposal is absent, or the signer already approved it.
-    #[allow(deprecated)]
     pub fn approve_vk_update(env: Env, approver: Address, credential_type: Symbol, version: u32) {
         approver.require_auth();
 
@@ -1225,6 +1235,7 @@ impl CredentialVerifier {
 
     /// Cancel an active VK update proposal (#1011).
     /// Callable by an authorized signer or root admin.
+    #[allow(deprecated)]
     /// Cancels an active verification-key proposal before it is executed.
     /// An authorized signer or the root admin may cancel it.
     ///
@@ -1236,7 +1247,6 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the caller is unauthorized or no matching proposal exists.
-    #[allow(deprecated)]
     pub fn cancel_vk_proposal(env: Env, caller: Address, credential_type: Symbol, version: u32) {
         caller.require_auth();
 
