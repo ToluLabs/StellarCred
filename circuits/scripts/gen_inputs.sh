@@ -9,6 +9,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/scripts"
 COMMIT="$ROOT/commit"
 
+# Fail fast, before any Prover.toml is touched. commit() runs inside $(...),
+# where set -e does not apply, and pipes `nargo execute 2>&1` into grep, which
+# swallows "command not found". Without nargo the script would otherwise exit 0
+# after rewriting every Prover.toml with a zero commitment.
+# shellcheck source=require-nargo.sh
+source "$SCRIPTS/require-nargo.sh"
+require_nargo
+
 commit() { # value salt -> canonical decimal commitment (2-arity)
   printf 'value = "%s"\nsalt = "%s"\n' "$1" "$2" > "$COMMIT/Prover.toml"
   local raw
