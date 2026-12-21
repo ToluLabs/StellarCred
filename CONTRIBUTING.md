@@ -45,6 +45,22 @@ Two rules follow. The first is the one whose absence produced the duplicated
    root, `docs/EVENTS.md`; from another file in `docs/`, the sibling `EVENTS.md`;
    from a component, the full walk up (`../../docs/EVENTS.md`).
 
+### Documentation link checking
+
+Automated markdown link checkers can use [`.markdown-link-check.json`](.markdown-link-check.json)
+at the repository root to avoid false positives on intentional local and example URLs in
+documentation:
+
+- Local loopback addresses: `http(s)://localhost`, `127.0.0.1`, `[::1]`, and `0.0.0.0` (with optional port and path).
+- Reserved RFC 2606 example domains: `example.com`, `example.org`, `example.net`, and their subdomains (such as `api.example.com`).
+
+Real external links (such as GitHub repository URLs and Stellar documentation) are never ignored.
+To check links in a markdown file locally:
+
+```bash
+npx markdown-link-check --config .markdown-link-check.json README.md
+```
+
 ### Export pipeline
 
 The admin export system (issues [#783](https://github.com/ToluLabs/StellarCred/issues/783), [#784](https://github.com/ToluLabs/StellarCred/issues/784), and [#788](https://github.com/ToluLabs/StellarCred/issues/788)) lives under:
@@ -352,14 +368,16 @@ One command for the common set: `make test-frontend`.
 
 ### SDK
 
-Two SDKs live in this repo, and both are tested:
+**`frontend/packages/sdk` (`@stellarcred/sdk`) is the only SDK package.** Its
+source, tests, browser/server/testing entry points, and release manifest all live
+there. `make test-sdk` runs `pnpm typecheck && pnpm test:integration` there; CI
+also checks barrel exports and builds the published distribution. The integration
+suite talks to testnet and skips gracefully when credentials are absent.
 
-- **`frontend/packages/sdk` (`@stellarcred/sdk`)** — the browser package.
-  `make test-sdk` runs `pnpm typecheck && pnpm test:integration` there; CI also
-  checks the barrel exports (`pnpm test:barrel`). The integration suite talks to
-  testnet and skips gracefully when credentials are absent.
-- **`sdk/` (root, standalone)** — `pnpm test` (vitest), `pnpm typecheck`, and
-  `pnpm bundle-check` for the bundle-size guard.
+The former private root `sdk/` package was unpublished, had no consumers, and has
+been removed. [`sdk/README.md`](sdk/README.md) records the deprecation. Do not add
+another SDK implementation; `node .github/scripts/check-sdk-layout.mjs` enforces
+the single-package layout in CI.
 
 ### Indexer (Node.js, npm + jest)
 
@@ -635,7 +653,7 @@ keeps in sync with CODEOWNERS.
 | `fixtures/`, `circuits/scripts/` | The committed VKs, proofs, and public inputs the contract tests verify against | Highest — must be regenerated through the documented circuit build, never by hand. |
 | `frontend/app/api/`, `frontend/packages/issuer/`, `frontend/lib/issuer-signer.ts`, `frontend/lib/persona-webhook.ts` | Issuance, signing, and the KYC webhook. Reads `ISSUER_PRIVATE_KEY` | **High.** Check for `NEXT_PUBLIC_` leaking server-only vars, that `prehash: false` is preserved, and that webhook payloads stay redacted. |
 | `frontend/packages/issuer-registry/`, `frontend/packages/proof-registry/` | Client-facing view of the trust anchor | High, same as contracts. |
-| `frontend/packages/sdk/`, `sdk/`, `frontend/packages/cli/` | The published integrators' surface and the clients built on it | Normal, but breaking changes need a version/migration note. |
+| `frontend/packages/sdk/`, `frontend/packages/cli/` | The published integrators' surface and the clients built on it | Normal, but breaking changes need a version/migration note. |
 | `services/indexer/` | Reads chain state and republishes it to consumers | Normal, with extra attention to `auth.ts`, `cors.ts`, and `rate-limit.ts`. |
 | `.github/workflows/`, `.github/dependabot.yml`, `Makefile`, `deny.toml` | Runs with repo credentials; the release job publishes to npm | **High** — treat a workflow diff like a signing-path diff. |
 | `docs/adr/`, `SECURITY.md`, `docs/THREAT_MODEL.md`, `CONTRIBUTING.md`, `SUPPORT_POLICY.md` | Records the decisions and the review bar the rest of the routing relies on | High — reviewed alongside the CODEOWNERS rules themselves. |
@@ -656,7 +674,7 @@ Please do **not** open a public issue for security vulnerabilities. See [SECURIT
 
 ## Code style & Linting
 
-- **Rust**: `cargo fmt` before committing. Follow the existing contract structure — cross-contract calls use `#[contractclient]` interface traits, not crate dependencies. No CI job runs `cargo fmt --check` today and parts of the tree are unformatted, so keep the reformat to the files your PR touches.
+- **Rust**: `cargo fmt` before committing. Follow the existing contract structure — cross-contract calls use `#[contractclient]` interface traits, not crate dependencies. The **Contracts Lint** workflow ([`.github/workflows/contracts-lint.yml`](.github/workflows/contracts-lint.yml)) runs `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` on PRs touching `contracts/`; parts of the tree are still unformatted, so keep the reformat to the files your PR touches.
 - **TypeScript & Web**: ESLint and Prettier are configured across the repository.
   - Run linting: `pnpm --dir frontend lint` (or `pnpm --dir frontend/packages/sdk lint` for SDK).
   - Check formatting: `pnpm --dir frontend format:check`.

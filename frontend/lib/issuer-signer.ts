@@ -19,6 +19,9 @@ import {
   resolveConfiguredSignerProvider,
   type IssuerSigningPlugin,
 } from "./issuer-signer-plugins";
+import { resolveSigningKey } from "./secrets-vault";
+import { demoIssuerPrivateKeyHex } from "./issuer-service";
+import { attributesForType } from "./attribute-normalizer";
 
 export interface SignParams {
   type: CredentialType;
@@ -68,7 +71,6 @@ export class IssuerSigner {
         "USING PUBLIC DEMO ISSUER KEY — not for production. Set ISSUER_PRIVATE_KEY or configure AWS KMS / HashiCorp Vault Transit.",
       );
     }
-
     this.client = new IssuerClient({ privateKey: key });
   }
 
@@ -108,7 +110,9 @@ export class IssuerSigner {
       issuerId,
       issuerName,
       expiry,
-      attribute,
+      // See lib/issuer-service: the per-type SDK schema is `.strict()`, so a
+      // multi-type attribute map must be narrowed to this type's keys.
+      attribute: attributesForType(type, attribute),
       claimParams,
     });
 
@@ -161,9 +165,19 @@ export class IssuerSigner {
 }
 
 let defaultSigner: IssuerSigner | null = null;
-export function getIssuerSigner(): IssuerSigner {
-  if (!defaultSigner) {
-    defaultSigner = new IssuerSigner();
+let defaultSignerKey: string | null = null;
+
+/**
+ * Returns the shared signer built from the issuer signing key resolved
+ * through the secrets provider abstraction (Vault KV in production, env
+ * fallback in local development and CI), never from a direct env read.
+ */
+export async function getIssuerSigner(): Promise<IssuerSigner> {
+  const resolved = await resolveSigningKey();
+  const key = resolved ?? demoIssuerPrivateKeyHex();
+  if (!defaultSigner || defaultSignerKey !== key) {
+    defaultSigner = new IssuerSigner(key);
+    defaultSignerKey = key;
   }
   return defaultSigner;
 }

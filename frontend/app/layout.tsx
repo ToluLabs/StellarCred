@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import localFont from "next/font/local";
 import { NextIntlClientProvider } from "next-intl";
-import { getLocale, getMessages } from "next-intl/server";
+import { getLocale, getMessages, getTranslations } from "next-intl/server";
 import { SiteNav } from "@/components/SiteNav";
 import { BrowserFallbackBanner } from "@/components/BrowserFallbackBanner";
 import { NetworkBanner } from "@/components/NetworkBanner";
@@ -56,11 +56,14 @@ const mono = localFont({
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "StellarCred â€” Prove anything. Reveal nothing.",
-  description:
-    "Zero-knowledge credentials on Stellar. Prove facts about yourself without the data ever touching the chain.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  try {
+    const t = await getTranslations("meta");
+    return { title: t("title"), description: t("description") };
+  } catch {
+    return { title: "StellarCred" };
+  }
+}
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   let locale = "en";
@@ -78,6 +81,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
 
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  let skipLabel = "Skip to main content";
+  try {
+    skipLabel = (await getTranslations("common"))("skipToContent");
+  } catch {
+    // keep English fallback
+  }
 
   return (
     <html
@@ -95,7 +104,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <a href="#main-content" className="skip-link">
-          Skip to main content
+          {skipLabel}
         </a>
         <BrowserCapabilityBanner />
         <NextIntlClientProvider messages={messages} locale={locale}>

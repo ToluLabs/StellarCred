@@ -7,6 +7,7 @@ import { formatDate, formatDateTime, getLocaleString } from "@/lib/i18n";
 import { type Locale } from "@/i18n.config";
 import CopyButton from "./CopyButton";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { sanitizeClaimParams, sanitizeCredentialText } from "@/lib/security/credential-sanitizer";
 
 function parseTtlSecs(expiry: string): number {
   const match = expiry.match(/(\d+)/);
@@ -50,37 +51,48 @@ export default function CredentialDetailModal({
   const expiryDate = c.issuedAt + ttlSecs;
   const localeStr = getLocaleString(locale);
 
+  const safeTitle = sanitizeCredentialText(c.title);
+  const safeClaim = sanitizeCredentialText(c.claim);
+  const safeIssuer = sanitizeCredentialText(c.issuer);
+  const safeIssuerId = sanitizeCredentialText(c.issuerId);
+  const safeCommitment = sanitizeCredentialText(c.commitment);
+  const safeExpiry = sanitizeCredentialText(c.expiry, { maxLength: 64 });
+  const safeType = sanitizeCredentialText(c.type, { maxLength: 64 });
+  const safeClaimParams = c.claimParams ? sanitizeClaimParams(c.claimParams) : undefined;
+
   const rawJson = JSON.stringify(
     {
-      type: c.type,
-      title: c.title,
-      claim: c.claim,
-      issuer: c.issuer,
-      issuerId: c.issuerId,
-      commitment: c.commitment,
+      type: safeType,
+      title: safeTitle,
+      claim: safeClaim,
+      issuer: safeIssuer,
+      issuerId: safeIssuerId,
+      commitment: safeCommitment,
       issuedAt: c.issuedAt,
-      expiry: c.expiry,
-      ...(c.claimParams ? { claimParams: c.claimParams } : {}),
+      expiry: safeExpiry,
+      ...(safeClaimParams && Object.keys(safeClaimParams).length > 0
+        ? { claimParams: safeClaimParams }
+        : {}),
     },
     null,
     2,
   );
 
   const fields: Array<{ label: string; value: string }> = [
-    { label: t("credential.type"), value: c.title },
-    { label: t("credential.issuer"), value: c.issuer },
-    { label: t("credential.issuerId"), value: c.issuerId },
-    { label: t("credential.commitment"), value: c.commitment },
+    { label: t("credential.type"), value: safeTitle },
+    { label: t("credential.issuer"), value: safeIssuer },
+    { label: t("credential.issuerId"), value: safeIssuerId },
+    { label: t("credential.commitment"), value: safeCommitment },
     { label: t("credential.issued"), value: formatDateTime(c.issuedAt, localeStr) },
-    { label: t("credential.expiry"), value: `${formatDate(expiryDate, localeStr)} (${c.expiry})` },
-    { label: t("credential.claim"), value: c.claim },
+    { label: t("credential.expiry"), value: `${formatDate(expiryDate, localeStr)} (${safeExpiry})` },
+    { label: t("credential.claim"), value: safeClaim },
   ];
 
-  if (c.claimParams) {
-    for (const [key, val] of Object.entries(c.claimParams)) {
+  if (safeClaimParams) {
+    for (const [key, val] of Object.entries(safeClaimParams)) {
       fields.push({
         label: key,
-        value: Array.isArray(val) ? (val as unknown[]).join(", ") : String(val),
+        value: val,
       });
     }
   }

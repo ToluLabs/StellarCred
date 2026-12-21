@@ -311,6 +311,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Worst-case Soroban resource tests for every contract entry point, documented ceilings (`docs/resource-limits.md`) and a dedicated CI job with a job-summary table (#995).
+
+### Added
 - **Explicit degraded mode (Issue #634)**: `lib/rpc-health.ts` classifies Soroban RPC failures (`rpc-unreachable`, `not-configured`, `read-failed`), keeps app-wide health state, probes the endpoint on mount/interval/`online`, and exposes `useRpcHealth()`. A global `RpcStatusBanner` states that credential status is *unknown*, not unverified, whenever the endpoint is unreachable.
 - **Pre-proving network check**: proof generation (single and batch) now checks the RPC endpoint first and defers to a `blocked` stage with a "Check the network again" / "Generate anyway" choice, instead of spending the proving step into a guaranteed submission failure.
 - **Badge unknown state**: the embedded badge renders "Unknown — network unavailable" in amber with `data-status="unknown"` and retries the read, rather than showing "Not verified" during an outage.

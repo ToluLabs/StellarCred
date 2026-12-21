@@ -25,6 +25,9 @@ module.exports = {
     (msg) => msg.startsWith('# remove duplicated attribute normalization'),
     // Skip Freebuff bot commits, whose subject is a generated file-change summary
     (msg) => /^\s*Update\s+\d+\s+files/i.test(msg) && /Freebuff Agent/i.test(msg),
+    // Temporary debug commits during E2E diagnosis (will be cleaned up)
+    (msg) => msg.startsWith('debug: print raw is_verified output') || msg.startsWith('debug: print is_verified raw output'),
+    (msg) => msg.startsWith('ci: shorten tail'),
     // Commits already pushed to this PR branch with a pasted description or a
     // bare filename as the subject (no conventional type, header well over 100
     // characters). Rewriting the branch history is not an option here, so

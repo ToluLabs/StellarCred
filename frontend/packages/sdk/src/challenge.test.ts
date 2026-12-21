@@ -5,6 +5,9 @@ import {
   verifyWalletSignature,
   verifyWalletClaim,
   MemoryChallengeStore,
+  ChallengeRateLimiter,
+  DEFAULT_CHALLENGE_TTL_MS,
+  MAX_CHALLENGE_TTL_MS,
 } from "./challenge";
 import * as claimsModule from "./claims";
 
@@ -60,6 +63,62 @@ describe("challenge generation & replay protection (#543)", () => {
     const expiredStore = new MemoryChallengeStore();
     expiredStore.save("expired-nonce", Date.now() - 1000);
     expect(expiredStore.consume("expired-nonce")).toBe(false);
+  });
+
+  it("defaults to a TTL strictly under 3 minutes and caps longer requests (#1086)", () => {
+    expect(DEFAULT_CHALLENGE_TTL_MS).toBeLessThan(180_000);
+    expect(MAX_CHALLENGE_TTL_MS).toBeLessThan(180_000);
+
+    const defaultChallenge = createWalletChallenge({}, store);
+    expect(defaultChallenge.expiresAt - defaultChallenge.issuedAt).toBe(DEFAULT_CHALLENGE_TTL_MS);
+    expect(defaultChallenge.expiresAt - defaultChallenge.issuedAt).toBeLessThan(180_000);
+
+    const longChallenge = createWalletChallenge({ ttlMs: 10 * 60 * 1000 }, store);
+    expect(longChallenge.expiresAt - longChallenge.issuedAt).toBe(MAX_CHALLENGE_TTL_MS);
+    expect(longChallenge.expiresAt - longChallenge.issuedAt).toBeLessThan(180_000);
+  });
+
+  it("binds the nonce to the holder public key when wallet is supplied (#1086)", () => {
+    const wallet = Keypair.random().publicKey();
+    const otherWallet = Keypair.random().publicKey();
+    const c1 = createWalletChallenge({ wallet }, store);
+    const c2 = createWalletChallenge({ wallet: otherWallet }, store);
+
+    expect(c1.wallet).toBe(wallet);
+    expect(c1.nonce.endsWith(`:${wallet}`)).toBe(true);
+    expect(c1.nonce).not.toBe(c2.nonce);
+    expect(c1.message).toContain(`Wallet: ${wallet}`);
+    expect(c2.nonce.endsWith(`:${otherWallet}`)).toBe(true);
+    expect(c2.nonce.endsWith(`:${wallet}`)).toBe(false);
+  });
+
+  it("rate limits challenge creation per IP and per session/wallet (#1086)", () => {
+    const limiter = new ChallengeRateLimiter({
+      ipLimit: 3,
+      ipWindowMs: 60_000,
+      sessionLimit: 1,
+      sessionWindowMs: 60_000,
+    });
+    const now = 1_000_000;
+
+    // First request for this session succeeds.
+    expect(limiter.check({ ip: "1.1.1.1", sessionId: "s1" }, now).allowed).toBe(true);
+    // Same session again hits the session cap.
+    const sessionBlocked = limiter.check({ ip: "1.1.1.1", sessionId: "s1" }, now);
+    expect(sessionBlocked.allowed).toBe(false);
+    expect(sessionBlocked.reason).toBe("session");
+    expect(sessionBlocked.retryAfterSeconds).toBe(60);
+
+    // A different session passes, but the third request from the IP hits the IP cap.
+    expect(limiter.check({ ip: "1.1.1.1", sessionId: "s2" }, now).allowed).toBe(true);
+    const ipBlocked = limiter.check({ ip: "1.1.1.1", sessionId: "s3" }, now);
+    expect(ipBlocked.allowed).toBe(false);
+    expect(ipBlocked.reason).toBe("ip");
+
+    // Another IP and session is unaffected.
+    expect(limiter.check({ ip: "2.2.2.2", sessionId: "s4" }, now).allowed).toBe(true);
+    // Window expiry resets the counters.
+    expect(limiter.check({ ip: "1.1.1.1", sessionId: "s1" }, now + 60_001).allowed).toBe(true);
   });
 });
 
@@ -123,6 +182,41 @@ describe("verifyWalletClaim helper (#543)", () => {
     expect(result.error).toContain("Invalid Stellar wallet public address");
   });
 
+  it("rejects a wallet-bound challenge presented by another wallet (#1086)", async () => {
+    const challenge = createWalletChallenge({ wallet }, store);
+    const attacker = Keypair.random();
+    const attackerSig = attacker.sign(Buffer.from(challenge.message));
+    const result = await verifyWalletClaim({
+      wallet: attacker.publicKey(),
+      challenge,
+      signature: attackerSig,
+      claim: "kyc",
+      store,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.signatureValid).toBe(false);
+    expect(result.failureReason).toBe("invalid_wallet");
+    expect(result.error).toContain("different wallet public key");
+  });
+
+  it("verifies a wallet-bound challenge signed by the bound wallet (#1086)", async () => {
+    const challenge = createWalletChallenge({ wallet }, store);
+    const sig = keypair.sign(Buffer.from(challenge.message));
+    vi.spyOn(claimsModule, "hasClaim").mockResolvedValue(true);
+    vi.spyOn(claimsModule, "getClaims").mockResolvedValue([
+      { type: "kyc", verifiedAt: 1000, expiry: 2000 },
+    ]);
+    const result = await verifyWalletClaim({
+      wallet,
+      challenge,
+      signature: sig,
+      claim: "kyc",
+      store,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.signatureValid).toBe(true);
+  });
+
   it("rejects replayed challenges", async () => {
     const challenge = createWalletChallenge({}, store);
     const sig = keypair.sign(Buffer.from(challenge.message));
@@ -136,7 +230,6 @@ describe("verifyWalletClaim helper (#543)", () => {
         expiry: 2000,
       },
     ]);
-
 
     const res1 = await verifyWalletClaim({
       wallet,
@@ -191,6 +284,11 @@ describe("verifyWalletClaim helper (#543)", () => {
     const sig = keypair.sign(Buffer.from(challenge.message));
 
     vi.spyOn(claimsModule, "hasClaim").mockResolvedValue(false);
+    vi.spyOn(claimsModule, "checkClaimStatus").mockResolvedValue({
+      valid: false,
+      status: "not_verified",
+      record: null,
+    });
 
     const result = await verifyWalletClaim({
       wallet,
@@ -203,7 +301,64 @@ describe("verifyWalletClaim helper (#543)", () => {
     expect(result.ok).toBe(false);
     expect(result.signatureValid).toBe(true);
     expect(result.claimValid).toBe(false);
-    expect(result.error).toContain("does not possess an active on-chain 'age' credential");
+    expect(result.error).toContain("does not possess an active on-chain credential");
+    expect(result).toMatchObject({
+      errorCategory: "policy_rejection",
+      errorCode: "not_verified",
+    });
+  });
+
+  it("does not expose raw on-chain exceptions", async () => {
+    const challenge = createWalletChallenge({}, store);
+    const sig = keypair.sign(Buffer.from(challenge.message));
+    const secret = "credential=private salt=secret signature=abc witness=[1,2,3]";
+    vi.spyOn(claimsModule, "hasClaim").mockResolvedValue(true);
+    vi.spyOn(claimsModule, "getClaims").mockRejectedValue(new Error(secret));
+
+    const result = await verifyWalletClaim({
+      wallet,
+      challenge,
+      signature: sig,
+      claim: "kyc",
+      store,
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      failureReason: "on_chain_error",
+      errorCategory: "network_error",
+      errorCode: "claim_read_failed",
+    });
+    expect(result.error).not.toContain(secret);
+    expect(result.error).not.toContain("private");
+  });
+
+  it("does not interpolate an unchecked claim type into errors", async () => {
+    const challenge = createWalletChallenge({}, store);
+    const sig = keypair.sign(Buffer.from(challenge.message));
+    const uncheckedClaim = "credential=private salt=secret";
+    vi.spyOn(claimsModule, "hasClaim").mockResolvedValue(false);
+    vi.spyOn(claimsModule, "checkClaimStatus").mockResolvedValue({
+      valid: false,
+      status: "unsupported",
+      record: null,
+      error: "This credential or proof format is not supported.",
+      errorCategory: "unsupported_credential",
+      errorCode: "unsupported_credential",
+    });
+
+    const result = await verifyWalletClaim({
+      wallet,
+      challenge,
+      signature: sig,
+      claim: uncheckedClaim as never,
+      store,
+    });
+
+    expect(result.errorCategory).toBe("unsupported_credential");
+    expect(result.errorCode).toBe("unsupported_credential");
+    expect(result.error).not.toContain(uncheckedClaim);
+    expect(result.error).not.toContain("private");
   });
 
   it("returns ok: true with claimDetails when signature and on-chain claim are valid", async () => {
@@ -217,7 +372,6 @@ describe("verifyWalletClaim helper (#543)", () => {
     };
     vi.spyOn(claimsModule, "hasClaim").mockResolvedValue(true);
     vi.spyOn(claimsModule, "getClaims").mockResolvedValue([mockClaim]);
-
 
     const result = await verifyWalletClaim({
       wallet,
