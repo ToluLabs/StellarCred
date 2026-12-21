@@ -42,7 +42,6 @@ export default tseslint.config(
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
       "@typescript-eslint/no-explicit-any": "warn",
-      // ANSI escape sequences are intentionally used by the port-conflict message tests.
       // ANSI color escape sequences are intentional in the port-conflict message tests.
       "no-control-regex": "off",
       "@typescript-eslint/explicit-function-return-type": "off",
