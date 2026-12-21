@@ -298,8 +298,7 @@ export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   16: "Nullifier already used — this proof has already been recorded for the application context.",
   17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
   18: "Nonce already used - presentation nonce replay rejected for this verification session.",
-  19: "Invalid fee configuration — check the fee tiers, epoch duration, discounts, volume thresholds, or verification count.",
-  19: "Invalid fee configuration - partner fee tiers must be non-negative and monotonic.",
+  19: "Invalid fee configuration — partner fee tiers must be non-negative and monotonic; check the fee tiers, epoch duration, discounts, volume thresholds, or verification count.",
 };
 
 /**
