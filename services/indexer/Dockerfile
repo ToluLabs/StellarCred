@@ -1,56 +1,64 @@
-# ── Build stage ────────────────────────────────────────────────────────────
-FROM node:20-alpine AS build
+# syntax=docker/dockerfile:1.7
+# Multi-stage, distroless build for @stellarcred/indexer (#1099).
+#
+# Stage 1 (prod-deps): compiles native production dependencies (better-sqlite3)
+#                      for Debian 12 glibc and prunes dev/doc artifacts.
+# Stage 2 (build):     compiles TypeScript sources into dist/.
+# Stage 3 (production): gcr.io/distroless/nodejs20-debian12:nonroot — no shell,
+#                       no package manager, no build toolchain (<150MB).
+
+# ── Stage 1: Production dependencies (glibc-matched to distroless) ──────────
+FROM node:20-bookworm-slim AS prod-deps
 
 WORKDIR /app
 
-# Copy package files first for better layer caching. The committed lockfile is
-# npm's (package-lock.json) — the same one CI installs from — so the image
-# resolves exactly the dependency tree CI tested.
+# Native addon build tools (only in this throwaway stage; never shipped).
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends python3 make g++ && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY package.json package-lock.json ./
 
-# Install ALL dependencies (devDependencies included: the build needs tsc).
-RUN npm ci
+RUN npm ci --omit=dev --ignore-scripts=false && \
+    npm cache clean --force && \
+    find node_modules -type f \( -name "*.md" -o -name "*.map" -o -name "*.d.ts" \) -delete && \
+    mkdir -p /app/data && \
+    chown -R 65532:65532 /app/data
 
-# Copy source code
-COPY . .
-
-# Build if present
-RUN npm run build --if-present || true
-
-# ── Production stage ───────────────────────────────────────────────────────
-FROM node:20-alpine AS production
+# ── Stage 2: TypeScript build ───────────────────────────────────────────────
+FROM node:20-bookworm-slim AS build
 
 WORKDIR /app
 
-# Create non-root user
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S nodejs -u 1001
+COPY package.json package-lock.json tsconfig.json ./
 
-# Copy package files
-COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
 
-# Install ONLY production dependencies
-RUN npm ci --omit=dev
+COPY src ./src
 
-# Copy the compiled service from the build stage
-COPY --from=build /app/dist ./dist
+RUN npm run build && \
+    find dist -type f \( -name "*.test.js" -o -name "*.test.d.ts" -o -name "*.map" \) -delete
 
-# The default SQLITE_PATH is ./data/indexer.db, so the working directory has to
-# be writable by the unprivileged user that runs the process.
-RUN mkdir -p /app/data && chown -R nodejs:nodejs /app
+# ── Stage 3: Distroless runtime (<150MB, zero shell utilities) ──────────────
+FROM gcr.io/distroless/nodejs20-debian12:nonroot AS production
 
-# Security: run as non-root user
-USER nodejs
+ENV NODE_ENV=production
+WORKDIR /app
 
-# Expose the port. The default in src/config.ts is 3001, and docker-compose
-# publishes the same port — the health check below must target that port too.
+# Copy minimal runtime files owned by nonroot (UID/GID 65532).
+COPY --from=prod-deps --chown=65532:65532 /app/package.json ./package.json
+COPY --from=prod-deps --chown=65532:65532 /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=65532:65532 /app/data ./data
+COPY --from=build --chown=65532:65532 /app/dist ./dist
+
+# Run as unprivileged nonroot user (UID 65532).
+USER nonroot
+
 EXPOSE 3001
 
-# Health check — polls the indexer's own /health endpoint. It answers 200 while
-# the service is serving and 503 when the database is unreachable, so `r.ok`
-# is exactly the "is this container healthy" signal.
+# Exec-form healthcheck (no /bin/sh required in distroless).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD ["/nodejs/bin/node", "-e", "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
-# Start the app
-CMD ["node", "dist/index.js"]
+# Distroless nodejs20 ENTRYPOINT is ["/nodejs/bin/node"].
+CMD ["dist/index.js"]

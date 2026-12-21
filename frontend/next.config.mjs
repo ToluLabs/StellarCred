@@ -185,12 +185,14 @@ const nextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Strict-Transport-Security",
-            value: "max-age=63072000; includeSubDomains",
+            value: "max-age=63072000; includeSubDomains; preload",
           },
           // X-Frame-Options has no "allow all" value; omit it for the badge
           // route and rely on CSP frame-ancestors for modern browsers. Legacy
           // browsers without CSP support will allow framing by default.
-          { key: "Permissions-Policy", value: "camera=()" },
+          // Restrict to only the minimum browser features the badge needs.
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), interest-cohort=()" },
+          { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
           // Badge doesn't need cross-origin isolation (no WASM proving)
           { key: "Cross-Origin-Opener-Policy", value: "unsafe-none" },
           { key: "Cross-Origin-Embedder-Policy", value: "unsafe-none" },
@@ -205,13 +207,15 @@ const nextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Strict-Transport-Security",
-            value: "max-age=63072000; includeSubDomains",
+            value: "max-age=63072000; includeSubDomains; preload",
           },
           { key: "X-Frame-Options", value: "DENY" },
-          // components/QrScanner.tsx uses getUserMedia() for camera-based QR
-          // scanning (/verify and /holder). Explicitly scoped to this origin —
-          // no embedding context should be able to request it.
-          { key: "Permissions-Policy", value: "camera=(self)" },
+          // Restrict to minimum required browser features.
+          // camera=(self): QrScanner needs getUserMedia on /verify and /holder.
+          // All other powerful features are explicitly denied.
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), interest-cohort=(), screen-wake-lock=(), idle-detection=()" },
+          // same-origin: only same-origin subresources may be loaded without CORS.
+          { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           { key: "Cross-Origin-Embedder-Policy", value: "require-corp" },
         ],

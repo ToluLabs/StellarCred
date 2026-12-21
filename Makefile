@@ -17,13 +17,14 @@ BB_VERSION      := 0.87.0
 NODE_MAJOR      := 20
 PNPM_MAJOR      := 9
 
-.PHONY: help all build test lint fmt clean check-api-reference doctor \
+.PHONY: help all build test lint fmt clean check-api-reference check-package-engines doctor \
+        dev-setup bootstrap e2e-local \
         verify-deployment \
         build-contracts test-contracts lint-contracts \
         ci-cache-setup ci-cache-save build-contracts-fast \
         compile-circuits check-circuits \
         build-frontend test-frontend lint-frontend test-sdk docs-sdk test-example test-a11y \
-        build-indexer test-indexer lint-indexer run-indexer \
+        build-indexer test-indexer lint-indexer run-indexer dev \
         backfill backfill-resume
 
 # ------------------------------------------------------------------------------
@@ -37,6 +38,8 @@ help:
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Top-Level Targets:"
+	@echo "  make dev-setup       - Start the local Standalone network and seed a development environment"
+	@echo "  make e2e-local       - Run the complete happy-path E2E suite against the local Standalone network"
 	@echo "  make doctor          - Check that every pinned toolchain version is installed correctly"
 	@echo "  make verify-deployment - Verify contract IDs, versions, WASM hashes, and VKs end to end (NETWORK=testnet|mainnet)"
 	@echo "  make all             - Run build, test, and lint across all workspaces"
@@ -64,8 +67,20 @@ help:
 	@echo "  make test-indexer    - Run Jest test suite for indexer"
 	@echo "  make lint-indexer    - Run ESLint on indexer service code"
 	@echo "  make run-indexer     - Start local indexer service"
+	@echo "  make dev             - Start frontend + indexer together (checks ports first)"
 	@echo "  make backfill        - Backfill a bounded ledger range (FROM=, TO=; TO defaults to head)"
 	@echo "  make backfill-resume - Resume an interrupted backfill from its checkpoint"
+
+## dev-setup: Bootstrap the complete local development environment
+dev-setup:
+	bash ./scripts/dev-bootstrap.sh
+
+## bootstrap: Alias for dev-setup
+bootstrap: dev-setup
+
+## e2e-local: Run deterministic E2E tests against local Stellar Standalone
+e2e-local:
+	bash ./scripts/e2e-local.sh
 
 ## all: Run build, test, and lint across all workspaces (CI mirror)
 all: build test lint
@@ -86,6 +101,11 @@ fmt:
 ## check-api-reference: Verify the ProofRegistry API reference matches the contract source
 check-api-reference:
 	node .github/scripts/check-api-reference.mjs
+
+## check-package-engines: Verify every package.json declares the same engines.node range
+check-package-engines:
+	node .github/scripts/check-package-engines.mjs
+	node --test .github/scripts/check-package-engines.test.mjs
 
 ## verify-deployment: Verify contract IDs, versions, WASM hashes, and VKs end to end for a network
 NETWORK ?= testnet
@@ -305,6 +325,13 @@ lint-indexer:
 ## run-indexer: Start the indexer service locally
 run-indexer:
 	cd services/indexer && npm start
+
+## dev: Start frontend and indexer together for local development
+## Checks that ports 3000 (frontend) and 3001 (indexer) are free before
+## launching. Override with PORT= and INDEXER_PORT= if the defaults are taken:
+##   make dev PORT=3002 INDEXER_PORT=3003
+dev:
+	bash ./scripts/dev.sh
 
 # ------------------------------------------------------------------------------
 # Indexer Backfill (bounded, resumable, separate from the live poll loop)

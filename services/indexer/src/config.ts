@@ -5,6 +5,7 @@
 
 import { NETWORK_PRESETS, checkNetworkConsistency, parseNetwork } from "./networks";
 import type { BreakerPolicy, RetryPolicy } from "./http-client";
+import { resolveDbTlsConfig, type DbTlsConfig } from "./db-tls";
 
 export type DbDriver = "sqlite" | "postgres";
 
@@ -126,6 +127,11 @@ export interface Config {
    * {@link DEFAULT_DB_POOL}).
    */
   dbPool?: DbPoolConfig;
+  /**
+   * Postgres TLS / mutual TLS (mTLS) configuration (#1097); ignored by SQLite.
+   * Optional so existing test fixtures keep compiling with defaults (`disable`).
+   */
+  dbTls?: DbTlsConfig;
   /**
    * Optional comma-separated PostgreSQL read-replica connection URLs
    * (DATABASE_READ_REPLICA_URLS). When set with DB_DRIVER=postgres, read-only
@@ -307,6 +313,7 @@ export function loadConfig(): Config {
     sqlitePath: optional("SQLITE_PATH", "./data/indexer.db"),
     databaseUrl: process.env["DATABASE_URL"],
     dbPool: resolveDbPoolConfig(),
+    dbTls: resolveDbTlsConfig(),
     databaseReadReplicaUrls: parseDatabaseReadReplicaUrls(
       process.env["DATABASE_READ_REPLICA_URLS"],
     ),

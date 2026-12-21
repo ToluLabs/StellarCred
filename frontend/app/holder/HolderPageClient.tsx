@@ -34,6 +34,7 @@ import { ProofFlowView } from "@/components/holder/ProofFlowView";
 import { BatchProofFlowView } from "@/components/holder/BatchProofFlowView";
 import { HolderDataControls } from "@/components/holder/HolderDataControls";
 import { CredentialExportPanel } from "@/components/holder/CredentialExportPanel";
+import { CredentialErasurePanel } from "@/components/holder/CredentialErasurePanel";
 import { EmptyCredentialsState } from "@/components/holder/EmptyCredentialsState";
 import { PreviewWalletBanner } from "@/components/holder/PreviewWalletBanner";
 import { CredentialSearchBar } from "@/components/holder/CredentialSearchBar";
@@ -144,7 +145,7 @@ function HolderInner() {
     for (const commitment of commitments) {
       await removeCredential(commitment);
     }
-    reload();
+    void reload();
     clearSelection();
     setConfirmBulkAction(null);
   }
@@ -373,7 +374,7 @@ function HolderInner() {
                 onStartImport={() => setImporting(true)}
                 onCancelImport={() => setImporting(false)}
                 onImport={(c) => {
-                  save(c);
+                  void save(c);
                   setImporting(false);
                 }}
                 onExportBackup={downloadBackup}
@@ -384,6 +385,8 @@ function HolderInner() {
           )}
         </div>
       )}
+
+      <CredentialErasurePanel onErased={reload} />
 
       <CredentialExportPanel />
 
@@ -408,7 +411,7 @@ function HolderInner() {
         <TransferImportModal
           payload={importPayload}
           onImported={(c) => {
-            save(c);
+            void save(c);
             setImportPayload(null);
             toast.success(`Imported ${c.title}`);
           }}

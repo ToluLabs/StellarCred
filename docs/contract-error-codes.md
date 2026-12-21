@@ -43,6 +43,9 @@ Contract ID Env: `NEXT_PUBLIC_PROOF_REGISTRY_ID`
 | 14 | RoleHolderMismatch | authorization | No | revoke_role named an address that is not the current holder of the role. | Verify current role assignment before revoking. |
 | 15 | NoPendingAdmin | lifecycle | No | accept_admin called with no active proposal. | Admin must call propose_admin prior to accept_admin. |
 | 16 | NullifierAlreadyUsed | validation | No | The nullifier has already been consumed in this application context. | Terminal error. Credentials cannot be reused for nullifier-gated actions. |
+| 17 | WeakNonceEntropy | validation | No | The presentation nonce does not meet minimum 256-bit cryptographic entropy requirements. | Generate a fresh cryptographically random 32-byte (256-bit) nonce using a CSPRNG before retrying. |
+| 18 | NonceAlreadyUsed | validation | No | The presentation nonce has already been consumed for this verification session context. | Replaying a previously used presentation nonce is rejected. Request a new session challenge and nonce. |
+| 19 | InvalidFeeConfig | validation | No | The configured partner fee tiers or fee arithmetic are invalid. | Fix the fee configuration or fee inputs before retrying the operation. |
 
 ---
 
@@ -65,6 +68,8 @@ Contract ID Env: `NEXT_PUBLIC_ISSUER_REGISTRY_ID`
 | 11 | KeyAlreadyCurrent | lifecycle | No | rotate_issuer_key was asked to install the key that is already active. | Provide a new public key distinct from the current key. |
 | 12 | KeyChangeRequiresRotation | lifecycle | No | register_issuer attempted to change the pubkey of an existing issuer. | Use rotate_issuer_key so existing credentials remain verifiable within their validity window. |
 | 13 | NoPendingAdmin | lifecycle | No | accept_admin was called with no pending admin proposal. | Admin must call propose_admin before accept_admin can succeed. |
+| 14 | NoPendingTrustUpdate | lifecycle | No | No two-step credential trust update is awaiting action. | Call propose_trust_update before approving, cancelling, or rejecting a trust update. |
+| 15 | SelfApprovalForbidden | authorization | No | A trust update must be approved by a different admin than its proposer. | Ask a different admin account to approve the pending trust update. |
 
 ---
 
