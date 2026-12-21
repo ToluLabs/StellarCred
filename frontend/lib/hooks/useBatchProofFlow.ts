@@ -116,7 +116,7 @@ export function useBatchProofFlow(
 
       toast.info(`Generating ${batch.length} proofs…`);
 
-      (async () => {
+      void (async () => {
         for (let i = 0; i < batch.length; i++) {
           if (signal.aborted) return;
           const cred = batch[i];
@@ -288,7 +288,7 @@ export function useBatchProofFlow(
     // signature is spent.
     setBatchFee(null);
     toast.info(`Simulating batch of ${currentCreds.length} proofs…`);
-    (async () => {
+    void (async () => {
       const preflight = await preflightSubmitProofs({ holder: currentHolder, submissions });
       if (!preflight.ok) {
         setBatchError(preflight.error);

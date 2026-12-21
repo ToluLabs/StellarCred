@@ -358,7 +358,7 @@ export async function connect(): Promise<Connection> {
   const k = await getKit();
   const attempt = new Promise<Connection>((resolve, reject) => {
     let resolved = false;
-    k.openModal({
+    void k.openModal({
       onWalletSelected: async (option) => {
         try {
           k.setWallet(option.id);

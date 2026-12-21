@@ -101,7 +101,7 @@ export default function IssuerPageClient() {
         if (!cancelled) setIssuersLoading(false);
       }
     }
-    loadIssuers();
+    void loadIssuers();
     return () => {
       cancelled = true;
     };
@@ -112,7 +112,6 @@ export default function IssuerPageClient() {
     if (!availableTypes.some(([key]) => key === type)) {
       onType(availableTypes[0][0]);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [availableTypes, type]);
 
   const meta = TYPE_META[type];

@@ -42,16 +42,17 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::sync::Mutex;
 
-use proof_registry::{ProofSubmission, RevocationReason};
+use credential_verifier::ProofItem;
+use proof_registry::{FeeTier, ProofSubmission, RevocationReason, StorageDomain};
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, EnvTestConfig, Ledger as _},
     xdr::ToXdr,
-    Address, BytesN, Env, String as SorobanString, Symbol, Vec as SVec,
+    Address, Bytes, BytesN, Env, String as SorobanString, Symbol, Vec as SVec,
 };
 use test_support::{
-    public_inputs_to_u32, Circuit, Contracts, AGE, AGGREGATE, EMPLOYMENT, FUNDS, INCOME,
-    JURISDICTION, KYC, RANGE, SET_MEMBERSHIP,
+    public_inputs_to_u32, Circuit, Contracts, TrustAction, AGE, AGGREGATE, EMPLOYMENT, FUNDS,
+    INCOME, JURISDICTION, KYC, RANGE, SET_MEMBERSHIP,
 };
 
 // ── Supported maxima ─────────────────────────────────────────────────────────
@@ -62,6 +63,11 @@ use test_support::{
 
 /// `MAX_BATCH_SIZE` in `proof_registry`.
 const MAX_BATCH_SIZE: usize = 5;
+/// Supported maximum items in one `credential_verifier::batch_verify` call.
+/// The contract has no cap; the promise mirrors `MAX_BATCH_SIZE` and stays
+/// inside the network transaction size limit (see `docs/resource-limits.md`).
+const MAX_VERIFIER_BATCH_SIZE: usize = 5;
+const _: () = assert!(MAX_VERIFIER_BATCH_SIZE == MAX_BATCH_SIZE);
 /// `MAX_RETIRED_KEYS` in `issuer_registry`.
 const MAX_RETIRED_KEYS: u32 = 8;
 /// `MAX_NAME_LEN` / `MAX_URL_LEN` / `MAX_LOGO_LEN` in `issuer_registry`.
@@ -83,6 +89,24 @@ const MAX_ISSUERS: u32 = 500;
 const MAX_VK_SIGNERS: u32 = 50;
 /// Supported maximum `trusted_issuers` filter length (contract has no cap).
 const MAX_TRUSTED_ISSUERS: u32 = 50;
+/// `MAX_FEE_TIERS` in `proof_registry`.
+const MAX_FEE_TIERS: u32 = 16;
+const _: () = assert!(MAX_FEE_TIERS == 16);
+/// `MAX_DISCOUNT_BPS` in `proof_registry` (10_000 bps = 100%).
+const MAX_DISCOUNT_BPS: u32 = 10_000;
+/// Longest rationale / rejection reason accepted by `issuer_registry`
+/// (`MAX_RATIONALE_LEN`), used by the trust-update scenarios.
+const MAX_RATIONALE_LEN: usize = 256;
+/// Supported maximum length of each variable-length `derive_storage_key`
+/// preimage field (`namespace`, `raw_id`). The contract has no cap; the
+/// promise keeps the XDR invocation payload inside the transaction size limit.
+const MAX_STORAGE_KEY_FIELD_LEN: usize = 256;
+/// A 256-bit presentation nonce with full entropy: 32 distinct byte values and
+/// a popcount inside the accepted band (`proof_registry` #1087).
+const STRONG_NONCE: [u8; 32] = [
+    0x9f, 0x1c, 0x4b, 0x82, 0xe7, 0x35, 0x6a, 0xd0, 0x24, 0xb8, 0x51, 0x0e, 0xc3, 0x79, 0xfa, 0x16,
+    0x8d, 0x42, 0xe0, 0x65, 0x3b, 0xa9, 0x17, 0xd4, 0x5c, 0x08, 0xf2, 0x91, 0x6e, 0xab, 0x30, 0x77,
+];
 /// Stellar mainnet `txMaxSizeBytes`.
 const NETWORK_TX_MAX_BYTES: u32 = 132_096;
 /// Allowance for the transaction envelope, footprint, auth entries and
@@ -143,6 +167,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         ceil(401581, 115161, 5, 3, 5236, 311, 91),
     ),
     (
+        "credential_verifier::batch_verify",
+        ceil(395424823, 17822008, 17, 1, 1, 1, 105286),
+    ),
+    (
         "credential_verifier::cancel_admin_proposal",
         ceil(270814, 108643, 4, 3, 3096, 111, 6),
     ),
@@ -187,6 +215,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         ceil(92996, 38552, 2, 1, 1, 1, 6),
     ),
     (
+        "credential_verifier::migrate_storage_v2",
+        ceil(207326, 92601, 5, 3, 191, 1, 6),
+    ),
+    (
         "credential_verifier::pending_admin",
         ceil(106857, 40131, 2, 1, 1, 1, 6),
     ),
@@ -213,6 +245,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
     (
         "credential_verifier::set_vk",
         ceil(437661, 67391, 7, 4, 2596, 291, 2266),
+    ),
+    (
+        "credential_verifier::storage_schema_version",
+        ceil(76913, 48119, 3, 1, 1, 1, 6),
     ),
     (
         "credential_verifier::verify_proof",
@@ -247,8 +283,16 @@ const CEILINGS: &[(&str, Ceiling)] = &[
     ),
     ("issuer_registry::admin", ceil(57537, 91489, 2, 1, 1, 1, 6)),
     (
+        "issuer_registry::approve_trust_update",
+        ceil(3446636, 1143848, 7, 6, 32531, 7091, 6),
+    ),
+    (
         "issuer_registry::cancel_admin_proposal",
         ceil(784778, 358821, 4, 3, 431, 111, 6),
+    ),
+    (
+        "issuer_registry::cancel_trust_update",
+        ceil(1215583, 442742, 4, 3, 431, 116, 6),
     ),
     (
         "issuer_registry::get_issuer",
@@ -299,8 +343,16 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         ceil(65249, 92289, 2, 1, 1, 1, 6),
     ),
     (
+        "issuer_registry::pending_trust_update",
+        ceil(412592, 155787, 2, 1, 1, 1, 6),
+    ),
+    (
         "issuer_registry::propose_admin",
         ceil(779379, 357526, 4, 3, 521, 156, 66),
+    ),
+    (
+        "issuer_registry::propose_trust_update",
+        ceil(897032, 379961, 4, 3, 7581, 6791, 6946),
     ),
     (
         "issuer_registry::refresh_issuer_keys_ttl",
@@ -309,6 +361,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
     (
         "issuer_registry::register_issuer",
         ceil(2480243, 858593, 7, 5, 32141, 301, 6571),
+    ),
+    (
+        "issuer_registry::reject_trust_update",
+        ceil(1217906, 443442, 4, 3, 431, 441, 346),
     ),
     (
         "issuer_registry::revoke_issuer",
@@ -344,6 +400,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         ceil(71347, 17153, 3, 1, 1, 1, 81),
     ),
     (
+        "proof_registry::calculate_partner_fee",
+        ceil(281764, 62177, 3, 1, 1, 1, 81),
+    ),
+    (
         "proof_registry::cancel_admin_proposal",
         ceil(213202, 64438, 4, 3, 796, 116, 6),
     ),
@@ -360,8 +420,36 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         ceil(71347, 17153, 3, 1, 1, 1, 81),
     ),
     (
+        "proof_registry::claim_partner_rebate",
+        ceil(273612, 81494, 5, 3, 91, 326, 81),
+    ),
+    (
+        "proof_registry::configure_fee_tiers",
+        ceil(272512, 74927, 4, 3, 2491, 326, 1511),
+    ),
+    (
+        "proof_registry::consume_presentation_nonce",
+        ceil(189536, 50284, 3, 2, 231, 321, 116),
+    ),
+    (
+        "proof_registry::derive_storage_key",
+        ceil(172336, 39704, 2, 1, 1, 1, 686),
+    ),
+    (
         "proof_registry::estimate_proof_resources",
         ceil(85456647, 4135834, 9, 1, 1, 1, 23851),
+    ),
+    (
+        "proof_registry::get_claimable_rebate",
+        ceil(142729, 39151, 3, 1, 1, 1, 81),
+    ),
+    (
+        "proof_registry::get_fee_config",
+        ceil(216262, 47572, 2, 1, 1, 1, 6),
+    ),
+    (
+        "proof_registry::get_partner_volume",
+        ceil(251309, 51042, 3, 1, 1, 1, 66),
     ),
     (
         "proof_registry::get_record",
@@ -382,6 +470,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
     (
         "proof_registry::is_nullifier_used",
         ceil(47322, 13952, 3, 1, 1, 1, 116),
+    ),
+    (
+        "proof_registry::is_presentation_nonce_used",
+        ceil(93153, 31724, 3, 1, 1, 1, 116),
     ),
     (
         "proof_registry::is_verified",
@@ -422,6 +514,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
     (
         "proof_registry::record_nullifier",
         ceil(164426, 42531, 3, 2, 221, 321, 116),
+    ),
+    (
+        "proof_registry::record_partner_verification",
+        ceil(659954, 166311, 6, 4, 826, 451, 81),
     ),
     (
         "proof_registry::revoke",
@@ -466,6 +562,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
     (
         "proof_registry::verifier_address",
         ceil(62968, 20169, 2, 1, 1, 1, 6),
+    ),
+    (
+        "proof_registry::verify_nonce_entropy",
+        ceil(41742, 18234, 2, 1, 1, 1, 66),
     ),
     ("proof_registry::version", ceil(39291, 18064, 2, 1, 1, 1, 6)),
     //CEILINGS-END
@@ -802,6 +902,54 @@ fn issuer_registry_worst_case() {
     measure!(&env, "issuer_registry::accept_admin", (), ir.accept_admin());
     measure!(&env, "issuer_registry::admin", (), ir.admin());
     measure!(&env, "issuer_registry::version", (), ir.version());
+
+    // Trust updates (#901): the widest `TrustAction` (a registration carrying
+    // the maximum credential-type set) with a maximum-length rationale, so the
+    // pending entry, the vote event payload and the executed registration are
+    // all measured at their largest.
+    let rationale = max_string(&env, MAX_RATIONALE_LEN);
+    let mut action_types = SVec::new(&env);
+    for i in 0..MAX_ISSUER_CREDENTIAL_TYPES {
+        action_types.push_back(type_n(&env, i));
+    }
+    let action =
+        TrustAction::RegisterIssuer(Address::generate(&env), key(&env, 30_000), action_types);
+    measure!(
+        &env,
+        "issuer_registry::propose_trust_update",
+        (action.clone(), rationale.clone()),
+        ir.propose_trust_update(&action, &rationale)
+    );
+    measure!(
+        &env,
+        "issuer_registry::pending_trust_update",
+        (),
+        ir.pending_trust_update()
+    );
+    measure!(
+        &env,
+        "issuer_registry::cancel_trust_update",
+        (),
+        ir.cancel_trust_update()
+    );
+    ir.propose_trust_update(&action, &rationale);
+    measure!(
+        &env,
+        "issuer_registry::reject_trust_update",
+        (rationale.clone(),),
+        ir.reject_trust_update(&rationale)
+    );
+    // Approving executes the underlying registration, so it carries the whole
+    // write path: the passed proposal is replaced by a second admin holder
+    // (self-approval is rejected).
+    ir.propose_trust_update(&action, &rationale);
+    ir.grant_role(&symbol_short!("admin"), &Address::generate(&env));
+    measure!(
+        &env,
+        "issuer_registry::approve_trust_update",
+        (),
+        ir.approve_trust_update()
+    );
 }
 
 // ── credential_verifier ──────────────────────────────────────────────────────
@@ -931,6 +1079,41 @@ fn credential_verifier_worst_case() {
         "credential_verifier::cancel_vk_proposal",
         (last.clone(), kyc.clone(), 4u32),
         v.cancel_vk_proposal(&last, &kyc, &4u32)
+    );
+
+    // Batch verification (#1015) at the supported batch maximum, every item a
+    // real proof, so the batch is the heaviest call the verifier accepts.
+    let mut items = SVec::new(&env);
+    for circuit in ALL.iter().copied().take(MAX_VERIFIER_BATCH_SIZE) {
+        items.push_back(ProofItem {
+            credential_type: circuit.ct(&env),
+            proof: circuit.proof_bytes(&env),
+            public_inputs: circuit.public_inputs_bytes(&env),
+            vk_version: None,
+        });
+    }
+    assert_eq!(items.len() as usize, MAX_VERIFIER_BATCH_SIZE);
+    measure!(
+        &env,
+        "credential_verifier::batch_verify",
+        (items.clone(),),
+        v.batch_verify(&items)
+    );
+
+    // Storage schema migration guard (#1016): the measured migration is the
+    // write path (schema 1 -> 2), matching the state every deployment starts
+    // in. Runs while the admin role is still held.
+    measure!(
+        &env,
+        "credential_verifier::storage_schema_version",
+        (),
+        v.storage_schema_version()
+    );
+    measure!(
+        &env,
+        "credential_verifier::migrate_storage_v2",
+        (),
+        v.migrate_storage_v2()
     );
 
     let delegate = Address::generate(&env);
@@ -1335,6 +1518,104 @@ fn proof_registry_worst_case() {
     measure!(&env, "proof_registry::accept_admin", (), r.accept_admin());
     measure!(&env, "proof_registry::admin", (), r.admin());
     measure!(&env, "proof_registry::version", (), r.version());
+
+    // Presentation nonces (#1087): a full-entropy 256-bit nonce, consumed in a
+    // fresh session context so the write path (hash + persistent set + TTL
+    // bump + event) is measured rather than the replay rejection.
+    let nonce = Bytes::from_slice(&env, &STRONG_NONCE);
+    let session = BytesN::from_array(&env, &[0x5a; 32]);
+    measure!(
+        &env,
+        "proof_registry::verify_nonce_entropy",
+        (nonce.clone(),),
+        r.verify_nonce_entropy(&nonce)
+    );
+    measure!(
+        &env,
+        "proof_registry::is_presentation_nonce_used",
+        (session.clone(), nonce.clone()),
+        r.is_presentation_nonce_used(&session, &nonce)
+    );
+    measure!(
+        &env,
+        "proof_registry::consume_presentation_nonce",
+        (session.clone(), nonce.clone()),
+        r.consume_presentation_nonce(&session, &nonce)
+    );
+
+    // Partner fee tiering and rebates (#1021) at the maximum tier count: every
+    // tier ascending so the walk visits all 16, and the top tier discounting
+    // 100% so the rebate accrual path runs and writes the rebate entry.
+    let mut tiers = SVec::new(&env);
+    for i in 0..MAX_FEE_TIERS {
+        tiers.push_back(FeeTier {
+            min_volume: u64::from(i + 1) * 1_000,
+            discount_bps: if i + 1 == MAX_FEE_TIERS {
+                MAX_DISCOUNT_BPS
+            } else {
+                (i + 1) * 500
+            },
+        });
+    }
+    assert_eq!(tiers.len(), MAX_FEE_TIERS);
+    let base_fee = 1_000_000i128;
+    let epoch_duration = 86_400u64;
+    measure!(
+        &env,
+        "proof_registry::configure_fee_tiers",
+        (base_fee, epoch_duration, tiers.clone()),
+        r.configure_fee_tiers(&base_fee, &epoch_duration, &tiers)
+    );
+    measure!(
+        &env,
+        "proof_registry::get_fee_config",
+        (),
+        r.get_fee_config()
+    );
+    let partner = Address::generate(&env);
+    let count = 1_000_000u64;
+    measure!(
+        &env,
+        "proof_registry::calculate_partner_fee",
+        (partner.clone(), count),
+        r.calculate_partner_fee(&partner, &count)
+    );
+    measure!(
+        &env,
+        "proof_registry::record_partner_verification",
+        (partner.clone(), count),
+        r.record_partner_verification(&partner, &count)
+    );
+    measure!(
+        &env,
+        "proof_registry::get_partner_volume",
+        (partner.clone(),),
+        r.get_partner_volume(&partner)
+    );
+    let epoch = env.ledger().timestamp() / epoch_duration;
+    measure!(
+        &env,
+        "proof_registry::get_claimable_rebate",
+        (partner.clone(), epoch),
+        r.get_claimable_rebate(&partner, &epoch)
+    );
+    measure!(
+        &env,
+        "proof_registry::claim_partner_rebate",
+        (partner.clone(), epoch),
+        r.claim_partner_rebate(&partner, &epoch)
+    );
+
+    // Domain-separated key derivation (#1022) with both variable-length
+    // preimage fields at the promised maximum.
+    let namespace = Bytes::from_slice(&env, &[0xab; MAX_STORAGE_KEY_FIELD_LEN]);
+    let raw_id = Bytes::from_slice(&env, &[0xcd; MAX_STORAGE_KEY_FIELD_LEN]);
+    measure!(
+        &env,
+        "proof_registry::derive_storage_key",
+        (StorageDomain::Billing, namespace.clone(), raw_id.clone()),
+        r.derive_storage_key(&StorageDomain::Billing, &namespace, &raw_id)
+    );
 }
 
 // ── gated_pool ───────────────────────────────────────────────────────────────

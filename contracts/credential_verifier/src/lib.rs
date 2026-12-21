@@ -211,7 +211,52 @@ pub struct EventContractUpgraded {
     pub upgraded_at: u64,
 }
 
-/// Payload emitted when a verification key update is proposed (#1011).
+/// Individual proof representation for batch verification (#1015).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofItem {
+    pub credential_type: Symbol,
+    pub proof: Bytes,
+    pub public_inputs: Bytes,
+    pub vk_version: Option<u32>,
+}
+
+// Verifier (root-admin) rotation phase events. Topics carry the rotation id so
+// indexers can correlate the phases of a single rotation:
+// ("cred_ver", phase, rotation_id). Emitted in addition to the legacy
+// `adm_prop` / `adm_acc` events.
+
+/// Phase 1: rotation proposed. Topics: ("cred_ver", "rot_prop", rotation_id)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVerifierRotationProposed {
+    /// Current admin that authorized the proposal.
+    pub proposer: Address,
+    /// Candidate that would become admin.
+    pub proposed_admin: Address,
+    pub proposed_at: u64,
+}
+
+/// Phase 2: rotation approved by the incoming admin.
+/// Topics: ("cred_ver", "rot_appr", rotation_id)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVerifierRotationApproved {
+    /// The incoming admin that signed the acceptance.
+    pub approver: Address,
+    pub approved_at: u64,
+}
+
+/// Phase 3: rotation enacted. Topics: ("cred_ver", "rot_enac", rotation_id)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventVerifierRotationEnacted {
+    pub previous_admin: Address,
+    pub new_admin: Address,
+    pub enacted_at: u64,
+}
+
+/// Payload emitted when a verification key update proposal is submitted (#1011).
 /// Topics: ("cred_ver", "vk_prop", credential_type)
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -273,51 +318,6 @@ pub struct VkProposal {
     pub approved_at: u64,
 }
 
-/// Individual proof representation for batch verification (#1015).
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProofItem {
-    pub credential_type: Symbol,
-    pub proof: Bytes,
-    pub public_inputs: Bytes,
-    pub vk_version: Option<u32>,
-}
-
-// Verifier (root-admin) rotation phase events. Topics carry the rotation id so
-// indexers can correlate the phases of a single rotation:
-// ("cred_ver", phase, rotation_id). Emitted in addition to the legacy
-// `adm_prop` / `adm_acc` events.
-
-/// Phase 1: rotation proposed. Topics: ("cred_ver", "rot_prop", rotation_id)
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVerifierRotationProposed {
-    /// Current admin that authorized the proposal.
-    pub proposer: Address,
-    /// Candidate that would become admin.
-    pub proposed_admin: Address,
-    pub proposed_at: u64,
-}
-
-/// Phase 2: rotation approved by the incoming admin.
-/// Topics: ("cred_ver", "rot_appr", rotation_id)
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVerifierRotationApproved {
-    /// The incoming admin that signed the acceptance.
-    pub approver: Address,
-    pub approved_at: u64,
-}
-
-/// Phase 3: rotation enacted. Topics: ("cred_ver", "rot_enac", rotation_id)
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventVerifierRotationEnacted {
-    pub previous_admin: Address,
-    pub new_admin: Address,
-    pub enacted_at: u64,
-}
-
 // ── Contract versioning ──────────────────────────────────────────────────────
 // Semantic version: MAJOR.MINOR.PATCH
 // Increment MAJOR on breaking changes (new entry points, changed ABI)
@@ -345,7 +345,7 @@ const VK_TTL: u32 = 180 * DAY_IN_LEDGERS;
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 90 * 86_400;
 
 #[contracttype]
-    /// Enumerates the contract's stored keys or supported actions.
+/// Enumerates the contract's stored keys or supported actions.
 pub enum DataKey {
     Admin,
     /// Pending root-admin candidate set by `propose_admin` and consumed by
@@ -1181,12 +1181,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the signer is unauthorized, the proposal is absent, or the signer already approved it.
-    pub fn approve_vk_update(
-        env: Env,
-        approver: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn approve_vk_update(env: Env, approver: Address, credential_type: Symbol, version: u32) {
         approver.require_auth();
 
         let config: VkTimelockConfig = env
@@ -1252,12 +1247,7 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// Panics if the caller is unauthorized or no matching proposal exists.
-    pub fn cancel_vk_proposal(
-        env: Env,
-        caller: Address,
-        credential_type: Symbol,
-        version: u32,
-    ) {
+    pub fn cancel_vk_proposal(env: Env, caller: Address, credential_type: Symbol, version: u32) {
         caller.require_auth();
 
         let config: VkTimelockConfig = env
@@ -1281,10 +1271,7 @@ impl CredentialVerifier {
                 symbol_short!("vk_canc"),
                 credential_type,
             ),
-            EventVkCancelled {
-                caller,
-                version,
-            },
+            EventVkCancelled { caller, version },
         );
     }
 
@@ -1387,11 +1374,7 @@ impl CredentialVerifier {
         }
     }
 
-    fn verify_authorized_signer_or_admin(
-        env: &Env,
-        config: &VkTimelockConfig,
-        address: &Address,
-    ) {
+    fn verify_authorized_signer_or_admin(env: &Env, config: &VkTimelockConfig, address: &Address) {
         let root_admin: Address = env
             .storage()
             .instance()
