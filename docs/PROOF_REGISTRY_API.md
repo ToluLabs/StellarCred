@@ -948,7 +948,6 @@ Full payload/field documentation: [EVENTS.md](EVENTS.md).
 | 17 | `WeakNonceEntropy` | The presentation nonce failed minimum 256-bit cryptographic entropy checks (#1087). |
 | 18 | `NonceAlreadyUsed` | The presentation nonce has already been consumed for this verification session (#1087). |
 | 19 | `InvalidFeeConfig` | The partner fee tier configuration is invalid (e.g. negative, out-of-range, or non-monotonic tiers). |
-| 19 | `InvalidFeeConfig` | The configured partner fee tiers or fee arithmetic are invalid. |
 
 Client-side friendly messages: `frontend/lib/contract-errors.ts`
 (`PROOF_REGISTRY_ERRORS`). Cross-contract failures can also surface

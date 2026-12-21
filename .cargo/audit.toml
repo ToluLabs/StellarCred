@@ -6,12 +6,4 @@ ignore = [
     "RUSTSEC-2026-0387",
     # ed25519-dalek 2 -> curve25519-dalek ^4
     "RUSTSEC-2026-0620",
-  # crypto-bigint 0.5.5 is pulled transitively by soroban-env-host 26.x via
-  # k256/elliptic-curve 0.13. Upgrading it requires a soroban-sdk release that
-  # updates elliptic-curve; the SDK version is pinned by the UltraHonk verifier.
-  "RUSTSEC-2026-0387",
-  # curve25519-dalek 4.1.3 is pulled transitively by soroban-env-host 26.x via
-  # ed25519-dalek 2.x. Upgrading it requires a soroban-sdk release that migrates
-  # to curve25519-dalek 5.x; the SDK version is pinned by the UltraHonk verifier.
-  "RUSTSEC-2026-0620",
 ]

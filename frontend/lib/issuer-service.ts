@@ -83,25 +83,6 @@ export function localIssuerPubkeyBytes(customClient?: IssuerClient): Buffer {
   return Buffer.from([...x, ...y]);
 }
 
-const ATTRIBUTE_KEYS_BY_TYPE: Record<string, readonly string[]> = {
-  age: ["date_of_birth"],
-  income: ["income"],
-  jurisdiction: ["country_code"],
-  funds: ["balance"],
-  accreditation: ["net_worth"],
-  employment: ["seniority"],
-};
-
-/** Keep only the attribute keys that belong to the given credential type. */
-function attributesForType(
-  type: string,
-  attributes: Record<string, string>,
-): Record<string, string> {
-  if (type === "kyc") return attributes;
-  const allowed = ATTRIBUTE_KEYS_BY_TYPE[type] ?? [];
-  return Object.fromEntries(Object.entries(attributes).filter(([key]) => allowed.includes(key)));
-}
-
 export interface IssueAndAuditParams {
   credentialTypes: string[];
   holder: string;

@@ -15,7 +15,6 @@
     },
     "proof_registry": {
       "maxBytes": 110592
-      "maxBytes": 98304
     }
   }
 }

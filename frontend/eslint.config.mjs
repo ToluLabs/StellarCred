@@ -41,7 +41,6 @@ const eslintConfig = defineConfig([
         projectService: {
           allowDefaultProject: ["lib/theme.test.ts"],
         },
-        projectService: { allowDefaultProject: ["lib/theme.test.ts"] },
         tsconfigRootDir: import.meta.dirname,
       },
     },

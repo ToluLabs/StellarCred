@@ -1,7 +1,6 @@
 services:
   stellar:
     image: stellar/quickstart:latest
-    command: --local
     command: --local --enable core,horizon,rpc
     ports:
       - "${STANDALONE_HORIZON_PORT:-8000}:8000"

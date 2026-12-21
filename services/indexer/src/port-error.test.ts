@@ -10,8 +10,6 @@
 import http from "http";
 import net from "net";
 
-const ANSI_ESCAPE = new RegExp(String.fromCharCode(27) + "\\[[0-9;]*m", "g");
-
 /** Grab an unused port by binding to :0 and reading back the assigned port. */
 function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -102,7 +100,6 @@ describe("EADDRINUSE error handler", () => {
     const msg = buildPortInUseMessage(occupiedPort);
     // Strip ANSI escape codes for plain-text assertions.
     const plain = stripAnsi(msg);
-    const plain = msg.replace(ANSI_ESCAPE, "");
     expect(plain).toContain("PORT=");
     expect(plain).toContain("npm start");
   });
@@ -110,14 +107,12 @@ describe("EADDRINUSE error handler", () => {
   it("message suggests the next sequential port as an override", () => {
     const msg = buildPortInUseMessage(occupiedPort);
     const plain = stripAnsi(msg);
-    const plain = msg.replace(ANSI_ESCAPE, "");
     expect(plain).toContain(`PORT=${occupiedPort + 1}`);
   });
 
   it("message mentions INDEXER_PORT for the dev launcher script", () => {
     const msg = buildPortInUseMessage(occupiedPort);
     const plain = stripAnsi(msg);
-    const plain = msg.replace(ANSI_ESCAPE, "");
     expect(plain).toContain(`INDEXER_PORT=${occupiedPort + 1}`);
     expect(plain).toContain("scripts/dev.sh");
   });
@@ -125,7 +120,6 @@ describe("EADDRINUSE error handler", () => {
   it("message mentions NEXT_PUBLIC_INDEXER_URL for frontend coordination", () => {
     const msg = buildPortInUseMessage(occupiedPort);
     const plain = stripAnsi(msg);
-    const plain = msg.replace(ANSI_ESCAPE, "");
     expect(plain).toContain("NEXT_PUBLIC_INDEXER_URL");
     expect(plain).toContain("frontend/.env.local");
   });

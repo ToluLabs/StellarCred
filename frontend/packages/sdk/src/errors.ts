@@ -29,6 +29,7 @@
  *   NullifierAlreadyUsed    = 16
  *   WeakNonceEntropy        = 17
  *   NonceAlreadyUsed        = 18
+ *   InvalidFeeConfig        = 19
  */
 export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   1: "Contracts not initialised — check that all contract IDs are set in the environment.",
@@ -50,7 +51,6 @@ export const PROOF_REGISTRY_ERROR_MESSAGES: Record<number, string> = {
   17: "Weak nonce entropy - presentation nonce must provide at least 256 bits of cryptographic entropy.",
   18: "Nonce already used - presentation nonce replay rejected for this verification session.",
   19: "Invalid fee configuration - partner fee tiers must be non-negative and monotonic.",
-  19: "Invalid fee config - the configured partner fee tiers or fee arithmetic are invalid.",
 };
 
 /**
