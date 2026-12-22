@@ -1,5 +1,9 @@
 # Changelog - Admin Rotation Implementation (Issue #342)
 
+## Unreleased
+
+- Polish the embeddable badge and the shared preset and verification pages with theme-aware StellarCred branding, readable status colors, and narrow-screen layouts (#399).
+
 ## Version: 1.0.0 - Admin Rotation Support
 
 ### Date
