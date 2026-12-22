@@ -1174,8 +1174,10 @@ impl IssuerRegistry {
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
         #[allow(deprecated)]
-        env.events()
-            .publish((symbol_short!("iss_reg"), Symbol::new(&env, "trust_canc")), ());
+        env.events().publish(
+            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_canc")),
+            (),
+        );
     }
 
     /// Reject the pending trust update with a reason. Admin role required.
