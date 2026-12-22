@@ -80,7 +80,9 @@ describe("EncryptedBackupModal (#1043)", () => {
       new Error("Wrong passphrase or corrupted backup"),
     );
 
-    render(<EncryptedBackupModal hasCredentials={false} onClose={vi.fn()} onRestored={onRestored} />);
+    render(
+      <EncryptedBackupModal hasCredentials={false} onClose={vi.fn()} onRestored={onRestored} />,
+    );
 
     fireEvent.click(screen.getByRole("tab", { name: /Restore vault/i }));
 

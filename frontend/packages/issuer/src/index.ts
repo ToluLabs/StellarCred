@@ -315,7 +315,6 @@ export class IssuerClient {
       this.signer = opts.signer;
       return;
     }
-    this.privateKey = parsePrivateKey(opts?.privateKey ?? "");
     this.privateKey = parsePrivateKey(opts);
   }
 
