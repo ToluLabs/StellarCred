@@ -137,8 +137,8 @@ export function LoginPageClient() {
         >
           <div className="wallet-login-content">
             <p className="muted wallet-instructions">
-              Connect your Stellar wallet to authenticate without sending secret keys
-              or passwords over the network.
+              Connect your Stellar wallet to authenticate without sending secret keys or passwords
+              over the network.
             </p>
 
             <div className="wallet-button-container">

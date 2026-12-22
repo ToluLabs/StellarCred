@@ -91,8 +91,8 @@ jobs:
         # the job log.
         run: cargo test --locked
 
-    - name: Run contract event conformance tests
-      run: cargo test -p test_support --locked
+      - name: Run contract event conformance tests
+        run: cargo test -p test_support --locked
 
       - name: Verify generated contract client freshness
         # Fails if committed bindings have drifted from the built contract ABIs (#999).
