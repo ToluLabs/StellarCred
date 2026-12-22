@@ -153,9 +153,7 @@ export function parseEncryptedBackupJson(raw: string): BackupEnvelope {
   }
   const byteSize = new TextEncoder().encode(raw).length;
   if (byteSize > MAX_IMPORT_FILE_SIZE_BYTES) {
-    throw new Error(
-      `Backup file exceeds maximum size of ${MAX_IMPORT_FILE_SIZE_BYTES} bytes`,
-    );
+    throw new Error(`Backup file exceeds maximum size of ${MAX_IMPORT_FILE_SIZE_BYTES} bytes`);
   }
   validateJsonNestingDepth(raw);
 
@@ -223,7 +221,7 @@ export async function decryptBackup(
     throw err;
   }
 
-  const parsed = validateImportPayload(plaintext);
+  const parsed = validateImportPayload(plaintext, undefined, { allowEmptyArray: true });
 
   if (!Array.isArray(parsed)) {
     throw new Error("Invalid backup contents");
@@ -282,9 +280,7 @@ export async function restoreEncryptedBackup(
   passphrase: string,
 ): Promise<{ restoredCount: number; credentials: Credential[] }> {
   const envelope =
-    typeof rawOrEnvelope === "string"
-      ? parseEncryptedBackupJson(rawOrEnvelope)
-      : rawOrEnvelope;
+    typeof rawOrEnvelope === "string" ? parseEncryptedBackupJson(rawOrEnvelope) : rawOrEnvelope;
   const imported = await decryptBackup(envelope, passphrase);
   const credentials = await mergeCredentials(imported);
   return {

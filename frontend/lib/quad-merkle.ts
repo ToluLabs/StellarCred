@@ -280,8 +280,7 @@ export function compareMerklePoseidonCosts(leafCapacity: number): MerklePoseidon
   const quadPermutations = 1 + quadDepth;
 
   // Each width-4 Poseidon2 permutation executes Rf*t + Rp = 8*4 + 56 = 88 S-boxes.
-  const sboxesPerPermutation =
-    POSEIDON2_FULL_ROUNDS * POSEIDON2_WIDTH + POSEIDON2_PARTIAL_ROUNDS;
+  const sboxesPerPermutation = POSEIDON2_FULL_ROUNDS * POSEIDON2_WIDTH + POSEIDON2_PARTIAL_ROUNDS;
   const binarySboxes = binaryPermutations * sboxesPerPermutation;
   const quadSboxes = quadPermutations * sboxesPerPermutation;
 
