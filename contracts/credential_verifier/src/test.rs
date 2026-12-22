@@ -452,6 +452,41 @@ fn deprecated_version_rejects_new_submissions() {
     assert!(res.is_err());
 }
 
+/// A proof verifies while its VK version is inside the validity window.
+/// Once the ledger timestamp reaches the end of that window and the version
+/// is pruned, the same proof is rejected.
+#[test]
+fn expired_proof_rejected_after_validity_window() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let c = setup_verifier(&env, &KYC, 1);
+
+    // Valid before expiry.
+    env.ledger().with_mut(|li| li.timestamp = 1_000_000);
+    assert!(verify_with(&c, &env, &KYC, Some(1)));
+
+    c.deprecate_version(&symbol_short!("kyc"), &1u32);
+
+    // One second before the window ends, the VK is still referenceable.
+    env.ledger()
+        .with_mut(|li| li.timestamp = 1_000_000 + MAX_PROOF_VALIDITY_SECONDS - 1);
+    assert!(c.try_prune_version(&symbol_short!("kyc"), &1u32).is_err());
+
+    // At the end of the window the version can be pruned, and the proof
+    // that verified before is now rejected.
+    env.ledger()
+        .with_mut(|li| li.timestamp = 1_000_000 + MAX_PROOF_VALIDITY_SECONDS);
+    c.prune_version(&symbol_short!("kyc"), &1u32);
+    assert!(c
+        .try_verify_proof(
+            &symbol_short!("kyc"),
+            &KYC.proof_bytes(&env),
+            &KYC.public_inputs_bytes(&env),
+            &Some(1),
+        )
+        .is_err());
+}
+
 /// `refresh_latest_version_ttl` restores the full 180-day TTL on BOTH the
 /// `LatestVersion` pointer and the VK blob it resolves to once they have
 /// decayed, so `verify_proof(..., None)` — the default submission path —

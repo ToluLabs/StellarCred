@@ -211,3 +211,43 @@ describe("CREDENTIAL_TYPES", () => {
     ]);
   });
 });
+
+describe("IssuerClient with pluggable SigningBackend (#1084)", () => {
+  it("delegates digest signing and public key retrieval without holding a plaintext private key", async () => {
+    const hsmPrivateKey = Uint8Array.from(Buffer.from(TEST_PRIVATE_KEY_64, "hex"));
+    const pub = secp256k1.getPublicKey(hsmPrivateKey, false);
+    const signDigest = vi.fn(async (digest: Uint8Array) =>
+      Uint8Array.from(secp256k1.sign(digest, hsmPrivateKey, { prehash: false })),
+    );
+    const getPublicKey = vi.fn(async () => ({
+      x: Array.from(pub.slice(1, 33)),
+      y: Array.from(pub.slice(33, 65)),
+    }));
+
+    const client = new IssuerClient({
+      signer: { provider: "mock-hsm", signDigest, getPublicKey },
+    });
+
+    expect(() => client.publicKey()).toThrow(/await getPublicKey/);
+    expect(await client.getPublicKey()).toEqual({
+      x: Array.from(pub.slice(1, 33)),
+      y: Array.from(pub.slice(33, 65)),
+    });
+
+    const credential = await client.issue({
+      type: "kyc",
+      holder: "GABCDEXAMPLEHOLDERADDRESS",
+      issuerId: "enterprise-issuer",
+      issuerName: "Enterprise HSM Issuer",
+      expiry: "90 days",
+      attribute: {},
+    });
+
+    expect(signDigest).toHaveBeenCalledTimes(1);
+    const digest = be32(BigInt(credential.commitment));
+    const uncompressed = new Uint8Array([0x04, ...credential.issuerPubX, ...credential.issuerPubY]);
+    expect(
+      secp256k1.verify(Uint8Array.from(credential.sig), digest, uncompressed, { prehash: false }),
+    ).toBe(true);
+  });
+});

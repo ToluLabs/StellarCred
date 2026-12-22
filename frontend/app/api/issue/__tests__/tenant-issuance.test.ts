@@ -261,8 +261,7 @@ describe("POST /api/issue - Tenant-Aware Issuance & Vault Integration", () => {
   it("signs non-tenant issuance with the default issuer key resolved from the secrets provider", async () => {
     const { POST } = await loadRouteWithContext();
     const { setSecretsProvider, MockSecretsProvider } = await import("@/lib/secrets-vault");
-    const DEFAULT_ISSUER_KEY =
-      "3333333333333333333333333333333333333333333333333333333333333333";
+    const DEFAULT_ISSUER_KEY = "3333333333333333333333333333333333333333333333333333333333333333";
 
     // Distinct from both tenant keys and the public demo key, so a matching
     // signature proves the credential was signed with the provider-resolved key.

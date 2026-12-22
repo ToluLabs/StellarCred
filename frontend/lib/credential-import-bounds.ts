@@ -278,7 +278,11 @@ export function validateStringLengths(
  * their records are returned. Legacy bare arrays are still accepted under the
  * same bounds, since they predate integrity metadata.
  */
-export function validateImportPayload(raw: string, expectedEnvironment?: string): unknown {
+export function validateImportPayload(
+  raw: string,
+  expectedEnvironment?: string,
+  options: { allowEmptyArray?: boolean } = {},
+): unknown {
   if (typeof raw !== "string" || raw.trim().length === 0) {
     throw new Error("Import payload must be a non-empty string");
   }
@@ -309,6 +313,7 @@ export function validateImportPayload(raw: string, expectedEnvironment?: string)
 
   if (Array.isArray(parsed)) {
     if (parsed.length === 0) {
+      if (options.allowEmptyArray) return parsed;
       throw new Error("Import payload array must not be empty");
     }
     if (parsed.length > MAX_IMPORT_RECORD_COUNT) {

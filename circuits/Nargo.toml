@@ -19,4 +19,6 @@ members = [
     "age_verification",
     "composite_policy",
     "fractional_ownership",
+    "scoped_credential_proof",
+    "selective_disclosure",
 ]

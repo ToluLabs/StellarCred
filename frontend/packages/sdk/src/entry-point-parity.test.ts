@@ -15,6 +15,8 @@ import * as fromClaims from "./claims";
 import * as fromCapabilities from "./capabilities";
 import * as fromChallenge from "./challenge";
 import * as fromUniqueness from "./uniqueness";
+import * as fromPresentationToken from "./presentation-token";
+import * as fromErrors from "./errors";
 
 // ── Claim-checking functions (sourced from claims.ts) ────────────────────────
 
@@ -52,6 +54,10 @@ const ERRORS_EXPORTS = [
   "ContractError",
   "ContractErrorCode",
   "parseContractError",
+  "VerificationError",
+  "classifyVerificationError",
+  "verificationErrorFromApi",
+  "safeVerificationMessage",
 ] as const;
 
 // ── Challenge functions (sourced from challenge.ts) ──────────────────────────
@@ -112,6 +118,19 @@ describe("entry-point parity (issue #609 / #522)", () => {
     });
   }
 
+  // ── errors.ts exports re-exported identically by index.ts ─────────────────
+
+  for (const name of ERRORS_EXPORTS) {
+    it(`index.ts re-exports the same ${name} reference as errors.ts`, () => {
+      const fromIndexValue = (fromIndex as Record<string, unknown>)[name];
+      const fromErrorsValue = (fromErrors as Record<string, unknown>)[name];
+
+      expect(fromIndexValue).toBeDefined();
+      expect(fromErrorsValue).toBeDefined();
+      expect(fromIndexValue).toBe(fromErrorsValue);
+    });
+  }
+
   // ── StellarCred namespace holds same references ────────────────────────────
 
   it("StellarCred namespace members are the same references as claims.ts exports", () => {
@@ -155,6 +174,34 @@ describe("entry-point parity (issue #609 / #522)", () => {
     );
     expect(ns.createUniquenessAttestation).toBe(fromUniqueness.createUniquenessAttestation);
     expect(ns.sameUniquenessSubject).toBe(fromUniqueness.sameUniquenessSubject);
+  });
+
+  it("StellarCred namespace members are the same references as presentation-token.ts exports", () => {
+    const ns = fromIndex.StellarCred;
+
+    expect(ns.createPresentationToken).toBe(fromPresentationToken.createPresentationToken);
+    expect(ns.verifyPresentationToken).toBe(fromPresentationToken.verifyPresentationToken);
+  });
+
+  it("StellarCred namespace members are the same references as errors.ts exports", () => {
+    const ns = fromIndex.StellarCred;
+
+    expect(ns.RpcError).toBe(fromErrors.RpcError);
+    expect(ns.ContractError).toBe(fromErrors.ContractError);
+    expect(ns.ContractErrorCode).toBe(fromErrors.ContractErrorCode);
+    expect(ns.parseContractError).toBe(fromErrors.parseContractError);
+    expect(ns.VerificationError).toBe(fromErrors.VerificationError);
+    expect(ns.classifyVerificationError).toBe(fromErrors.classifyVerificationError);
+    expect(ns.verificationErrorFromApi).toBe(fromErrors.verificationErrorFromApi);
+    expect(ns.safeVerificationMessage).toBe(fromErrors.safeVerificationMessage);
+  });
+
+  it("StellarCred namespace members are the same references as capabilities.ts exports", () => {
+    const ns = fromIndex.StellarCred;
+
+    expect(ns.bootstrap).toBe(fromCapabilities.bootstrap);
+    expect(ns.fetchCapabilities).toBe(fromCapabilities.fetchCapabilities);
+    expect(ns.validateCapabilitiesDescriptor).toBe(fromCapabilities.validateCapabilitiesDescriptor);
   });
 
   it("default export equals the StellarCred named export", () => {

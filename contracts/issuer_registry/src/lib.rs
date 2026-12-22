@@ -130,6 +130,7 @@ const DAY_IN_LEDGERS: u32 = 17280;
 const BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const ENTRY_TTL: u32 = 120 * DAY_IN_LEDGERS;
 
+/// Registered issuer state, including its signing key and permitted credential types.
 #[contracttype]
 #[derive(Clone)]
 pub struct Issuer {
@@ -166,6 +167,7 @@ pub struct IssuerKey {
     pub revoked: bool,
 }
 
+/// Optional public profile information associated with a registered issuer.
 #[contracttype]
 #[derive(Clone)]
 pub struct IssuerMetadata {
@@ -174,6 +176,7 @@ pub struct IssuerMetadata {
     pub logo: Option<String>,
 }
 
+/// Keys used to address the registry's instance and persistent storage entries.
 #[contracttype]
 pub enum DataKey {
     Admin,
@@ -182,7 +185,6 @@ pub enum DataKey {
     PendingAdmin,
     /// RBAC: role name (Symbol) â†’ current holder (Address).
     Roles,
-    PendingTrustUpdate,
     Issuer(Address),
     /// Retired signing keys of an issuer, oldest first. Each entry carries its
     /// own validity window, so a rotation does not invalidate credentials that
@@ -200,8 +202,11 @@ pub enum DataKey {
     /// Total number of registered issuers; kept in sync with IssuerList so
     /// callers can size pagination requests without loading the whole list.
     IssuerCount,
+    /// Pending two-step credential trust update proposal (#901).
+    PendingTrustUpdate,
 }
 
+/// Errors returned by issuer-registry operations.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -235,9 +240,10 @@ pub enum Error {
     KeyChangeRequiresRotation = 12,
     /// `accept_admin` was called with no pending proposal (#342).
     NoPendingAdmin = 13,
-    /// No two-step credential trust update is awaiting action.
+    /// `approve_trust_update` / `cancel_trust_update` / `reject_trust_update`
+    /// was called with no pending trust update proposal (#901).
     NoPendingTrustUpdate = 14,
-    /// A trust update must be approved by a different admin than its proposer.
+    /// The proposer of a trust update attempted to approve their own proposal (#901).
     SelfApprovalForbidden = 15,
 }
 
@@ -255,11 +261,12 @@ const MAX_KEY_RETENTION_SECS: u64 = 366 * 24 * 60 * 60;
 /// Maximum byte length for on-chain metadata fields.
 /// These caps prevent unbounded storage blobs that would inflate rent
 /// and read costs.
-const MAX_RATIONALE_LEN: u32 = 512;
 const MAX_NAME_LEN: u32 = 64;
 const MAX_URL_LEN: u32 = 256;
 const MAX_LOGO_LEN: u32 = 256;
+const MAX_RATIONALE_LEN: u32 = 256;
 
+/// An issuer-trust operation that can be staged for two-admin approval.
 #[contracttype]
 #[derive(Clone)]
 pub enum TrustAction {
@@ -269,6 +276,7 @@ pub enum TrustAction {
     SetIssuerMetadata(Address, Option<String>, Option<String>, Option<String>),
 }
 
+/// A proposed issuer-trust operation awaiting approval by another admin.
 #[contracttype]
 #[derive(Clone)]
 pub struct PendingTrustUpdate {
@@ -278,6 +286,7 @@ pub struct PendingTrustUpdate {
     pub proposed_at: u64,
 }
 
+/// Soroban contract for managing trusted credential issuers and signing keys.
 #[contract]
 pub struct IssuerRegistry;
 
@@ -296,6 +305,7 @@ impl IssuerRegistry {
     /// Returns the contract version as an encoded u32.
     /// Encoding: (major * 1000000) + (minor * 1000) + patch
     /// Example: 1.2.3 -> 1002003
+    /// Returns the contract version encoded as `major * 1_000_000 + minor * 1_000 + patch`.
     pub fn version(env: Env) -> u32 {
         let _ = env; // Silence unused warning
         CONTRACT_VERSION
@@ -307,6 +317,9 @@ impl IssuerRegistry {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
+    /// Registers or updates an issuer's credential permissions. A changed signing key must use key rotation.
+    ///
+    /// Requires the `admin` role; fails if the issuer's existing public key is changed.
     pub fn register_issuer(
         env: Env,
         issuer_id: Address,
@@ -317,6 +330,12 @@ impl IssuerRegistry {
         Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
     }
 
+    /// `register_issuer` without the admin-role check.
+    ///
+    /// Split out so `approve_trust_update` can dispatch to it: the approver has
+    /// already been authorized in this frame, and calling `require_auth` a
+    /// second time for the same address in one frame is rejected by the host
+    /// with `Error(Auth, ExistingValue)`.
     #[allow(deprecated)]
     fn register_issuer_inner(
         env: &Env,
@@ -383,11 +402,15 @@ impl IssuerRegistry {
     // The idiomatic Soroban v26 replacement is `#[contractevent]`; we use
     // value-based publish to stay consistent with the rest of the codebase.
     #[allow(deprecated)]
+    /// Revokes an issuer while retaining its record for lookup and audit purposes.
+    /// Requires the `admin` role.
     pub fn revoke_issuer(env: Env, issuer_id: Address) {
         Self::require_role(&env, &symbol_short!("admin"));
         Self::revoke_issuer_inner(&env, issuer_id);
     }
 
+    /// `revoke_issuer` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
     #[allow(deprecated)]
     fn revoke_issuer_inner(env: &Env, issuer_id: Address) {
         let key = DataKey::Issuer(issuer_id.clone());
@@ -416,6 +439,7 @@ impl IssuerRegistry {
     /// This returns the full list in a single Vec. For production deployments
     /// with a large number of issuers, prefer [`IssuerRegistry::get_issuers_page`] to bound
     /// the per-call read footprint and avoid hitting Soroban resource limits.
+    /// Returns all registered issuer addresses, including revoked issuers.
     pub fn get_issuers(env: Env) -> Vec<Address> {
         env.storage()
             .persistent()
@@ -540,6 +564,8 @@ impl IssuerRegistry {
         Self::rotate_issuer_key_inner(&env, issuer_id, new_pubkey, old_key_valid_until);
     }
 
+    /// `rotate_issuer_key` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
     #[allow(deprecated)]
     fn rotate_issuer_key_inner(
         env: &Env,
@@ -781,6 +807,8 @@ impl IssuerRegistry {
         out
     }
     /// Admin-role only. Pass `None` for fields you don't want to set.
+    /// Replaces an issuer's optional public metadata; `None` clears the corresponding field.
+    /// Requires the `admin` role.
     pub fn set_issuer_metadata(
         env: Env,
         issuer: Address,
@@ -792,6 +820,8 @@ impl IssuerRegistry {
         Self::set_issuer_metadata_inner(&env, issuer, name, url, logo);
     }
 
+    /// `set_issuer_metadata` without the admin-role check. See
+    /// [`Self::register_issuer_inner`] for why the split exists.
     fn set_issuer_metadata_inner(
         env: &Env,
         issuer: Address,
@@ -837,6 +867,7 @@ impl IssuerRegistry {
         env.storage().persistent().get(&key)
     }
 
+    /// Returns the current root administrator address.
     pub fn admin(env: Env) -> Address {
         env.storage()
             .instance()
@@ -848,6 +879,7 @@ impl IssuerRegistry {
     /// pending proposal. Emits `("iss_reg", "adm_prop")` with the proposed
     /// address as the payload (#342).
     #[allow(deprecated)]
+    /// Proposes a new root administrator; only the current root admin may call this.
     pub fn propose_admin(env: Env, new_admin: Address) {
         Self::require_admin(&env);
         env.storage()
@@ -868,6 +900,7 @@ impl IssuerRegistry {
     /// Fine-grained delegation afterwards uses `grant_role` / `revoke_role`.
     /// Emits `("iss_reg", "adm_acc")` with the new admin as the payload (#342).
     #[allow(deprecated)]
+    /// Accepts the pending root-admin proposal as the nominated address.
     pub fn accept_admin(env: Env) {
         let pending: Address = env
             .storage()
@@ -903,6 +936,7 @@ impl IssuerRegistry {
     /// Cancel a pending admin proposal. Root-admin only. Emits
     /// `("iss_reg", "adm_canc")` with an empty payload (#342).
     #[allow(deprecated)]
+    /// Cancels the pending root-admin proposal without changing the current admin.
     pub fn cancel_admin_proposal(env: Env) {
         Self::require_admin(&env);
         env.storage().instance().remove(&DataKey::PendingAdmin);
@@ -912,6 +946,7 @@ impl IssuerRegistry {
     }
 
     /// Read the current pending admin proposal, if any (#342).
+    /// Returns the pending root-admin candidate, if one has been proposed.
     pub fn pending_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::PendingAdmin)
     }
@@ -920,6 +955,7 @@ impl IssuerRegistry {
     /// Root-admin only. Use this to delegate or rotate a role's key â€” e.g. hand
     /// the `admin` role to an operations key, or prepare an `issuer-manager`
     /// role for finer-grained issuer governance.
+    /// Assigns a role to an address, replacing any existing holder. Root-admin only.
     pub fn grant_role(env: Env, role: Symbol, address: Address) {
         Self::require_admin(&env);
         let mut roles: Map<Symbol, Address> = Self::roles(&env);
@@ -933,6 +969,7 @@ impl IssuerRegistry {
     /// address is a no-op risk, so it is rejected with `RoleHolderMismatch`
     /// instead). A role with no holder is simply unassigned â€” no one can act
     /// under it until it is granted again.
+    /// Removes a role from its current holder. Root-admin only.
     pub fn revoke_role(env: Env, role: Symbol, address: Address) {
         Self::require_admin(&env);
         let mut roles: Map<Symbol, Address> = Self::roles(&env);
@@ -948,6 +985,7 @@ impl IssuerRegistry {
     }
 
     /// True iff `address` currently holds `role`.
+    /// Returns whether `address` currently holds `role`.
     pub fn has_role(env: Env, role: Symbol, address: Address) -> bool {
         match env
             .storage()
@@ -1037,12 +1075,14 @@ impl IssuerRegistry {
     /// `("iss_reg", "trust_prop")` with the proposer, action summary and
     /// rationale so the indexer can record the intent even before approval.
     #[allow(deprecated)]
+    /// Stages an issuer-trust operation for approval by a different admin.
+    /// A new proposal replaces any existing pending proposal.
     pub fn propose_trust_update(env: Env, action: TrustAction, rationale: String) {
         Self::require_role(&env, &symbol_short!("admin"));
         if rationale.len() > MAX_RATIONALE_LEN {
             panic_with_error!(&env, Error::MetadataTooLong);
         }
-        let proposer: Address = Self::roles(&env)
+        let proposer = Self::roles(&env)
             .get(symbol_short!("admin"))
             .unwrap_or_else(|| panic_with_error!(&env, Error::RoleNotHeld));
         let now = env.ledger().timestamp();
@@ -1056,6 +1096,7 @@ impl IssuerRegistry {
             .instance()
             .set(&DataKey::PendingTrustUpdate, &pending);
 
+        #[allow(deprecated)]
         env.events().publish(
             (symbol_short!("iss_reg"), Symbol::new(&env, "trust_prop")),
             (proposer, action, now),
@@ -1068,6 +1109,7 @@ impl IssuerRegistry {
     /// `register` / `revoked` / `key_rot` / `metadata` event) and the pending
     /// proposal is cleared. Emits `("iss_reg", "trust_appr")`.
     #[allow(deprecated)]
+    /// Approves and executes the pending trust update; the approving admin must differ from its proposer.
     pub fn approve_trust_update(env: Env) {
         Self::require_role(&env, &symbol_short!("admin"));
         let pending: PendingTrustUpdate = env
@@ -1076,7 +1118,7 @@ impl IssuerRegistry {
             .get(&DataKey::PendingTrustUpdate)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingTrustUpdate));
 
-        let approver: Address = Self::roles(&env)
+        let approver = Self::roles(&env)
             .get(symbol_short!("admin"))
             .unwrap_or_else(|| panic_with_error!(&env, Error::RoleNotHeld));
 
@@ -1089,8 +1131,11 @@ impl IssuerRegistry {
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
 
-        // Dispatch to the underlying operation. Each callee re-checks the admin
-        // role (already satisfied by us) and emits its own canonical event.
+        // Dispatch to the underlying operation through its auth-free inner
+        // helper: the approver's admin role was checked above, and re-running
+        // `require_auth` for the same address in this frame is rejected by the
+        // host (`Error(Auth, ExistingValue)`). Each helper still emits its own
+        // canonical `register` / `revoked` / `key_rot` / `metadata` event.
         match pending.action.clone() {
             TrustAction::RegisterIssuer(issuer_id, pubkey, credential_types) => {
                 Self::register_issuer_inner(&env, issuer_id, pubkey, credential_types);
@@ -1106,6 +1151,7 @@ impl IssuerRegistry {
             }
         }
 
+        #[allow(deprecated)]
         env.events().publish(
             (symbol_short!("iss_reg"), Symbol::new(&env, "trust_appr")),
             (approver, pending.action, now),
@@ -1116,6 +1162,7 @@ impl IssuerRegistry {
     /// required (proposer or a different admin). Emits
     /// `("iss_reg", "trust_canc")`.
     #[allow(deprecated)]
+    /// Cancels the pending trust update without executing it. Requires the `admin` role.
     pub fn cancel_trust_update(env: Env) {
         Self::require_role(&env, &symbol_short!("admin"));
         let _: PendingTrustUpdate = env
@@ -1126,6 +1173,7 @@ impl IssuerRegistry {
         env.storage()
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
+        #[allow(deprecated)]
         env.events().publish(
             (symbol_short!("iss_reg"), Symbol::new(&env, "trust_canc")),
             (),
@@ -1136,6 +1184,7 @@ impl IssuerRegistry {
     /// Emits `("iss_reg", "trust_rej")` with the reason so the audit trail
     /// records why the update was blocked.
     #[allow(deprecated)]
+    /// Rejects the pending trust update and records the supplied reason in an event.
     pub fn reject_trust_update(env: Env, reason: String) {
         Self::require_role(&env, &symbol_short!("admin"));
         let _: PendingTrustUpdate = env
@@ -1149,6 +1198,7 @@ impl IssuerRegistry {
         env.storage()
             .instance()
             .remove(&DataKey::PendingTrustUpdate);
+        #[allow(deprecated)]
         env.events().publish(
             (symbol_short!("iss_reg"), symbol_short!("trust_rej")),
             reason,
@@ -1156,6 +1206,7 @@ impl IssuerRegistry {
     }
 
     /// Read the current pending trust update, if any (#901).
+    /// Returns the currently pending trust update, if any.
     pub fn pending_trust_update(env: Env) -> Option<PendingTrustUpdate> {
         env.storage().instance().get(&DataKey::PendingTrustUpdate)
     }
