@@ -174,18 +174,20 @@ fn unauthorized_caller_cannot_update_gate_configuration() {
     let attacker = Address::generate(&env);
     let original_gate = h.pool.gate();
 
-    let result = h.pool.try_update_gate(
-        &attacker,
-        &symbol_short!("funds"),
-        &Some(50_000u64),
-    );
+    let result = h
+        .pool
+        .try_update_gate(&attacker, &symbol_short!("funds"), &Some(50_000u64));
 
     assert_eq!(
         expect_err_code(result),
         Error::Unauthorized as u32,
         "a non-admin caller must not change pool gating rules"
     );
-    assert_eq!(h.pool.gate(), original_gate, "rejected updates must not mutate configuration");
+    assert_eq!(
+        h.pool.gate(),
+        original_gate,
+        "rejected updates must not mutate configuration"
+    );
 }
 
 #[test]
@@ -194,11 +196,8 @@ fn admin_can_update_gate_configuration() {
     env.mock_all_auths();
     let h = deploy(&env);
 
-    h.pool.update_gate(
-        &h.c.admin,
-        &symbol_short!("funds"),
-        &Some(75_000u64),
-    );
+    h.pool
+        .update_gate(&h.c.admin, &symbol_short!("funds"), &Some(75_000u64));
 
     assert_eq!(h.pool.gate(), (symbol_short!("funds"), Some(75_000u64)));
 }

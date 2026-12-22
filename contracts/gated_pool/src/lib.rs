@@ -61,7 +61,7 @@ const BALANCE_TTL: u32 = 120 * DAY_IN_LEDGERS;
 // Increment MAJOR on breaking changes (new entry points, changed ABI)
 // Increment MINOR on additive changes (new events, new query endpoints)
 // Increment PATCH on bug fixes with no ABI changes
-const CONTRACT_VERSION: u32 = 1_002_000; // 1.1.0 encoded as (major * 1000000) + (minor * 1000) + patch
+const CONTRACT_VERSION: u32 = 1_002_000; // 1.2.0 encoded as (major * 1000000) + (minor * 1000) + patch
 
 /// Typed client for the deployed ProofRegistry contract. Declared as an
 /// interface so this contract links only the client, not the registry's
