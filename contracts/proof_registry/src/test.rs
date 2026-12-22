@@ -186,6 +186,26 @@ fn submit_then_verified() {
     assert_eq!(expiry, 9999);
 }
 
+// #1363: re-running the constructor at an already-initialized address must be
+// rejected. `register_at` re-invokes `__constructor` at the same contract id
+// (testutils-only behavior), so the guard added to `__constructor` makes this
+// second initialization panic instead of silently overwriting the deployed
+// admin, verifier and issuer registry.
+#[test]
+#[should_panic]
+fn double_initialize_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    let attacker = Address::generate(&env);
+    env.register_at(
+        &h.registry_id,
+        ProofRegistry,
+        (attacker.clone(), attacker.clone(), attacker),
+    );
+}
+
 #[test]
 fn submit_sets_ttl_through_expiry() {
     let env = Env::default();
