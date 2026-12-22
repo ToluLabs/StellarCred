@@ -222,6 +222,11 @@ jobs:
         working-directory: frontend
         run: node scripts/validate-deploy-env.mjs --smoke-test
 
+      # Every .env*.example parses as KEY=value and carries no real
+      # credentials (#1385).
+      - name: Validate .env example files
+        run: node --test test/env-example.test.js
+
   # ── SDK Docs: build API reference and publish to GitHub Pages ─────────────
   # Generates the browsable TypeDoc API reference from SDK TSDoc on every push
   # and PR, and publishes to GitHub Pages on main.
