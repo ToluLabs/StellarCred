@@ -49,7 +49,8 @@ export class IssuerSigner {
       return;
     }
 
-    const privateKeyHex = typeof privateKeyHexOrPlugin === "string" ? privateKeyHexOrPlugin : undefined;
+    const privateKeyHex =
+      typeof privateKeyHexOrPlugin === "string" ? privateKeyHexOrPlugin : undefined;
     if (!privateKeyHex) {
       const configuredProvider = resolveConfiguredSignerProvider();
       if (configuredProvider === "aws-kms" || configuredProvider === "vault-transit") {

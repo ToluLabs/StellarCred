@@ -4,9 +4,7 @@ import { getPaginationSummary } from "./pagination";
 describe("getPaginationSummary", () => {
   describe("zero items", () => {
     it("returns zeroed indices and disabled navigation when totalItems is 0", () => {
-      expect(
-        getPaginationSummary({ page: 1, pageSize: 10, totalItems: 0 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 1, pageSize: 10, totalItems: 0 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 0,
@@ -19,9 +17,7 @@ describe("getPaginationSummary", () => {
     });
 
     it("avoids negative indices for out-of-range pages when totalItems is 0", () => {
-      expect(
-        getPaginationSummary({ page: 0, pageSize: 10, totalItems: 0 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 0, pageSize: 10, totalItems: 0 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 0,
@@ -32,9 +28,7 @@ describe("getPaginationSummary", () => {
         hasNext: false,
       });
 
-      expect(
-        getPaginationSummary({ page: -5, pageSize: 10, totalItems: 0 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: -5, pageSize: 10, totalItems: 0 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 0,
@@ -45,9 +39,7 @@ describe("getPaginationSummary", () => {
         hasNext: false,
       });
 
-      expect(
-        getPaginationSummary({ page: 99, pageSize: 10, totalItems: 0 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 99, pageSize: 10, totalItems: 0 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 0,
@@ -62,9 +54,7 @@ describe("getPaginationSummary", () => {
 
   describe("single page", () => {
     it("computes metadata for a single partial page", () => {
-      expect(
-        getPaginationSummary({ page: 1, pageSize: 10, totalItems: 7 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 1, pageSize: 10, totalItems: 7 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 7,
@@ -77,9 +67,7 @@ describe("getPaginationSummary", () => {
     });
 
     it("computes metadata for a single exact-fit page", () => {
-      expect(
-        getPaginationSummary({ page: 1, pageSize: 10, totalItems: 10 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 1, pageSize: 10, totalItems: 10 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 10,
@@ -92,9 +80,7 @@ describe("getPaginationSummary", () => {
     });
 
     it("computes metadata for a single item", () => {
-      expect(
-        getPaginationSummary({ page: 1, pageSize: 25, totalItems: 1 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 1, pageSize: 25, totalItems: 1 })).toEqual({
         page: 1,
         pageSize: 25,
         totalItems: 1,
@@ -109,9 +95,7 @@ describe("getPaginationSummary", () => {
 
   describe("multi-page datasets", () => {
     it("computes metadata for the first page", () => {
-      expect(
-        getPaginationSummary({ page: 1, pageSize: 10, totalItems: 35 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 1, pageSize: 10, totalItems: 35 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 35,
@@ -124,9 +108,7 @@ describe("getPaginationSummary", () => {
     });
 
     it("computes metadata for a middle page", () => {
-      expect(
-        getPaginationSummary({ page: 2, pageSize: 10, totalItems: 35 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 2, pageSize: 10, totalItems: 35 })).toEqual({
         page: 2,
         pageSize: 10,
         totalItems: 35,
@@ -139,9 +121,7 @@ describe("getPaginationSummary", () => {
     });
 
     it("computes metadata for a last partial page", () => {
-      expect(
-        getPaginationSummary({ page: 4, pageSize: 10, totalItems: 35 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 4, pageSize: 10, totalItems: 35 })).toEqual({
         page: 4,
         pageSize: 10,
         totalItems: 35,
@@ -154,9 +134,7 @@ describe("getPaginationSummary", () => {
     });
 
     it("computes metadata for a last full page", () => {
-      expect(
-        getPaginationSummary({ page: 3, pageSize: 10, totalItems: 30 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 3, pageSize: 10, totalItems: 30 })).toEqual({
         page: 3,
         pageSize: 10,
         totalItems: 30,
@@ -182,18 +160,12 @@ describe("getPaginationSummary", () => {
         hasNext: true,
       };
 
-      expect(
-        getPaginationSummary({ page: 0, pageSize: 10, totalItems: 35 }),
-      ).toEqual(expected);
-      expect(
-        getPaginationSummary({ page: -4, pageSize: 10, totalItems: 35 }),
-      ).toEqual(expected);
+      expect(getPaginationSummary({ page: 0, pageSize: 10, totalItems: 35 })).toEqual(expected);
+      expect(getPaginationSummary({ page: -4, pageSize: 10, totalItems: 35 })).toEqual(expected);
     });
 
     it("clamps pages greater than totalPages to the last page", () => {
-      expect(
-        getPaginationSummary({ page: 10, pageSize: 10, totalItems: 35 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 10, pageSize: 10, totalItems: 35 })).toEqual({
         page: 4,
         pageSize: 10,
         totalItems: 35,
@@ -208,9 +180,7 @@ describe("getPaginationSummary", () => {
 
   describe("defensive normalization and purity", () => {
     it("normalizes non-positive pageSize, negative totalItems, and non-finite inputs safely", () => {
-      expect(
-        getPaginationSummary({ page: 2, pageSize: 0, totalItems: 5 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 2, pageSize: 0, totalItems: 5 })).toEqual({
         page: 2,
         pageSize: 1,
         totalItems: 5,
@@ -221,9 +191,7 @@ describe("getPaginationSummary", () => {
         hasNext: true,
       });
 
-      expect(
-        getPaginationSummary({ page: 1, pageSize: 10, totalItems: -12 }),
-      ).toEqual({
+      expect(getPaginationSummary({ page: 1, pageSize: 10, totalItems: -12 })).toEqual({
         page: 1,
         pageSize: 10,
         totalItems: 0,

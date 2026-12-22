@@ -51,9 +51,9 @@ describe("quad-merkle (#1031)", () => {
       [1, 1],
       [1, 1],
     ]);
-    expect(
-      verifyQuadMerkleProof(tree.root, 355, lastProof.siblings, lastProof.pathBits),
-    ).toBe(true);
+    expect(verifyQuadMerkleProof(tree.root, 355, lastProof.siblings, lastProof.pathBits)).toBe(
+      true,
+    );
   });
 
   it("rejects non-members, tampered siblings, flipped path bits, and mismatched roots", () => {
@@ -66,9 +66,7 @@ describe("quad-merkle (#1031)", () => {
 
     // Tampered sibling in each of the 3 sibling lanes
     for (let lane = 0; lane < 3; lane++) {
-      const tampered = proof.siblings.map(
-        (s) => [s[0], s[1], s[2]] as [bigint, bigint, bigint],
-      );
+      const tampered = proof.siblings.map((s) => [s[0], s[1], s[2]] as [bigint, bigint, bigint]);
       tampered[0][lane] = tampered[0][lane] + 1n;
       expect(verifyQuadMerkleProof(tree.root, 566, tampered, proof.pathBits)).toBe(false);
     }
@@ -100,9 +98,9 @@ describe("quad-merkle (#1031)", () => {
   it("supports multiple depths (e.g. depth 2 = 16 leaves, depth 5 = 1024 leaves) and rejects overflow", () => {
     const smallTree = buildQuadMerkleTree([11, 22, 33, 44, 55], 2);
     const smallProof = generateQuadMerkleProof(smallTree, 55);
-    expect(verifyQuadMerkleProof(smallTree.root, 55, smallProof.siblings, smallProof.pathBits)).toBe(
-      true,
-    );
+    expect(
+      verifyQuadMerkleProof(smallTree.root, 55, smallProof.siblings, smallProof.pathBits),
+    ).toBe(true);
 
     const largeValues = Array.from({ length: 300 }, (_, i) => i + 1);
     expect(() => buildQuadMerkleTree(largeValues, 4)).toThrow(/max capacity/);

@@ -26,11 +26,8 @@ export function getPaginationSummary({
   pageSize,
   totalItems,
 }: PaginationSummaryInput): PaginationSummary {
-  const safePageSize =
-    Number.isFinite(pageSize) && pageSize >= 1 ? Math.floor(pageSize) : 1;
-  const safeTotalItems = Number.isFinite(totalItems)
-    ? Math.max(0, Math.floor(totalItems))
-    : 0;
+  const safePageSize = Number.isFinite(pageSize) && pageSize >= 1 ? Math.floor(pageSize) : 1;
+  const safeTotalItems = Number.isFinite(totalItems) ? Math.max(0, Math.floor(totalItems)) : 0;
 
   if (safeTotalItems === 0) {
     return {

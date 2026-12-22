@@ -110,7 +110,9 @@ export function buildAllowedJurisdictionSet(
  * Constructs a depth-8 binary Poseidon2 Merkle tree over the allowed ISO 3166-1
  * numeric country codes. Unused leaf slots are padded with `jurisdictionLeafHash(0)`.
  */
-export function buildJurisdictionMerkleTree(allowedCodes: readonly number[]): JurisdictionMerkleTree {
+export function buildJurisdictionMerkleTree(
+  allowedCodes: readonly number[],
+): JurisdictionMerkleTree {
   const seen = new Set<number>();
   const normalized: number[] = [];
   for (const code of allowedCodes) {
