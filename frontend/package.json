@@ -87,6 +87,7 @@
       "cross-spawn": "7.1.1",
       "decode-uri-component": "0.5.1",
       "follow-redirects": "1.16.2",
+      "parse5@<8.1.1": "8.1.1",
       "protobufjs": "7.6.1",
       "source-map-js": "1.2.2",
       "tinypool@<2.1.2": "2.1.2",
