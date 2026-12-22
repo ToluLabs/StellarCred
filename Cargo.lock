@@ -1166,6 +1166,7 @@ version = "1.0.0"
 dependencies = [
  "credential_verifier",
  "issuer_registry",
+ "proof_registry",
  "proptest",
  "soroban-sdk",
  "test_support",

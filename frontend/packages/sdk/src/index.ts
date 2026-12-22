@@ -24,6 +24,7 @@ export * from "./issuers"; // IssuerRegistry reads
 export * from "./capabilities";
 export * from "./challenge";
 export * from "./uniqueness";
+export * from "./telemetry"; // Opt-in, zero-PII telemetry (#1064)
 export { createClaimGate } from "./core";
 export type { ClaimGateConfig, ClaimGateState, ClaimGateListener, ClaimGate } from "./core";
 export { useStellarCred } from "./react";

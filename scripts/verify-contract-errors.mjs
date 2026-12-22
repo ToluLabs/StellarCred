@@ -282,7 +282,12 @@ function verifySdkParity(manifest) {
 
   if (fs.existsSync(FRONTEND_ERRORS_PATH)) {
     const frontendContent = fs.readFileSync(FRONTEND_ERRORS_PATH, "utf8");
-    for (const codeStr of Object.keys(proofRegistryManifest.errors)) {
+    // The frontend table is an alias of the SDK table verified above
+    // (PROOF_REGISTRY_ERRORS = PROOF_REGISTRY_ERROR_MESSAGES); only require
+    // literal rows when it defines its own table.
+    const aliasesSdkTable =
+      /PROOF_REGISTRY_ERRORS[^=]*=\s*PROOF_REGISTRY_ERROR_MESSAGES\b/.test(frontendContent);
+    for (const codeStr of aliasesSdkTable ? [] : Object.keys(proofRegistryManifest.errors)) {
       const code = parseInt(codeStr, 10);
       const msgPattern = new RegExp(`^\\s*${code}\\s*:`, "m");
       if (!msgPattern.test(frontendContent)) {

@@ -48,11 +48,11 @@ describe("credential-sanitizer (#1093)", () => {
     });
 
     it("strips <img> and <svg> event handler payloads", () => {
-      expect(sanitizeCredentialText('<img src=x onerror=alert(1)>')).toBe("");
-      expect(sanitizeCredentialText('<svg onload="fetch(\'https://evil.test\')"></svg>')).toBe("");
-      expect(
-        sanitizeCredentialText('KYC <svg/onload=alert(1)><b>Complete</b>'),
-      ).toBe("KYC Complete");
+      expect(sanitizeCredentialText("<img src=x onerror=alert(1)>")).toBe("");
+      expect(sanitizeCredentialText("<svg onload=\"fetch('https://evil.test')\"></svg>")).toBe("");
+      expect(sanitizeCredentialText("KYC <svg/onload=alert(1)><b>Complete</b>")).toBe(
+        "KYC Complete",
+      );
     });
 
     it("strips nested/obfuscated tags and <iframe> elements", () => {
@@ -70,9 +70,9 @@ describe("credential-sanitizer (#1093)", () => {
         /javascript:/i,
       );
       expect(sanitizeCredentialText("vbscript:msgbox(1)")).not.toMatch(/vbscript:/i);
-      expect(
-        sanitizeCredentialText("data:text/html,<script>alert(1)</script>"),
-      ).not.toMatch(/data:text\/html/i);
+      expect(sanitizeCredentialText("data:text/html,<script>alert(1)</script>")).not.toMatch(
+        /data:text\/html/i,
+      );
     });
 
     it("strips NUL bytes, control chars, and Unicode bidi override characters", () => {
@@ -193,9 +193,9 @@ describe("credential-sanitizer (#1093)", () => {
 
     it("sanitizes XSS payloads in credential display fields on import", () => {
       const raw = makeValidCredentialJson({
-        title: 'Age <script>alert(1)</script>Verified',
-        claim: '<img src=x onerror=alert(1)>age >= 18',
-        issuer: '<svg onload=alert(1)>Trusted KYC</svg>',
+        title: "Age <script>alert(1)</script>Verified",
+        claim: "<img src=x onerror=alert(1)>age >= 18",
+        issuer: "<svg onload=alert(1)>Trusted KYC</svg>",
       });
       const parsed = parseCredential(raw);
       expect(parsed.title).toBe("Age Verified");
@@ -209,10 +209,10 @@ describe("credential-sanitizer (#1093)", () => {
       const { container } = render(
         <CredentialCard
           issuer='<script>alert("issuer")</script>Acme KYC'
-          type='<img src=x onerror=alert(1)>Age Verified'
-          holder='<svg onload=alert(1)>GABC...123</svg>'
+          type="<img src=x onerror=alert(1)>Age Verified"
+          holder="<svg onload=alert(1)>GABC...123</svg>"
           fields={[
-            { label: "<b>Claim</b>", value: '<script>steal()</script>age >= 21' },
+            { label: "<b>Claim</b>", value: "<script>steal()</script>age >= 21" },
             { label: "Secret", value: null },
           ]}
           validity='<iframe src="javascript:alert(1)"></iframe>Valid 90d'
@@ -233,13 +233,13 @@ describe("credential-sanitizer (#1093)", () => {
       const { container } = render(
         <CredentialPreview
           data={{
-            issuerName: '<script>alert(1)</script>Stellar Issuer',
+            issuerName: "<script>alert(1)</script>Stellar Issuer",
             issuerId: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
             type: "age",
-            title: '<img src=x onerror=alert(1)>Age Verified',
+            title: "<img src=x onerror=alert(1)>Age Verified",
             claimLabel: "age >= 18<script>pwn()</script>",
             attributeLabel: "Date of birth",
-            attributeValue: '<svg onload=alert(1)>1995-06-15</svg>',
+            attributeValue: "<svg onload=alert(1)>1995-06-15</svg>",
             holder: "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
             expiry: "90 days",
           }}
