@@ -1098,7 +1098,7 @@ impl IssuerRegistry {
 
         #[allow(deprecated)]
         env.events().publish(
-            (symbol_short!("iss_reg"), symbol_short!("trst_prop")),
+            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_prop")),
             (proposer, action, now),
         );
     }
@@ -1153,7 +1153,7 @@ impl IssuerRegistry {
 
         #[allow(deprecated)]
         env.events().publish(
-            (symbol_short!("iss_reg"), symbol_short!("trst_appr")),
+            (symbol_short!("iss_reg"), Symbol::new(&env, "trust_appr")),
             (approver, pending.action, now),
         );
     }
@@ -1175,7 +1175,7 @@ impl IssuerRegistry {
             .remove(&DataKey::PendingTrustUpdate);
         #[allow(deprecated)]
         env.events()
-            .publish((symbol_short!("iss_reg"), symbol_short!("trst_canc")), ());
+            .publish((symbol_short!("iss_reg"), Symbol::new(&env, "trust_canc")), ());
     }
 
     /// Reject the pending trust update with a reason. Admin role required.
