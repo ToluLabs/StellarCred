@@ -211,13 +211,13 @@ describe("encrypted vault security & integrity (#1043)", () => {
       decryptBackup({ ...backup, iterations: MAX_BACKUP_PBKDF2_ITERATIONS + 1 }, PASSPHRASE),
     ).rejects.toThrow(/Invalid PBKDF2 iteration count/);
 
-    await expect(
-      decryptBackup({ ...backup, iterations: Number.NaN }, PASSPHRASE),
-    ).rejects.toThrow(/Invalid PBKDF2 iteration count/);
+    await expect(decryptBackup({ ...backup, iterations: Number.NaN }, PASSPHRASE)).rejects.toThrow(
+      /Invalid PBKDF2 iteration count/,
+    );
 
-    await expect(
-      decryptBackup({ ...backup, iterations: 150_000.5 }, PASSPHRASE),
-    ).rejects.toThrow(/Invalid PBKDF2 iteration count/);
+    await expect(decryptBackup({ ...backup, iterations: 150_000.5 }, PASSPHRASE)).rejects.toThrow(
+      /Invalid PBKDF2 iteration count/,
+    );
   });
 
   it("rejects malformed backup JSON, RAW KDF envelopes, and missing fields", () => {
