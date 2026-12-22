@@ -78,7 +78,13 @@ function VerifierInner() {
         // A throw (not a read result) also means "cannot determine", so the
         // rows stay unknown rather than flipping to "Needed".
         setReqs((rs) => rs.map((r) => ({ ...r, status: "unknown" as ReadStatus })));
-        setIssue({ kind: "read-failed", message: "The eligibility read failed." });
+        setIssue({
+          kind: "read-failed",
+          message: "The eligibility read failed.",
+          category: "network_error",
+          code: "claim_read_failed",
+          retryable: true,
+        });
       } finally {
         if (!cancelled) setChecked(true);
       }

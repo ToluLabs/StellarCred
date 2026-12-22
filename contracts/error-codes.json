@@ -158,8 +158,8 @@
           "name": "InvalidFeeConfig",
           "category": "validation",
           "retryable": false,
-          "description": "The configured partner fee tiers or fee arithmetic are invalid.",
-          "retryGuidance": "Fix the fee configuration or fee inputs before retrying the operation."
+          "description": "The partner fee tier configuration is invalid (e.g. negative, out-of-range, or non-monotonic tiers).",
+          "retryGuidance": "Supply valid non-negative, monotonic fee tiers before retrying configure_fee_tiers."
         }
       }
     },
@@ -277,16 +277,16 @@
           "name": "NoPendingTrustUpdate",
           "category": "lifecycle",
           "retryable": false,
-          "description": "No two-step credential trust update is awaiting action.",
-          "retryGuidance": "Call propose_trust_update before approving, cancelling, or rejecting a trust update."
+          "description": "approve_trust_update, cancel_trust_update, or reject_trust_update was called with no pending trust update.",
+          "retryGuidance": "An admin must call propose_trust_update before approving, cancelling, or rejecting."
         },
         "15": {
           "code": 15,
           "name": "SelfApprovalForbidden",
           "category": "authorization",
           "retryable": false,
-          "description": "A trust update must be approved by a different admin than its proposer.",
-          "retryGuidance": "Ask a different admin account to approve the pending trust update."
+          "description": "The proposer of a pending trust update attempted to approve their own proposal.",
+          "retryGuidance": "A different admin role holder must call approve_trust_update."
         }
       }
     },
@@ -469,6 +469,14 @@
           "retryable": false,
           "description": "Withdrawal amount exceeds caller deposited balance.",
           "retryGuidance": "Request an amount less than or equal to current deposited balance."
+        },
+        "5": {
+          "code": 5,
+          "name": "Unauthorized",
+          "category": "authorization",
+          "retryable": false,
+          "description": "Caller is not the configured pool administrator.",
+          "retryGuidance": "Use the configured administrator address to update the pool gate."
         }
       }
     }

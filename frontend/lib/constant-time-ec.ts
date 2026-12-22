@@ -36,17 +36,11 @@ export const SCALAR_BYTE_LENGTH = 32;
 
 export class ConstantTimeEcError extends Error {
   readonly code:
-    | "INVALID_SCALAR_LENGTH"
-    | "SCALAR_OUT_OF_RANGE"
-    | "INVALID_PUBLIC_KEY"
-    | "LENGTH_MISMATCH";
+    "INVALID_SCALAR_LENGTH" | "SCALAR_OUT_OF_RANGE" | "INVALID_PUBLIC_KEY" | "LENGTH_MISMATCH";
 
   constructor(
     code:
-      | "INVALID_SCALAR_LENGTH"
-      | "SCALAR_OUT_OF_RANGE"
-      | "INVALID_PUBLIC_KEY"
-      | "LENGTH_MISMATCH",
+      "INVALID_SCALAR_LENGTH" | "SCALAR_OUT_OF_RANGE" | "INVALID_PUBLIC_KEY" | "LENGTH_MISMATCH",
     message: string,
   ) {
     super(message);
@@ -298,8 +292,14 @@ export function measureTimingVariance(
 
   // Trim top 5% outliers (GC pauses / OS preemptions) from both distributions.
   const keepCount = Math.max(10, Math.floor(samples * 0.95));
-  const trimmedA = timingsA.slice().sort((x, y) => x - y).slice(0, keepCount);
-  const trimmedB = timingsB.slice().sort((x, y) => x - y).slice(0, keepCount);
+  const trimmedA = timingsA
+    .slice()
+    .sort((x, y) => x - y)
+    .slice(0, keepCount);
+  const trimmedB = timingsB
+    .slice()
+    .sort((x, y) => x - y)
+    .slice(0, keepCount);
 
   const statsA = summarize(trimmedA);
   const statsB = summarize(trimmedB);

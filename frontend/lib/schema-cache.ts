@@ -147,7 +147,8 @@ export class CredentialSchemaCache<T = JsonLdCredentialSchema> {
     this.defaultTtlSeconds = normalizeTtlSeconds(
       options.ttlSeconds ?? DEFAULT_SCHEMA_CACHE_TTL_SECONDS,
     );
-    this.beta = options.beta !== undefined && options.beta > 0 ? options.beta : DEFAULT_STAMPEDE_BETA;
+    this.beta =
+      options.beta !== undefined && options.beta > 0 ? options.beta : DEFAULT_STAMPEDE_BETA;
     this.keyPrefix = options.keyPrefix ?? DEFAULT_SCHEMA_CACHE_PREFIX;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.randomFn = options.randomFn ?? (() => Math.random());
@@ -165,11 +166,7 @@ export class CredentialSchemaCache<T = JsonLdCredentialSchema> {
    * - On cache miss or hard TTL expiration: loads once via singleflight and caches with TTL.
    * - On backing Redis error: fails open to `loader` so verification is never blocked.
    */
-  async getOrLoad(
-    schemaId: string,
-    loader: () => Promise<T>,
-    ttlSeconds?: number,
-  ): Promise<T> {
+  async getOrLoad(schemaId: string, loader: () => Promise<T>, ttlSeconds?: number): Promise<T> {
     const key = this.cacheKey(schemaId);
     const effectiveTtl = normalizeTtlSeconds(ttlSeconds ?? this.defaultTtlSeconds);
     const nowMs = this.nowFn();

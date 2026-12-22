@@ -5,21 +5,25 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Resolves relative to scripts/ directory to frontend/public/locales
-const LOCALES_DIR = path.resolve(__dirname, '../public/locales');
+// Resolves relative to scripts/ directory to frontend/messages
+const LOCALES_DIR = path.resolve(__dirname, '../messages');
 const DEFAULT_LOCALE = 'en.json';
 
-function getLeafKeys(obj, prefix = '') {
-  let keys = [];
+function getLeafEntries(obj, prefix = '', out = new Map()) {
   for (const [key, value] of Object.entries(obj)) {
     const fullKey = prefix ? `${prefix}.${key}` : key;
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-      keys.push(...getLeafKeys(value, fullKey));
+      getLeafEntries(value, fullKey, out);
     } else {
-      keys.push(fullKey);
+      out.set(fullKey, value);
     }
   }
-  return keys;
+  return out;
+}
+
+function placeholders(value) {
+  if (typeof value !== 'string') return '';
+  return [...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort().join(',');
 }
 
 function runCheck() {
@@ -38,7 +42,8 @@ function runCheck() {
   const defaultContent = JSON.parse(
     fs.readFileSync(path.join(LOCALES_DIR, DEFAULT_LOCALE), 'utf8')
   );
-  const defaultKeys = new Set(getLeafKeys(defaultContent));
+  const defaultEntries = getLeafEntries(defaultContent);
+  const defaultKeys = new Set(defaultEntries.keys());
 
   let hasErrors = false;
 
@@ -46,12 +51,17 @@ function runCheck() {
     if (file === DEFAULT_LOCALE) continue;
 
     const content = JSON.parse(fs.readFileSync(path.join(LOCALES_DIR, file), 'utf8'));
-    const currentKeys = new Set(getLeafKeys(content));
+    const currentEntries = getLeafEntries(content);
+    const currentKeys = new Set(currentEntries.keys());
 
     const missingKeys = [...defaultKeys].filter((k) => !currentKeys.has(k));
     const extraKeys = [...currentKeys].filter((k) => !defaultKeys.has(k));
 
-    if (missingKeys.length > 0 || extraKeys.length > 0) {
+    const placeholderMismatches = [...defaultKeys].filter(
+      (k) => currentKeys.has(k) && placeholders(defaultEntries.get(k)) !== placeholders(currentEntries.get(k)),
+    );
+
+    if (missingKeys.length > 0 || extraKeys.length > 0 || placeholderMismatches.length > 0) {
       hasErrors = true;
       console.error(`\n❌ i18n key mismatch found in ${file}:`);
       if (missingKeys.length > 0) {
@@ -61,6 +71,10 @@ function runCheck() {
       if (extraKeys.length > 0) {
         console.error(`  Extra keys (not in ${DEFAULT_LOCALE}):`);
         extraKeys.forEach((k) => console.error(`    - ${k}`));
+      }
+      if (placeholderMismatches.length > 0) {
+        console.error('  Placeholder mismatch:');
+        placeholderMismatches.forEach((k) => console.error(`    - ${k}`));
       }
     }
   }
