@@ -168,7 +168,7 @@ export function UsageDashboard({ wallet }: { wallet?: string }) {
   }, [wallet]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   useEffect(() => {

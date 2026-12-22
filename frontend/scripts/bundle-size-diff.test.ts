@@ -15,7 +15,10 @@ import {
 
 const tmpDirs: string[] = [];
 
-function createMockNextBuild(files: Record<string, string>, appManifest?: Record<string, string[]>) {
+function createMockNextBuild(
+  files: Record<string, string>,
+  appManifest?: Record<string, string[]>,
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-next-bundle-"));
   tmpDirs.push(dir);
 
@@ -94,12 +97,23 @@ describe("bundle-size-diff (#1100)", () => {
       },
     );
 
-    const stats = measureNextBuild(nextDir);
+    const stats = measureNextBuild(nextDir) as unknown as {
+      schemaVersion: number;
+      routes: Record<string, { raw: number; gzip: number; files: number }>;
+      assets: {
+        vendorChunks: { count: number };
+        appChunks: { count: number };
+        sharedChunks: { count: number };
+        totalCss: { count: number };
+      };
+      analyzerReports: string[];
+    };
 
     expect(stats.schemaVersion).toBe(1);
-    expect(Object.keys(stats.routes).sort()).toEqual(["/", "/verify"]);
-    expect(stats.routes["/"].gzip).toBeGreaterThan(0);
-    expect(stats.routes["/verify"].gzip).toBeGreaterThan(stats.routes["/"].gzip);
+    const routes = stats.routes as Record<string, { gzip: number }>;
+    expect(Object.keys(routes).sort()).toEqual(["/", "/verify"]);
+    expect(routes["/"].gzip).toBeGreaterThan(0);
+    expect(routes["/verify"].gzip).toBeGreaterThan(routes["/"].gzip);
     expect(stats.assets.vendorChunks.count).toBe(1);
     expect(stats.assets.appChunks.count).toBe(2);
     expect(stats.assets.sharedChunks.count).toBe(1);
@@ -152,10 +166,7 @@ describe("bundle-size-diff (#1100)", () => {
   });
 
   it("wires .github/workflows/bundle-size-diff.yml to @next/bundle-analyzer and PR comment marker", () => {
-    const workflowPath = path.resolve(
-      __dirname,
-      "../../.github/workflows/bundle-size-diff.yml",
-    );
+    const workflowPath = path.resolve(__dirname, "../../.github/workflows/bundle-size-diff.yml");
     const workflow = fs.readFileSync(workflowPath, "utf8");
     expect(workflow).toContain('ANALYZE: "true"');
     expect(workflow).toContain("head/frontend/.next/analyze");

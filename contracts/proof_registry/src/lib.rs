@@ -918,11 +918,7 @@ impl ProofRegistry {
     }
 
     /// Returns true if `nonce` has already been consumed within `session_context` (#1087).
-    pub fn is_presentation_nonce_used(
-        env: Env,
-        session_context: BytesN<32>,
-        nonce: Bytes,
-    ) -> bool {
+    pub fn is_presentation_nonce_used(env: Env, session_context: BytesN<32>, nonce: Bytes) -> bool {
         let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
         let key = DataKey::PresentationNonce(session_context, nonce_hash);
         env.storage().persistent().has(&key)
@@ -932,11 +928,7 @@ impl ProofRegistry {
     /// in persistent state under `session_context` to prevent replay across
     /// verification sessions (#1087).
     #[allow(deprecated)]
-    pub fn consume_presentation_nonce(
-        env: Env,
-        session_context: BytesN<32>,
-        nonce: Bytes,
-    ) {
+    pub fn consume_presentation_nonce(env: Env, session_context: BytesN<32>, nonce: Bytes) {
         Self::ensure_not_paused(&env);
         if !has_minimum_nonce_entropy(&nonce) {
             panic_with_error!(&env, Error::WeakNonceEntropy);

@@ -3224,14 +3224,18 @@ fn test_verify_nonce_entropy_accepts_strong_and_rejects_weak_nonces() {
     for (idx, slot) in repeating.iter_mut().enumerate() {
         *slot = if idx % 2 == 0 { 0xAB } else { 0xCD };
     }
-    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &repeating)));
+    assert!(!h
+        .registry
+        .verify_nonce_entropy(&Bytes::from_slice(&env, &repeating)));
 
     // Sequential monotonic ramp is rejected.
     let mut sequential = [0u8; 32];
     for (idx, slot) in sequential.iter_mut().enumerate() {
         *slot = idx as u8;
     }
-    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &sequential)));
+    assert!(!h
+        .registry
+        .verify_nonce_entropy(&Bytes::from_slice(&env, &sequential)));
 }
 
 #[test]
@@ -3260,7 +3264,9 @@ fn test_consume_presentation_nonce_rejects_weak_and_replayed_nonces() {
     assert!(h.registry.is_presentation_nonce_used(&session_a, &strong));
 
     // Replaying the same nonce in the same session context is rejected.
-    let replay_err = h.registry.try_consume_presentation_nonce(&session_a, &strong);
+    let replay_err = h
+        .registry
+        .try_consume_presentation_nonce(&session_a, &strong);
     assert_eq!(
         replay_err,
         Err(Ok(soroban_sdk::Error::from_contract_error(

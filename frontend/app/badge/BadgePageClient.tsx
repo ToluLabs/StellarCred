@@ -40,7 +40,7 @@ function BadgeContent() {
 
     let isMounted = true;
     setStatus("loading");
-    (async () => {
+    void (async () => {
       try {
         const result = await isVerified(wallet, claim);
         if (!isMounted) return;
