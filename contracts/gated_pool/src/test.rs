@@ -5,7 +5,7 @@ use soroban_sdk::{
     testutils::{Address as _, Events as _, Ledger as _},
     token, vec, Address, Env, IntoVal, InvokeError,
 };
-use test_support::{Contracts, GatedPoolClient, FUNDS, KYC};
+use test_support::{Contracts, GatedPoolClient, SampleCredential, FUNDS, KYC};
 
 // Deploy-and-wire, register-issuer, set-vk, and build-valid-submission all
 // live in `test_support`. The artifacts are still the real checked-in
@@ -83,6 +83,25 @@ fn deposit_blocked_without_kyc() {
     assert_eq!(h.pool.get_balance(&user), 0);
 }
 
+/// An address without a qualifying proof cannot interact with the gated action:
+/// the deposit is rejected with the exact `NotKycVerified` error code (not a
+/// silent no-op or an unrelated failure), and the balance is untouched (#1359).
+#[test]
+fn unverified_user_is_rejected_with_not_kyc_verified() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let user = Address::generate(&env);
+
+    let res = h.pool.try_deposit(&user, &100);
+    assert_eq!(
+        expect_err_code(res),
+        Error::NotKycVerified as u32,
+        "an unverified user must be rejected with NotKycVerified"
+    );
+    assert_eq!(h.pool.get_balance(&user), 0);
+}
+
 #[test]
 fn deposit_allowed_after_kyc() {
     let env = Env::default();
@@ -93,6 +112,35 @@ fn deposit_allowed_after_kyc() {
     h.c.submit(&env, &user, &h.issuer, &KYC, 1_000_000);
     h.pool.deposit(&user, &100);
     assert_eq!(h.pool.get_balance(&user), 100);
+}
+
+/// The shared [`SampleCredential`] builder collapses the repeated
+/// `ProofSubmission` literals a batch used to need: one line per credential,
+/// with only `expiry`/`vk_version` left to vary (#1357). Both demo credentials
+/// batch-submit through the harness, and the verified holder can then deposit.
+#[test]
+fn batch_submission_via_sample_credential_builder() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let holder = Address::generate(&env);
+
+    let submissions = vec![
+        &env,
+        SampleCredential::for_circuit(&KYC)
+            .expiring_at(1_000_000)
+            .submission(&env, &h.issuer),
+        SampleCredential::for_circuit(&FUNDS)
+            .expiring_at(1_000_000)
+            .submission(&env, &h.issuer),
+    ];
+    h.c.registry.submit_proofs(&holder, &submissions);
+
+    assert!(h.c.verify(&env, &holder, &KYC));
+    assert!(h.c.verify(&env, &holder, &FUNDS));
+
+    h.pool.deposit(&holder, &100);
+    assert_eq!(h.pool.get_balance(&holder), 100);
 }
 
 #[test]

@@ -9,6 +9,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/scripts"
 COMMIT="$ROOT/commit"
 
+# Fail fast, before any Prover.toml is touched. commit() runs inside $(...),
+# where set -e does not apply, and pipes `nargo execute 2>&1` into grep, which
+# swallows "command not found". Without nargo the script would otherwise exit 0
+# after rewriting every Prover.toml with a zero commitment.
+# shellcheck source=require-nargo.sh
+source "$SCRIPTS/require-nargo.sh"
+require_nargo
+
 commit() { # value salt -> canonical decimal commitment (2-arity)
   printf 'value = "%s"\nsalt = "%s"\n' "$1" "$2" > "$COMMIT/Prover.toml"
   local raw
@@ -118,56 +126,56 @@ MERKLE_LINES=$(node "$SCRIPTS"/merkle_tree.js path $SM_VALUES --for $SM_MEMBER)
   node "$SCRIPTS"/sign.js "$C"
 } > "$ROOT/set_membership/Prover.toml"
 
-echo "composite_policy_proof..."
-# Bounded boolean policy over committed attributes. Policy is encoded as a
-# fixed-shape formula of terms; each term is a threshold or membership
-# check over a committed attribute. The circuit evaluates the formula and
-# outputs a single pass/fail bit, revealing only the result.
-#
-# Policy encoding (documented in circuits/composite_policy/README.md):
-#   - TERMS: fixed max number of terms (e.g. 4).
-#   - Each term has a committed attribute (value, salt, commitment, signature)
-#     and a check type: 0 = threshold (>=), 1 = membership in allowlist.
-#   - Combinators: a fixed binary tree of AND/OR over terms, encoded as
-#     an operator array (op[i] in {0=AND,1=OR}) with left-associative
-#     fold over term results.
-#   - Jurisdiction is a membership term in the same formula.
-#
-# Example formula: (accredited OR income>=X) AND jurisdiction-in-allowlist
-#   term0: accreditation threshold (net_worth >= 1000000)
-#   term1: income threshold (income >= 200000)
-#   term2: jurisdiction membership (country_code in allowlist)
-#   ops:   term0 OR term1, result AND term2  -> ops = [1, 0]
-#
-# We use three committed attributes (net_worth, income, country_code),
-# each with its own salt and issuer signature.
-NW_VAL="1500000"
-NW_SALT="99"
-NW_C=$(commit $NW_VAL $NW_SALT)
-IC_VAL="250000"
-IC_SALT="98"
-IC_C=$(commit $IC_VAL $IC_SALT)
-JU_VAL="566"
-JU_SALT="77"
-JU_C=$(commit $JU_VAL $JU_SALT)
+echo "age_verification..."
+AV_DOB="20040229"
+AV_SALT="12345"
+AV_C=$(commit "$AV_DOB" "$AV_SALT")
 {
-  echo "net_worth = \"$NW_VAL\""
-  echo "net_worth_salt = \"$NW_SALT\""
-  echo "net_worth_commitment = \"$NW_C\""
-  echo "net_worth_threshold = \"1000000\""
-  echo "income = \"$IC_VAL\""
-  echo "income_salt = \"$IC_SALT\""
-  echo "income_commitment = \"$IC_C\""
-  echo "income_threshold = \"200000\""
-  echo "country_code = \"$JU_VAL\""
-  echo "country_code_salt = \"$JU_SALT\""
-  echo "country_code_commitment = \"$JU_C\""
-  echo "allowlist = [\"566\", \"276\", \"356\", \"840\"]"
-  echo "ops = [\"1\", \"0\"]"
-  node "$SCRIPTS"/sign.js "$NW_C"
-  node "$SCRIPTS"/sign.js "$IC_C"
-  node "$SCRIPTS"/sign.js "$JU_C"
-} > "$ROOT/composite_policy/Prover.toml"
+  echo "dob_yyyymmdd = \"$AV_DOB\""
+  echo "salt = \"$AV_SALT\""
+  echo "commitment = \"$AV_C\""
+  echo "current_utc_timestamp = \"1740787200\""
+  echo "tz_offset_biased_minutes = \"720\""
+  echo "threshold_years = \"21\""
+  node "$SCRIPTS"/sign.js "$AV_C"
+} > "$ROOT/age_verification/Prover.toml"
+
+echo "composite_policy..."
+# Multi-credential boolean evaluation tree (#1029):
+#   KYC (slot 0 present) AND (Accredited (slot 1 >= 1_000_000) OR Institutional (slot 2 == 1))
+# Holder presents KYC (value=42, salt=7) and Accredited (value=1500000, salt=99);
+# Institutional (slot 2) and slot 3 are absent, proving atomic ZK disjunction.
+CP_KYC_C=$(commit 42 7)
+CP_ACCR_C=$(commit 1500000 99)
+CP_KYC_C="$CP_KYC_C" CP_ACCR_C="$CP_ACCR_C" SCRIPTS="$SCRIPTS" node -e '
+  const { sign, pubkey } = require(process.env.SCRIPTS + "/sign.js");
+  const arr = (u) => "[" + Array.from(u).join(", ") + "]";
+  const zeros64 = "[" + new Array(64).fill(0).join(", ") + "]";
+  const s0 = sign(BigInt(process.env.CP_KYC_C));
+  const s1 = sign(BigInt(process.env.CP_ACCR_C));
+  const pk = pubkey();
+  const pkx = arr(pk.x);
+  const pky = arr(pk.y);
+  console.log([
+    "# Composite boolean tree policy:",
+    "#   KYC (slot 0 present) AND (Accredited (slot 1 >= 1_000_000) OR Institutional (slot 2 == 1))",
+    "values = [\"42\", \"1500000\", \"0\", \"0\"]",
+    "salts = [\"7\", \"99\", \"0\", \"0\"]",
+    "present = [true, true, false, false]",
+    `commitments = ["${process.env.CP_KYC_C}", "${process.env.CP_ACCR_C}", "0", "0"]`,
+    `issuer_xs = [${pkx}, ${pkx}, ${pkx}, ${pkx}]`,
+    `issuer_ys = [${pky}, ${pky}, ${pky}, ${pky}]`,
+    `sigs = [${arr(s0.sig)}, ${arr(s1.sig)}, ${zeros64}, ${zeros64}]`,
+    "node_types = [1, 1, 1, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]",
+    "node_lefts = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]",
+    "node_rights = [0, 0, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]",
+    "node_cred_indices = [0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]",
+    "node_ops = [0, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]",
+    "node_thresholds = [\"0\", \"1000000\", \"1\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\"]",
+    "node_threshold_maxs = [\"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\", \"0\"]",
+    "node_count = \"5\"",
+  ].join("\n"));
+' > "$ROOT/composite_policy/Prover.toml"
 
 echo "done. demo issuer public key:"
 node "$SCRIPTS"/sign.js --pubkey

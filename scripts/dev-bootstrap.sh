@@ -18,22 +18,22 @@ echo "==> Starting ephemeral Stellar Standalone"
 $COMPOSE up -d --wait
 
 HORIZON_URL="${HORIZON_URL:-http://127.0.0.1:${STANDALONE_HORIZON_PORT:-8000}}"
-RPC_URL="${RPC_URL:-http://127.0.0.1:${STANDALONE_RPC_PORT:-8000}/soroban/rpc}"
+RPC_URL="${RPC_URL:-http://127.0.0.1:${STANDALONE_RPC_PORT:-8000}/rpc}"
 
 echo "==> Waiting for Horizon and Soroban RPC"
-for _ in $(seq 1 60); do
-  if curl -fsS "$HORIZON_URL/friendbot" >/dev/null 2>&1 &&
+for _ in $(seq 1 90); do
+  if curl -fsS "$HORIZON_URL/" >/dev/null 2>&1 &&
      curl -fsS -X POST "$RPC_URL" \
        -H 'Content-Type: application/json' \
-       -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null 2>&1; then
+       -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null | grep -q healthy; then
     break
   fi
   sleep 1
 done
-curl -fsS "$HORIZON_URL/friendbot" >/dev/null || { echo "Horizon did not become ready" >&2; exit 1; }
+curl -fsS "$HORIZON_URL/" >/dev/null || { echo "Horizon did not become ready" >&2; exit 1; }
 curl -fsS -X POST "$RPC_URL" \
   -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' >/dev/null ||
+  -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null | grep -q healthy ||
   { echo "Soroban RPC did not become ready" >&2; exit 1; }
 
 mkdir -p .soroban
@@ -56,7 +56,7 @@ stellar network add "$NETWORK" \
   --network-passphrase "Standalone Network ; February 2017" >/dev/null 2>&1 || true
 
 if ! stellar keys address "$SOURCE" >/dev/null 2>&1; then
-  stellar keys generate --global "$SOURCE" --network "$NETWORK" >/dev/null
+  stellar keys generate "$SOURCE" --network "$NETWORK" >/dev/null
 fi
 DEPLOYER_ADDRESS="$(stellar keys address "$SOURCE")"
 if ! curl -fsS "$HORIZON_URL/accounts/$DEPLOYER_ADDRESS" >/dev/null 2>&1; then
@@ -76,6 +76,7 @@ if [ -f "$STATE_FILE" ] && [ "${FORCE_DEPLOY:-0}" != "1" ]; then
 else
   echo "==> Deploying contracts"
   SOURCE="$SOURCE" NETWORK="$NETWORK" STELLAR_RPC_URL="$RPC_URL" \
+    STELLAR_NETWORK_PASSPHRASE="Standalone Network ; February 2017" \
     ./scripts/deploy.sh | tee .soroban/deploy.log
 
   DEPLOY_LOG="$(cat .soroban/deploy.log)"
@@ -88,7 +89,7 @@ else
   cat > "$STATE_FILE" <<EOF
 NEXT_PUBLIC_STELLAR_NETWORK=$NETWORK
 NEXT_PUBLIC_RPC_URL=$RPC_URL
-NEXT_PUBLIC_NETWORK_PASSPHRASE=Standalone Network ; February 2017
+NEXT_PUBLIC_NETWORK_PASSPHRASE="Standalone Network ; February 2017"
 NEXT_PUBLIC_ISSUER_ADDRESS=$NEXT_PUBLIC_ISSUER_ADDRESS
 NEXT_PUBLIC_ISSUER_REGISTRY_ID=$NEXT_PUBLIC_ISSUER_REGISTRY_ID
 NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID=$NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID

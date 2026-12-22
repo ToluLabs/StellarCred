@@ -15,6 +15,7 @@ import {
 import { logger, stripSensitiveFields } from "./logger";
 import { auditLogAppend, auditLogBootstrap, auditLogFilePath, auditLogPersist } from "./audit-log";
 import { enqueueOutboundEvent } from "./outbound-sink";
+import { attributesForType } from "./attribute-normalizer";
 
 import { resolveSigningKey } from "./secrets-vault";
 
@@ -114,7 +115,7 @@ export async function issueAndAuditCredentials(params: IssueAndAuditParams): Pro
   } = params;
 
   const client =
-    issuerClient || (signingKeyHex ? createIssuerClient(signingKeyHex) : demoIssuerClient());
+    issuerClient || createIssuerClient(signingKeyHex ?? (await resolveIssuerSigningKey()));
 
   const uniqueTypes = Array.from(new Set(credentialTypes));
   const credentials: Credential[] = [];
@@ -136,7 +137,10 @@ export async function issueAndAuditCredentials(params: IssueAndAuditParams): Pro
       issuerId,
       issuerName,
       expiry,
-      attribute: attributes,
+      // Each credential type's SDK schema is `.strict()`, so hand it only the
+      // keys it accepts: a multi-type request carries one attribute per type
+      // and the others would be rejected as "Unrecognized key".
+      attribute: attributesForType(type, attributes),
       claimParams,
     });
     credentials.push(credential);

@@ -54,11 +54,19 @@ describe("hydration mismatch and flash-of-incorrect-state prevention (#947)", ()
             resolve([
               {
                 type: "kyc",
+                title: "KYC Verification",
+                claim: "Verified",
                 commitment: "0xcommit123",
                 issuer: "GABC",
+                issuerId: "GABC",
+                holder: "GHOLDER",
                 value: "val",
                 salt: "salt",
-                signature: "sig",
+                sig: [],
+                issuerPubX: [],
+                issuerPubY: [],
+                issuedAt: 1700000000,
+                expiry: "2030-01-01",
               },
             ]);
           }, 50);

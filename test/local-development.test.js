@@ -18,8 +18,8 @@ describe('Local development bootstrap and Standalone E2E (#1101/#1102)', () => {
   it('defines an ephemeral Standalone Quickstart service', () => {
     const compose = fs.readFileSync(path.join(root, 'docker-compose.standalone.yml'), 'utf8');
     assert.match(compose, /stellar\/quickstart:/);
-    assert.match(compose, /--standalone/);
-    assert.match(compose, /--enable-soroban-rpc/);
+    assert.match(compose, /--local/);
+    assert.match(compose, /--enable core,horizon,rpc/);
   });
 
   it('makes bootstrap idempotent and seed/deployment state reusable', () => {

@@ -44,9 +44,7 @@ import { AccountPortfolioSwitcher } from "@/components/holder/AccountPortfolioSw
 
 import type { PageView, BulkAction } from "./types";
 
-// The encrypted-transfer modals are heavy (crypto.ts PBKDF2/AES-GCM, QR
-// rendering) and only needed when the user actually starts a transfer — load
-// them lazily so the holder route's 15 kB bundle budget stays intact.
+// Lazy-load encrypted-transfer modals to preserve the holder route's bundle budget.
 const TransferExportModal = dynamic(
   () => import("@/components/TransferExportModal").then((m) => m.TransferExportModal),
   { ssr: false },
@@ -96,7 +94,7 @@ function HolderInner() {
   const [confirmBulkAction, setConfirmBulkAction] = useState<BulkAction | null>(null);
   const [filteredCreds, setFilteredCreds] = useState<Credential[] | null>(null);
 
-  // Prompt for passphrase if transfer payload is in URL
+  // Prompt for transfer QR imports immediately and strip ciphertext from URL history.
   useTransferImportParam(setImportPayload);
 
   const portfolio = usePortfolioFilter(creds, isPreview, address);
@@ -123,6 +121,17 @@ function HolderInner() {
     onOpenHelp: () => setShowShortcutsModal(true),
   });
   const { unproved, expiringSoon, activeProved, expired, batch } = triage;
+
+  // Warm the UltraHonk backend for whatever credential types the user still
+  // needs to prove, in the background, once the wallet is actually connected
+  // (never in preview mode — there's nothing real to prove yet). Only the
+  // types actually present in `unproved` are warmed, not all seven circuits,
+  // to avoid paying wasm-init cost for types the user has no credential for.
+  const unprovedTypes = Array.from(new Set(unproved.map((c) => c.type)));
+  useWarmProver(unprovedTypes, Boolean(address));
+
+  // Batch selection enforces both on-chain limits (size + one per type) before
+  // anything is proved — see useBatchSelection.
   const {
     selectedCommitments,
     selectedCreds,
@@ -135,17 +144,13 @@ function HolderInner() {
     clearSelection,
   } = batch;
 
-  // Warm UltraHonk backend for unproved credential types
-  const unprovedTypes = Array.from(new Set(unproved.map((c) => c.type)));
-  useWarmProver(unprovedTypes, Boolean(address));
-
   // Bulk removal is sequential on purpose: removeCredential is a
   // read-modify-write of the whole list, so concurrent calls would race.
   async function executeBulkRemove(commitments: string[]) {
     for (const commitment of commitments) {
       await removeCredential(commitment);
     }
-    reload();
+    await reload();
     clearSelection();
     setConfirmBulkAction(null);
   }
@@ -374,7 +379,7 @@ function HolderInner() {
                 onStartImport={() => setImporting(true)}
                 onCancelImport={() => setImporting(false)}
                 onImport={(c) => {
-                  save(c);
+                  void save(c);
                   setImporting(false);
                 }}
                 onExportBackup={downloadBackup}
@@ -411,7 +416,7 @@ function HolderInner() {
         <TransferImportModal
           payload={importPayload}
           onImported={(c) => {
-            save(c);
+            void save(c);
             setImportPayload(null);
             toast.success(`Imported ${c.title}`);
           }}
