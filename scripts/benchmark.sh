@@ -162,7 +162,7 @@ if [ -z "$ISSUER_REGISTRY_ID" ]; then
     --issuer_registry "$ISSUER_REGISTRY_ID")"
   log "proof_registry:      $PROOF_REGISTRY_ID"
 
-  GATED_POOL_ID="$(deploy gated_pool --registry "$PROOF_REGISTRY_ID" --required_type kyc)"
+  GATED_POOL_ID="$(deploy gated_pool --admin "$ADMIN" --registry "$PROOF_REGISTRY_ID" --required_type kyc)"
   log "gated_pool:          $GATED_POOL_ID"
 
   # Register a benchmark issuer (uses a dummy 64-byte zero pubkey for cost measurement)

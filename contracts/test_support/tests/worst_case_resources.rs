@@ -272,6 +272,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         "gated_pool::token_address",
         ceil(37638, 6089, 2, 1, 1, 1, 6),
     ),
+    (
+        "gated_pool::update_gate",
+        ceil(102573, 17748, 4, 3, 511, 1, 101),
+    ),
     ("gated_pool::version", ceil(26043, 5029, 2, 1, 1, 1, 6)),
     (
         "gated_pool::withdraw",
@@ -1658,6 +1662,12 @@ fn gated_pool_worst_case() {
     );
     measure!(&env, "gated_pool::token_address", (), pool.token_address());
     measure!(&env, "gated_pool::gate", (), pool.gate());
+    measure!(
+        &env,
+        "gated_pool::update_gate",
+        (c.admin.clone(), symbol_short!("funds"), Some(75_000u64)),
+        pool.update_gate(&c.admin, &symbol_short!("funds"), &Some(75_000u64))
+    );
     measure!(&env, "gated_pool::version", (), pool.version());
 }
 
