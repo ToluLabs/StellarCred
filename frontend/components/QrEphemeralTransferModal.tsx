@@ -62,7 +62,7 @@ export function QrEphemeralTransferModal({
       }
     }
 
-    initReceiver();
+    void initReceiver();
     return () => {
       cancelled = true;
     };
@@ -161,7 +161,10 @@ export function QrEphemeralTransferModal({
               autoFocus
             />
             {error && (
-              <p role="alert" style={{ color: "var(--danger)", fontSize: "0.8125rem", marginTop: "0.6rem" }}>
+              <p
+                role="alert"
+                style={{ color: "var(--danger)", fontSize: "0.8125rem", marginTop: "0.6rem" }}
+              >
                 {error}
               </p>
             )}
@@ -208,7 +211,10 @@ export function QrEphemeralTransferModal({
             </p>
           )}
           {error && (
-            <p role="alert" style={{ color: "var(--danger)", fontSize: "0.8125rem", marginTop: "0.6rem" }}>
+            <p
+              role="alert"
+              style={{ color: "var(--danger)", fontSize: "0.8125rem", marginTop: "0.6rem" }}
+            >
               {error}
             </p>
           )}

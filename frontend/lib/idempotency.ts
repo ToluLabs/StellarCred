@@ -395,7 +395,7 @@ export function idempotencyCleanup(): void {
 export function idempotencyClear(): void {
   store.clear();
   inFlight.clear();
-  getSharedStore().clear?.();
+  void getSharedStore().clear?.();
 }
 
 /**

@@ -21,7 +21,7 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=18"
+    "node": ">=18.17"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

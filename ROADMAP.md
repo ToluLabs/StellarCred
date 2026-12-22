@@ -20,7 +20,7 @@ was checked against open issues on 2026-10-22.
 |---|---|---|
 | Contracts | `contracts/` (`issuer_registry`, `credential_verifier`, `proof_registry`, `gated_pool`; soroban-sdk 26.0.1) | `CONTRACT_VERSION = 1_000_000` already; real UltraHonk verifier via `rs-soroban-ultrahonk` pinned to a git rev (not published). Testnet only. |
 | Circuits | `circuits/` (12 proven circuits in `circuit-versions.json`, Noir 1.0.0-beta.9 / bb 0.87.0) | All at circuit `1.0.0`, VK version 1. Constraint baseline in `circuits/AUDIT.md`. |
-| SDK | `frontend/packages/sdk` (`@stellarcred/sdk` 0.1.1) | Read-only claim client. A second, private package `sdk/` (`@sdk/core` 0.0.0) still exists at the repo root. |
+| SDK | `frontend/packages/sdk` (`@stellarcred/sdk` 0.1.1) | Canonical read-only claim client. The unused private root `sdk/` package was removed (#970); only a deprecation pointer remains. |
 | Issuer package | `frontend/packages/issuer` (`@stellarcred/issuer` 0.1.1) | Server-only issuance. Released with the SDK by `release.yml` (same version, npm provenance); not yet on npm until the first tag. Policy: `SUPPORT_POLICY.md`. |
 | Generated clients | `frontend/packages/proof-registry`, `frontend/packages/issuer-registry` | Generated from contracts (`scripts/gen-bindings.sh`). |
 | App + API | `frontend/` (Next.js; holder, verify, issuer, admin, apps, developers; `app/api/issue`) | Beta. Several open security and correctness issues. |
