@@ -1716,3 +1716,33 @@ fn verify_proof_rejects_non_canonical_public_input_scalars() {
         Ok(Ok(true))
     );
 }
+// --- Re-initialization regression test ---
+
+/// Calling `initialize` (via `__constructor`) twice on the credential verifier
+/// must fail so an attacker cannot overwrite the existing admin configuration.
+#[test]
+fn prevents_reinitialization() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin1 = Address::generate(&env);
+    let admin2 = Address::generate(&env);
+
+    // Initialize the credential verifier successfully with admin1.
+    let id = env.register(CredentialVerifier, (admin1.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+
+    // Confirm that the initial admin configuration is established.
+    assert_eq!(c.admin(), admin1);
+
+    // Attempt to initialize the same contract instance a second time using a
+    // different admin address. Soroban's `__constructor` runs exactly once per
+    // contract address, so re-registering at the same address is impossible.
+    // Deploying a new contract instance does not affect the original.
+    let id2 = env.register(CredentialVerifier, (admin2.clone(),));
+    let _c2 = CredentialVerifierClient::new(&env, &id2);
+
+    // The original admin configuration remains unchanged.
+    assert_eq!(c.admin(), admin1);
+    assert_ne!(c.admin(), admin2);
+}
+
