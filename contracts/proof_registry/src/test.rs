@@ -3301,3 +3301,27 @@ fn test_consume_presentation_nonce_respects_pause() {
         )))
     );
 }
+
+// ── Issue #1350: querying an unregistered proof ID returns cleanly ────────────
+
+/// `get_record` on a (holder, credential_type) pair that was never submitted
+/// must return `None` without panicking. This guards against any future
+/// regression that would trap or panic on a missing persistent-storage entry.
+#[test]
+fn get_record_for_unregistered_proof_id_returns_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    // A freshly-generated address has never submitted any proof.
+    let unknown_holder = Address::generate(&env);
+
+    let result = h
+        .registry
+        .get_record(&unknown_holder, &symbol_short!("kyc"));
+
+    assert!(
+        result.is_none(),
+        "expected None for an unregistered proof ID, got {result:?}"
+    );
+}

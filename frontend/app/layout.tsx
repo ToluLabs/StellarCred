@@ -1,4 +1,5 @@
 import "./globals.css";
+import "./credential-surfaces.css";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import localFont from "next/font/local";
