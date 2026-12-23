@@ -82,7 +82,9 @@ fn __constructor(env: Env, admin: Address, verifier: Address, issuer_registry: A
   - `verifier` — address of the deployed CredentialVerifier contract.
   - `issuer_registry` — address of the deployed IssuerRegistry contract.
 - **Returns:** —
-- **Panics:** none.
+- **Panics:** `NotInitialized (1)` — the constructor is re-run on an
+  already-initialized contract (the `Admin` key is already present); a second
+  initialization is rejected rather than overwriting the deployed config.
 - **Events:** none.
 - **Notes:** initializes `Paused = false`. The contract is unusable until
   deployed with real `verifier` / `issuer_registry` addresses; reads of unset
