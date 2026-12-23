@@ -72,6 +72,32 @@ fn unknown_issuer_is_invalid() {
     assert!(!client.is_valid_issuer(&stranger, &symbol_short!("kyc")));
 }
 
+/// Reading an unregistered issuer must fail cleanly with `IssuerNotFound`
+/// (#1348) instead of panicking elsewhere.
+#[test]
+#[should_panic(expected = "Contract, #2")]
+fn get_issuer_panics_for_an_unknown_issuer() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let stranger = Address::generate(&env);
+    client.get_issuer(&stranger);
+}
+
+/// `get_issuer_pubkey` is the plain read used by off-chain tooling; it must
+/// panic with `IssuerNotFound` (#1348) and not return a garbage key.
+#[test]
+#[should_panic(expected = "Contract, #2")]
+fn get_issuer_pubkey_panics_for_an_unknown_issuer() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let stranger = Address::generate(&env);
+    client.get_issuer_pubkey(&stranger);
+}
+
 // ── Property-based tests ──────────────────────────────────
 
 /// Property: A revoked issuer is never valid for any credential type.
@@ -1579,8 +1605,52 @@ fn register_issuer_rejects_a_pubkey_change() {
     assert_eq!(client.get_issuer_pubkey(&issuer), k0);
 }
 
-/// Re-registration is still the way to update credential types; only the pubkey
-/// is pinned.
+/// Registering the same issuer a second time with a different pubkey must
+/// fail with the exact duplicate/key-change error variant (#1346), and the
+/// first record must stay intact.
+#[test]
+#[should_panic(expected = "Contract, #12")]
+fn register_issuer_rejects_a_second_registration_with_a_different_pubkey() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let k0 = BytesN::from_array(&env, &key(1));
+    client.register_issuer(&issuer, &k0, &vec![&env, symbol_short!("kyc")]);
+
+    client.register_issuer(
+        &issuer,
+        &BytesN::from_array(&env, &key(2)),
+        &vec![&env, symbol_short!("kyc")],
+    );
+
+    // The first registration is still the one stored: no silent overwrite.
+    assert_eq!(client.get_issuer(&issuer).pubkey, k0);
+}
+
+/// Re-registering the same issuer with the *same* pubkey is not a duplicate:
+/// it is the documented path to update credential types or un-revoke.
+#[test]
+fn register_issuer_with_the_same_pubkey_is_not_a_duplicate() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let k0 = BytesN::from_array(&env, &key(1));
+    client.register_issuer(&issuer, &k0, &vec![&env, symbol_short!("kyc")]);
+
+    client.register_issuer(
+        &issuer,
+        &k0,
+        &vec![&env, symbol_short!("kyc"), symbol_short!("age")],
+    );
+
+    assert_eq!(client.get_issuer(&issuer).pubkey, k0);
+    assert!(client.is_valid_issuer(&issuer, &symbol_short!("age")));
+}
+
 #[test]
 fn register_issuer_still_updates_credential_types_with_the_same_key() {
     let env = Env::default();
