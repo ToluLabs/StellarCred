@@ -172,6 +172,7 @@ impl GatedPool {
         if let Some(t) = token {
             env.storage().instance().set(&DataKey::Token, &t);
         }
+        env.storage().instance().set(&DataKey::Admin, &admin);
     }
 
     /// Returns the contract version as an encoded u32.
