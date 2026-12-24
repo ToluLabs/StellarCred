@@ -452,8 +452,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: frontend-build-${{ github.sha }}
+          # .next is a hidden directory, and upload-artifact v4 excludes hidden
+          # files by default. Without this, downstream jobs get no build.
+          include-hidden-files: true
           path: |
             frontend/.next
+            !frontend/.next/cache
             frontend/public
           retention-days: 1
 
