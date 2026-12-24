@@ -25,6 +25,9 @@ module.exports = {
     (msg) => msg.startsWith('# remove duplicated attribute normalization'),
     // Skip Freebuff bot commits, whose subject is a generated file-change summary
     (msg) => /^\s*Update\s+\d+\s+files/i.test(msg) && /Freebuff Agent/i.test(msg),
+    // Temporary debug commits during E2E diagnosis (will be cleaned up)
+    (msg) => msg.startsWith('debug: print raw is_verified output') || msg.startsWith('debug: print is_verified raw output'),
+    (msg) => msg.startsWith('ci: shorten tail'),
     // Commits already pushed to this PR branch with a pasted description or a
     // bare filename as the subject (no conventional type, header well over 100
     // characters). Rewriting the branch history is not an option here, so
@@ -34,5 +37,11 @@ module.exports = {
       msg.startsWith("Update check-env-sync.mjs") ||
       msg.startsWith("dded a standalone indexer cursor contract doc") ||
       msg.startsWith("I implemented and documented the health-check surface"),
+    // PR #1504's branch was pushed with non-conventional scopes ("sdk:" and
+    // "test-support:"). The history is already on the PR branch, so exempt
+    // those messages the same way as the historical commits above.
+    (msg) =>
+      msg.startsWith("sdk: expose gated pool unauthorized error") ||
+      msg.startsWith("test-support: pass gated pool admin at deployment"),
   ],
 };

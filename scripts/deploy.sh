@@ -3,7 +3,7 @@
 # dependency order, and print the resulting env vars for the frontend.
 #
 # Usage:
-#   stellar keys generate --global deployer --network testnet --fund
+#   stellar keys generate deployer --network testnet --fund
 #   SOURCE=deployer ./scripts/deploy.sh
 #
 # Requires stellar CLI v26+ (the verifier uses BN254 host functions / protocol
@@ -20,7 +20,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 SOURCE="${SOURCE:-deployer}"
 NETWORK="${NETWORK:-testnet}"
-WASM_DIR="target/wasm32-unknown-unknown/release"
+WASM_DIR="target/wasm32v1-none/release"
+
+case "$NETWORK" in
+  standalone) _SC_PASSPHRASE="Standalone Network ; February 2017" ;;
+  testnet)    _SC_PASSPHRASE="Test SDF Network ; September 2015" ;;
+  futurenet)  _SC_PASSPHRASE="Test SDF Future Network ; October 2022" ;;
+  mainnet)    _SC_PASSPHRASE="Public Global Stellar Network ; September 2015" ;;
+  *)          _SC_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-}" ;;
+esac
+export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-$_SC_PASSPHRASE}"
 
 # Create deployment manifest directory
 MANIFEST_DIR="deployment-manifests"
@@ -48,7 +57,7 @@ stellar contract build >/dev/null
 if ! ADMIN="$(stellar keys address "$SOURCE" 2>/dev/null)"; then
   echo "Error: Source account '$SOURCE' not found in stellar CLI keys." >&2
   echo "Please generate or import the key first. Example:" >&2
-  echo "  stellar keys generate --global $SOURCE --network $NETWORK --fund" >&2
+  echo "  stellar keys generate $SOURCE --network $NETWORK --fund" >&2
   exit 1
 fi
 echo "Admin / deployer: $ADMIN"
@@ -123,7 +132,7 @@ echo "Deploying proof_registry (-> verifier, issuer_registry)..."
 PROOF_REGISTRY_ID="$(deploy proof_registry --admin "$ADMIN" --verifier "$CREDENTIAL_VERIFIER_ID" --issuer_registry "$ISSUER_REGISTRY_ID")"
 
 echo "Deploying gated_pool (-> registry)..."
-GATED_POOL_ID="$(deploy gated_pool --registry "$PROOF_REGISTRY_ID")"
+GATED_POOL_ID="$(deploy gated_pool --admin "$ADMIN" --registry "$PROOF_REGISTRY_ID" --required_type kyc)"
 
 echo "Registering deployer as a trusted issuer for all credential types..."
 

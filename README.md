@@ -430,6 +430,22 @@ contract IDs, versions, WASM hashes, and deployment dates by network.
 
 ## Try it in 2 minutes
 
+For a one-command local environment, start Docker and run:
+
+```bash
+make dev-setup
+# or: npm run bootstrap
+```
+
+This is idempotent: it starts Stellar Quickstart in Standalone mode, compiles
+contracts and circuits, deploys the contracts locally, and writes reusable
+development contract IDs to `frontend/.env.local`. To exercise the complete
+issue → prove → submit → verify flow against that environment, run:
+
+```bash
+make e2e-local
+```
+
 Already have the toolchain installed and contracts deployed? Run the end-to-end
 demo — it seeds a wallet, issues mock credentials, generates proofs, submits
 them on-chain, and prints the verified claims table:
@@ -466,7 +482,7 @@ Deploy and wire the contracts, then point the frontend at them:
 
 ```bash
 # 1. Create and fund a deployer identity (friendbot)
-stellar keys generate --global deployer --network testnet --fund
+stellar keys generate deployer --network testnet --fund
 
 # 2. Build, deploy all 4 contracts, wire them, and register the VKs.
 #    Set ISSUER_PRIVATE_KEY so the registered issuer key matches the one the

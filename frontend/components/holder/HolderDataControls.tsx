@@ -12,6 +12,7 @@ import Link from "next/link";
 import { IconDownload, IconFileExport, IconPlus } from "@tabler/icons-react";
 import { ExportVisibilitySettings } from "@/components/ExportVisibilitySettings";
 import { ImportPanel } from "@/components/holder/ImportPanel";
+import { EncryptedBackupControl } from "@/components/holder/EncryptedBackupControl";
 import { GuardianRecoveryControl } from "@/components/holder/GuardianRecoveryControl";
 import type { Credential } from "@/lib/credential";
 
@@ -70,6 +71,7 @@ export function HolderDataControls({
           <IconFileExport size={14} />
           Export data
         </button>
+        <EncryptedBackupControl hasCredentials={credentialCount > 0} onRestored={onRestored} />
         <GuardianRecoveryControl hasCredentials={credentialCount > 0} onRestored={onRestored} />
       </div>
       <p

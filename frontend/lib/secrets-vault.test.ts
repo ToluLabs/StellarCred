@@ -216,5 +216,26 @@ describe("lib/secrets-vault", () => {
 
       expect(await resolveSigningKey("vault/tenant1/key")).toBe("bb".repeat(32));
     });
+
+    it("resolveSigningKey resolves the default issuer secret reference", async () => {
+      setSecretsProvider(
+        new MockSecretsProvider({ "stellarcred/issuer/private-key": "cc".repeat(32) }),
+      );
+      expect(await resolveSigningKey()).toBe("cc".repeat(32));
+    });
+
+    it("resolveSigningKey falls back to the ISSUER_PRIVATE_KEY env mapping", async () => {
+      delete process.env.VAULT_ADDR;
+      delete process.env.VAULT_TOKEN;
+      setSecretsProvider(null);
+      process.env.ISSUER_PRIVATE_KEY = "dd".repeat(32);
+      expect(await resolveSigningKey()).toBe("dd".repeat(32));
+    });
+
+    it("env provider writes secrets readable back by the same path", async () => {
+      const provider = new EnvSecretsProvider();
+      await provider.setSecret("stellarcred/issuer/private-key", "ee".repeat(32));
+      expect(await provider.getSecret("stellarcred/issuer/private-key")).toBe("ee".repeat(32));
+    });
   });
 });

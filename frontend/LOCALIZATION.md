@@ -6,11 +6,11 @@ This guide explains how to add new locales (languages) to StellarCred. The curre
 
 ### 1. Create a Translation File
 
-Create a new JSON file in `frontend/public/locales/` named `{locale}.json`, where `{locale}` is the BCP 47 language code (e.g., `fr` for French, `de` for German, `pt` for Portuguese).
+Create a new JSON file in `frontend/messages/` named `{locale}.json`, where `{locale}` is the BCP 47 language code (e.g., `fr` for French, `de` for German, `pt` for Portuguese).
 
-**Example:** `frontend/public/locales/fr.json`
+**Example:** `frontend/messages/fr.json`
 
-Use `frontend/public/locales/en.json` as your template. Copy all keys and values, then translate the values to your target language.
+Use `frontend/messages/en.json` as your template. Copy all keys and values, then translate the values to your target language.
 
 ```json
 {
@@ -41,9 +41,9 @@ Add your new locale to the configuration:
 export const locales = ['en', 'es', 'fr'] as const;  // Add 'fr' here
 
 export const messages = {
-  en: () => import('./public/locales/en.json').then((module) => module.default),
-  es: () => import('./public/locales/es.json').then((module) => module.default),
-  fr: () => import('./public/locales/fr.json').then((module) => module.default),  // Add this
+  en: () => import('./messages/en.json').then((module) => module.default),
+  es: () => import('./messages/es.json').then((module) => module.default),
+  fr: () => import('./messages/fr.json').then((module) => module.default),  // Add this
 } as const;
 
 export const localeNames: Record<Locale, string> = {
@@ -168,7 +168,7 @@ Visit these key pages to verify translations are complete:
 
 ## Completing a Translation: Checklist
 
-- [ ] Created `frontend/public/locales/{locale}.json` with all keys from `en.json`
+- [ ] Created `frontend/messages/{locale}.json` with all keys from `en.json`
 - [ ] Translated all values to the target language
 - [ ] Added locale to `locales` array in `i18n.config.ts`
 - [ ] Added dynamic import in `messages` object in `i18n.config.ts`
@@ -189,7 +189,7 @@ Visit these key pages to verify translations are complete:
 
 ### Translations not showing
 **Check:**
-1. JSON file path is correct: `frontend/public/locales/{locale}.json`
+1. JSON file path is correct: `frontend/messages/{locale}.json`
 2. JSON syntax is valid (no missing commas, quotes, or braces)
 3. Keys match exactly from `en.json` (case-sensitive)
 4. No special characters in keys that break JSON
@@ -217,7 +217,7 @@ frontend/
 │   ├── LanguageSwitcher.tsx    # Language dropdown menu
 │   └── LocaleMetaTags.tsx      # hreflang meta tags for SEO
 ├── middleware.ts               # Locale routing via next-intl
-├── public/locales/
+├── messages/
 │   ├── en.json                 # English (source language)
 │   └── es.json                 # Spanish (proof of i18n)
 └── app/
@@ -263,7 +263,7 @@ export function Component() {
 ## Adding More Features to i18n
 
 ### New Date Format
-Add to `public/locales/{locale}.json`:
+Add to `messages/{locale}.json`:
 ```json
 {
   "formats": {

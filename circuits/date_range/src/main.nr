@@ -170,3 +170,85 @@ fn test_epoch_and_large_dates() {
     assert_date_in_range(0, 0, 100);
     assert_date_in_range(2000000000, 1000000000, 3000000000);
 }
+
+// --- End-to-end boundary tests with the signed sample witness ------------
+
+// Uses the signed issuance date 3650 from Prover.toml so the full circuit
+// (commitment, signature and range check) is exercised at the inclusive edges.
+global DATE_RANGE_SIGNED_SALT: Field = 12345;
+global DATE_RANGE_SIGNED_COMMITMENT: Field =
+    11185694688759005258749044191511340074461101343013798358401867479146160036531;
+global DATE_RANGE_SIGNED_ISSUER_X: [u8; 32] = [
+    62, 72, 233, 139, 1, 120, 194, 91, 166, 62, 68, 43, 79, 232, 156, 91, 89, 165, 40, 83, 125, 90,
+    232, 8, 228, 119, 17, 59, 196, 72, 32, 251,
+];
+global DATE_RANGE_SIGNED_ISSUER_Y: [u8; 32] = [
+    7, 217, 196, 88, 103, 117, 28, 168, 249, 234, 195, 188, 47, 23, 13, 0, 168, 88, 125, 213, 56,
+    190, 32, 144, 120, 211, 244, 170, 55, 97, 227, 101,
+];
+global DATE_RANGE_SIGNED_SIG: [u8; 64] = [
+    6, 105, 8, 213, 3, 158, 238, 245, 119, 101, 102, 155, 46, 22, 172, 87, 38, 148, 247, 73, 236,
+    31, 63, 131, 118, 151, 67, 188, 119, 51, 198, 25, 123, 53, 204, 249, 188, 186, 132, 223, 10,
+    143, 113, 160, 33, 167, 46, 176, 255, 56, 190, 210, 121, 163, 161, 185, 239, 161, 229, 62, 250,
+    49, 216, 164,
+];
+
+// Exact start of the window: issued_at == window_start (3650 == 3650).
+#[test]
+fn test_exact_start_date_included() {
+    main(
+        3650,
+        DATE_RANGE_SIGNED_SALT,
+        DATE_RANGE_SIGNED_SIG,
+        DATE_RANGE_SIGNED_COMMITMENT,
+        DATE_RANGE_SIGNED_ISSUER_X,
+        DATE_RANGE_SIGNED_ISSUER_Y,
+        3650,
+        4000,
+    );
+}
+
+// Exact end of the window: issued_at == window_end (3650 == 3650).
+#[test]
+fn test_exact_end_date_included() {
+    main(
+        3650,
+        DATE_RANGE_SIGNED_SALT,
+        DATE_RANGE_SIGNED_SIG,
+        DATE_RANGE_SIGNED_COMMITMENT,
+        DATE_RANGE_SIGNED_ISSUER_X,
+        DATE_RANGE_SIGNED_ISSUER_Y,
+        3000,
+        3650,
+    );
+}
+
+// One day before the start of the window.
+#[test(should_fail)]
+fn test_one_day_before_start_date_rejected() {
+    main(
+        3650,
+        DATE_RANGE_SIGNED_SALT,
+        DATE_RANGE_SIGNED_SIG,
+        DATE_RANGE_SIGNED_COMMITMENT,
+        DATE_RANGE_SIGNED_ISSUER_X,
+        DATE_RANGE_SIGNED_ISSUER_Y,
+        3651,
+        4000,
+    );
+}
+
+// One day after the end of the window.
+#[test(should_fail)]
+fn test_one_day_after_end_date_rejected() {
+    main(
+        3650,
+        DATE_RANGE_SIGNED_SALT,
+        DATE_RANGE_SIGNED_SIG,
+        DATE_RANGE_SIGNED_COMMITMENT,
+        DATE_RANGE_SIGNED_ISSUER_X,
+        DATE_RANGE_SIGNED_ISSUER_Y,
+        3000,
+        3649,
+    );
+}

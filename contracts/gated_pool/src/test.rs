@@ -3,9 +3,9 @@ use proptest::prelude::*;
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Events as _, Ledger as _},
-    token, vec, Address, Env, IntoVal,
+    token, vec, Address, Env, IntoVal, InvokeError,
 };
-use test_support::{Contracts, GatedPoolClient, FUNDS, KYC};
+use test_support::{Contracts, GatedPoolClient, SampleCredential, FUNDS, KYC};
 
 // Deploy-and-wire, register-issuer, set-vk, and build-valid-submission all
 // live in `test_support`. The artifacts are still the real checked-in
@@ -31,6 +31,46 @@ fn deploy(env: &Env) -> Pool {
     deploy_with_gate(env, "kyc", None)
 }
 
+/// Extracts the contract error code from a generated `try_*` client result,
+/// panicking if the call succeeded or failed without a contract error code.
+fn expect_err_code<T: core::fmt::Debug, E: core::fmt::Debug>(
+    res: Result<Result<T, E>, Result<soroban_sdk::Error, InvokeError>>,
+) -> u32 {
+    match res {
+        Err(Ok(e)) => match InvokeError::from(e) {
+            InvokeError::Contract(code) => code,
+            other => panic!("expected a contract error, got {other:?}"),
+        },
+        Err(Err(e)) => match e {
+            InvokeError::Contract(code) => code,
+            other => panic!("expected a contract error, got {other:?}"),
+        },
+        Ok(Ok(v)) => panic!("expected an error, got Ok({v:?})"),
+        Ok(Err(e)) => panic!("expected an error, got conversion error {e:?}"),
+    }
+}
+
+#[test]
+fn deposit_rejects_zero_and_negative_amounts() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let user = Address::generate(&env);
+
+    // A valid KYC credential isolates the amount check from the gate check.
+    h.c.submit(&env, &user, &h.issuer, &KYC, 1_000_000);
+
+    for amount in [0i128, -1i128] {
+        let res = h.pool.try_deposit(&user, &amount);
+        assert_eq!(
+            expect_err_code(res),
+            Error::InvalidAmount as u32,
+            "deposit amount {amount} must be rejected with InvalidAmount"
+        );
+    }
+    assert_eq!(h.pool.get_balance(&user), 0);
+}
+
 #[test]
 fn deposit_blocked_without_kyc() {
     let env = Env::default();
@@ -40,6 +80,25 @@ fn deposit_blocked_without_kyc() {
 
     let res = h.pool.try_deposit(&user, &100);
     assert!(res.is_err());
+    assert_eq!(h.pool.get_balance(&user), 0);
+}
+
+/// An address without a qualifying proof cannot interact with the gated action:
+/// the deposit is rejected with the exact `NotKycVerified` error code (not a
+/// silent no-op or an unrelated failure), and the balance is untouched (#1359).
+#[test]
+fn unverified_user_is_rejected_with_not_kyc_verified() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let user = Address::generate(&env);
+
+    let res = h.pool.try_deposit(&user, &100);
+    assert_eq!(
+        expect_err_code(res),
+        Error::NotKycVerified as u32,
+        "an unverified user must be rejected with NotKycVerified"
+    );
     assert_eq!(h.pool.get_balance(&user), 0);
 }
 
@@ -53,6 +112,35 @@ fn deposit_allowed_after_kyc() {
     h.c.submit(&env, &user, &h.issuer, &KYC, 1_000_000);
     h.pool.deposit(&user, &100);
     assert_eq!(h.pool.get_balance(&user), 100);
+}
+
+/// The shared [`SampleCredential`] builder collapses the repeated
+/// `ProofSubmission` literals a batch used to need: one line per credential,
+/// with only `expiry`/`vk_version` left to vary (#1357). Both demo credentials
+/// batch-submit through the harness, and the verified holder can then deposit.
+#[test]
+fn batch_submission_via_sample_credential_builder() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let holder = Address::generate(&env);
+
+    let submissions = vec![
+        &env,
+        SampleCredential::for_circuit(&KYC)
+            .expiring_at(1_000_000)
+            .submission(&env, &h.issuer),
+        SampleCredential::for_circuit(&FUNDS)
+            .expiring_at(1_000_000)
+            .submission(&env, &h.issuer),
+    ];
+    h.c.registry.submit_proofs(&holder, &submissions);
+
+    assert!(h.c.verify(&env, &holder, &KYC));
+    assert!(h.c.verify(&env, &holder, &FUNDS));
+
+    h.pool.deposit(&holder, &100);
+    assert_eq!(h.pool.get_balance(&holder), 100);
 }
 
 #[test]
@@ -70,10 +158,48 @@ fn gate_config_is_stored_and_threshold_gated_deposit_is_enforced() {
 
     let strict_h = deploy_with_gate(&env, "funds", Some(250_000));
     let strict_user = Address::generate(&env);
-    strict_h.c.submit(&env, &strict_user, &strict_h.issuer, &FUNDS, 9999);
+    strict_h
+        .c
+        .submit(&env, &strict_user, &strict_h.issuer, &FUNDS, 9999);
     let res = strict_h.pool.try_deposit(&strict_user, &100);
     assert!(res.is_err());
     assert_eq!(strict_h.pool.get_balance(&strict_user), 0);
+}
+
+#[test]
+fn unauthorized_caller_cannot_update_gate_configuration() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let attacker = Address::generate(&env);
+    let original_gate = h.pool.gate();
+
+    let result = h
+        .pool
+        .try_update_gate(&attacker, &symbol_short!("funds"), &Some(50_000u64));
+
+    assert_eq!(
+        expect_err_code(result),
+        Error::Unauthorized as u32,
+        "a non-admin caller must not change pool gating rules"
+    );
+    assert_eq!(
+        h.pool.gate(),
+        original_gate,
+        "rejected updates must not mutate configuration"
+    );
+}
+
+#[test]
+fn admin_can_update_gate_configuration() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    h.pool
+        .update_gate(&h.c.admin, &symbol_short!("funds"), &Some(75_000u64));
+
+    assert_eq!(h.pool.gate(), (symbol_short!("funds"), Some(75_000u64)));
 }
 
 #[test]
@@ -144,7 +270,8 @@ fn withdraw_remains_available_after_kyc_is_revoked() {
 
     h.c.submit(&env, &user, &h.issuer, &KYC, 1_000_000);
     h.pool.deposit(&user, &100);
-    h.c.registry.revoke(&h.issuer, &user, &symbol_short!("kyc"), &None);
+    h.c.registry
+        .revoke(&h.issuer, &user, &symbol_short!("kyc"), &None);
     assert!(!h.c.verify(&env, &user, &KYC));
 
     h.pool.withdraw(&user, &100);
@@ -324,6 +451,7 @@ fn deploy_with_token(env: &Env) -> TokenHarness {
             symbol_short!("kyc"),
             None::<Option<u64>>,
             Some(token_addr.clone()),
+            c.admin.clone(),
         ),
     );
 
@@ -439,4 +567,36 @@ fn deposit_that_would_overflow_balance_is_rejected() {
         )))
     );
     assert_eq!(h.pool.get_balance(&user), i128::MAX);
+}
+
+// ── Issue #1364: re-initialization protection ─────────────────────────────────
+
+/// A second call to the constructor (re-initialization) must be rejected.
+///
+/// `GatedPool.__constructor` guards against overwriting the registry address
+/// that existing depositors depend on: if `DataKey::Registry` is already
+/// present in instance storage, the constructor panics with `NotInitialized`.
+/// This test drives that path by calling `env.register_at` on an already-
+/// deployed pool address and asserting the second constructor invocation fails.
+#[test]
+#[should_panic]
+fn double_initialize_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    // The pool is already initialized. Attempting to register it again at the
+    // same address re-invokes the constructor, which must panic because
+    // DataKey::Registry is already set.
+    let attacker_registry = Address::generate(&env);
+    env.register_at(
+        &h.pool.address,
+        GatedPool,
+        (
+            attacker_registry,
+            symbol_short!("kyc"),
+            None::<Option<u64>>,
+            None::<Address>,
+        ),
+    );
 }

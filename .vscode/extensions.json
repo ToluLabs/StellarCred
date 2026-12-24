@@ -1,5 +1,8 @@
 {
   "recommendations": [
-    "google.google-antigravity"
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "rust-lang.rust-analyzer",
+    "noir-lang.vscode-noir"
   ]
 }

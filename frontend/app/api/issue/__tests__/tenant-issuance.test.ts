@@ -257,4 +257,44 @@ describe("POST /api/issue - Tenant-Aware Issuance & Vault Integration", () => {
     const body = await res.json();
     expect(body.error).toMatch(/suspended/);
   });
+
+  it("signs non-tenant issuance with the default issuer key resolved from the secrets provider", async () => {
+    const { POST } = await loadRouteWithContext();
+    const { setSecretsProvider, MockSecretsProvider } = await import("@/lib/secrets-vault");
+    const DEFAULT_ISSUER_KEY = "3333333333333333333333333333333333333333333333333333333333333333";
+
+    // Distinct from both tenant keys and the public demo key, so a matching
+    // signature proves the credential was signed with the provider-resolved key.
+    setSecretsProvider(
+      new MockSecretsProvider({
+        "stellarcred/issuer/private-key": DEFAULT_ISSUER_KEY,
+      }),
+    );
+
+    const res = await POST(
+      postRequest({
+        credential_types: ["age"],
+        holder: HOLDER,
+        issuerId: "GDEFAULT000000000000000000000000000000000000000000000000",
+        attributes: { date_of_birth: "1990-01-01" },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.credentials).toHaveLength(1);
+
+    const credential = body.credentials[0];
+    const expectedPub = secp256k1.getPublicKey(
+      Uint8Array.from(Buffer.from(DEFAULT_ISSUER_KEY, "hex")),
+      false,
+    );
+    expect(credential.issuerPubX).toEqual(Array.from(expectedPub.slice(1, 33)));
+    expect(credential.issuerPubY).toEqual(Array.from(expectedPub.slice(33, 65)));
+
+    const pubkey = new Uint8Array([0x04, ...credential.issuerPubX, ...credential.issuerPubY]);
+    const digest = be32(BigInt(credential.commitment));
+    const sig = Uint8Array.from(credential.sig);
+    expect(secp256k1.verify(sig, digest, pubkey, { prehash: false })).toBe(true);
+  });
 });

@@ -61,8 +61,7 @@ describe("consumeVerifyNonce", () => {
 });
 
 describe("256-bit presentation nonce entropy and replay protection (#1087)", () => {
-  const STRONG_HEX =
-    "9f1c4b82e7356ad024b8510ec379fa168d42e0653ba917d45c08f2916eab3077";
+  const STRONG_HEX = "9f1c4b82e7356ad024b8510ec379fa168d42e0653ba917d45c08f2916eab3077";
 
   it("generates 256-bit (64 hex char) cryptographic nonces that pass entropy checks", () => {
     const n1 = generatePresentationNonce();

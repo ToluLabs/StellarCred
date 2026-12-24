@@ -201,7 +201,7 @@ export function GuardianRecoveryModal({
       } catch {}
     } else {
       for (const cred of recoveredCreds) {
-        saveCredential(cred);
+        void saveCredential(cred);
       }
     }
     setRecoverySuccess(true);

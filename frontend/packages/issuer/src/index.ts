@@ -23,18 +23,32 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 // Copied from public/circuits/{commit,commit3}.json by scripts/sync-circuit.mjs (prebuild).
 import commitCircuit from "./commit-circuit.json";
 import commit3Circuit from "./commit3-circuit.json";
+import { type CredentialType, parseIssueParams, parseIssuerClientOptions } from "./schemas";
 
-export const CREDENTIAL_TYPES = [
-  "kyc",
-  "age",
-  "jurisdiction",
-  "income",
-  "funds",
-  "accreditation",
-  "employment",
-] as const;
-
-export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
+export {
+  CREDENTIAL_TYPES,
+  type CredentialType,
+  CredentialTypeSchema,
+  IssuerClientOptionsSchema,
+  ClaimParamsSchema,
+  ExpirySchema,
+  KycAttributeSchema,
+  AgeAttributeSchema,
+  IncomeAttributeSchema,
+  JurisdictionAttributeSchema,
+  FundsAttributeSchema,
+  AccreditationAttributeSchema,
+  EmploymentAttributeSchema,
+  IssueParamsSchema,
+  IssuerValidationError,
+  type IssuerValidationIssue,
+  type IssueParamsValidationResult,
+  type ValidatedIssueParams,
+  formatZodIssues,
+  validateIssueParams,
+  parseIssueParams,
+  parseIssuerClientOptions,
+} from "./schemas";
 
 export interface ClaimParams {
   threshold_years?: string;
@@ -99,10 +113,40 @@ export interface PreviewCredential {
   signed: false;
 }
 
-export interface IssuerClientOptions {
-  /** 64-character hex secp256k1 private key. Server-side only — never NEXT_PUBLIC_. */
-  privateKey: string;
+export interface Secp256k1PublicKey {
+  /** 32-byte big-endian X coordinate of the secp256k1 public key. */
+  x: number[];
+  /** 32-byte big-endian Y coordinate of the secp256k1 public key. */
+  y: number[];
 }
+
+/**
+ * Pluggable signing backend (e.g., AWS KMS or HashiCorp Vault Transit) that
+ * keeps issuer private keys inside an HSM / remote KMS so raw key material
+ * never enters application memory (Issue #1084).
+ */
+export interface SigningBackend {
+  readonly provider?: string;
+  /** Returns the issuer's uncompressed secp256k1 public key coordinates (x, y). */
+  getPublicKey(): Promise<Secp256k1PublicKey>;
+  /**
+   * Signs a raw 32-byte Poseidon2 commitment digest (prehash: false) and
+   * returns a 64-byte low-S compact secp256k1 ECDSA signature (r || s).
+   */
+  signDigest(digest: Uint8Array): Promise<Uint8Array>;
+}
+
+export type IssuerClientOptions =
+  | {
+      /** 64-character hex secp256k1 private key. Server-side only — never NEXT_PUBLIC_. */
+      privateKey: string;
+      signer?: undefined;
+    }
+  | {
+      /** Pluggable remote/HSM signing backend (AWS KMS, HashiCorp Vault Transit, etc.). */
+      signer: SigningBackend;
+      privateKey?: undefined;
+    };
 
 function be32(v: bigint): Uint8Array {
   const b = new Uint8Array(32);
@@ -249,25 +293,54 @@ function normalizeExpiry(expiry: string | number, issuedAt: number): string {
   return `${days} days`;
 }
 
-function parsePrivateKey(privateKey: string): Uint8Array {
-  if (!/^[0-9a-fA-F]{64}$/.test(privateKey)) {
-    throw new Error(
-      "IssuerClient requires a 64-character hex secp256k1 private key (set ISSUER_PRIVATE_KEY server-side, never NEXT_PUBLIC_)",
-    );
-  }
+function parsePrivateKey(opts: IssuerClientOptions): Uint8Array {
+  const { privateKey } = parseIssuerClientOptions(opts);
   return Uint8Array.from(Buffer.from(privateKey, "hex"));
 }
 
 export class IssuerClient {
-  private readonly privateKey: Uint8Array;
+  private readonly privateKey?: Uint8Array;
+  private readonly signer?: SigningBackend;
 
   constructor(opts: IssuerClientOptions) {
-    this.privateKey = parsePrivateKey(opts?.privateKey);
+    if (opts && "signer" in opts && opts.signer) {
+      if (
+        typeof opts.signer.signDigest !== "function" ||
+        typeof opts.signer.getPublicKey !== "function"
+      ) {
+        throw new Error(
+          "IssuerClient signer backend must implement signDigest(digest) and getPublicKey()",
+        );
+      }
+      this.signer = opts.signer;
+      return;
+    }
+    this.privateKey = parsePrivateKey(opts);
   }
 
-  /** The issuer's secp256k1 public key — register this with IssuerRegistry. */
-  publicKey(): { x: number[]; y: number[] } {
+  /**
+   * The issuer's secp256k1 public key — register this with IssuerRegistry.
+   * For async remote signers (AWS KMS / HashiCorp Vault), call `await getPublicKey()`.
+   */
+  publicKey(): Secp256k1PublicKey {
+    if (!this.privateKey) {
+      throw new Error(
+        "Synchronous publicKey() is unavailable when using an async remote signer; use await getPublicKey() instead.",
+      );
+    }
     return issuerPublicKey(this.privateKey);
+  }
+
+  /** Async public key getter supported by both local keys and remote KMS/Vault signers. */
+  async getPublicKey(): Promise<Secp256k1PublicKey> {
+    if (this.signer) {
+      const pub = await this.signer.getPublicKey();
+      if (pub.x.length !== 32 || pub.y.length !== 32) {
+        throw new Error("Signing backend returned invalid secp256k1 public key coordinates");
+      }
+      return { x: [...pub.x], y: [...pub.y] };
+    }
+    return issuerPublicKey(this.privateKey!);
   }
 
   /**
@@ -276,10 +349,9 @@ export class IssuerClient {
    * the issuer key.
    */
   async issue(params: IssueParams): Promise<Credential> {
-    const { type, holder, issuerId, issuerName, expiry, attribute, claimParams } = params;
-    if (!CREDENTIAL_TYPES.includes(type)) {
-      throw new Error(`Unknown credential type: ${type as string}`);
-    }
+    const validated = parseIssueParams(params);
+    const { type, holder, issuerId, issuerName, expiry, claimParams } = validated;
+    const attribute = validated.attribute as Record<string, string>;
     const issuedAt = Math.floor(Date.now() / 1000);
     const value = attributeToValue(type, attribute);
     const salt = randomField();
@@ -291,7 +363,33 @@ export class IssuerClient {
       type === "employment"
         ? await poseidonCommit3(value, attribute.seniority ?? "0", salt)
         : await poseidonCommit(value, salt);
-    const { sig, issuerX, issuerY } = signCommitment(commitment, this.privateKey);
+
+    let sig: number[];
+    let issuerX: number[];
+    let issuerY: number[];
+    if (this.signer) {
+      const digest = be32(BigInt(commitment));
+      const [rawSig, pub] = await Promise.all([
+        this.signer.signDigest(digest),
+        this.signer.getPublicKey(),
+      ]);
+      if (rawSig.length !== 64) {
+        throw new Error(
+          `Signing backend returned ${rawSig.length}-byte signature; expected 64-byte compact r||s`,
+        );
+      }
+      if (pub.x.length !== 32 || pub.y.length !== 32) {
+        throw new Error("Signing backend returned invalid secp256k1 public key coordinates");
+      }
+      sig = Array.from(rawSig);
+      issuerX = [...pub.x];
+      issuerY = [...pub.y];
+    } else {
+      const signed = signCommitment(commitment, this.privateKey!);
+      sig = signed.sig;
+      issuerX = signed.issuerX;
+      issuerY = signed.issuerY;
+    }
     const employmentExtra =
       type === "employment" && attribute.seniority ? { seniority: attribute.seniority } : {};
     return {
@@ -323,10 +421,9 @@ export class IssuerClient {
  * credential accepted by the proof verifier.
  */
 export async function previewCredential(params: IssueParams): Promise<PreviewCredential> {
-  const { type, holder, issuerId, issuerName, expiry, attribute, claimParams } = params;
-  if (!CREDENTIAL_TYPES.includes(type)) {
-    throw new Error(`Unknown credential type: ${type as string}`);
-  }
+  const validated = parseIssueParams(params);
+  const { type, holder, issuerId, issuerName, expiry, claimParams } = validated;
+  const attribute = validated.attribute as Record<string, string>;
   const issuedAt = Math.floor(Date.now() / 1000);
   const value = attributeToValue(type, attribute);
   const salt = randomField();
