@@ -686,7 +686,7 @@ fn emitted_events_match_documented_schema() {
     contracts.registry.claim_partner_rebate(&partner, &epoch);
     events.capture(&[]);
 
-    // Issuer trust-update events (trst_prop / trst_appr / trst_canc / trst_rej).
+    // Issuer trust-update events (trust_prop / trust_appr / trust_canc / trust_rej).
     let trust_approver = Address::generate(&env);
     let trust_issuer = Address::generate(&env);
     let mut trust_types = soroban_sdk::Vec::new(&env);

@@ -152,9 +152,7 @@ describe("qr-ephemeral-transfer (#1092)", () => {
     const flipped = (ct[0] === "A" ? "B" : "A") + ct.slice(1);
     url.searchParams.set("ct", flipped);
 
-    await expect(
-      receiveEncryptedCredential(session, url.toString(), now),
-    ).rejects.toMatchObject({
+    await expect(receiveEncryptedCredential(session, url.toString(), now)).rejects.toMatchObject({
       name: "QrTransferProtocolError",
       code: "DECRYPTION_FAILED",
     });

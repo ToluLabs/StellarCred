@@ -28,7 +28,6 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: 9
-      - name: Install Node and pnpm
 
       - name: Install Node
         uses: actions/setup-node@v7
@@ -108,7 +107,6 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: 9
-      - name: Install Node and pnpm
 
       - name: Install Node
         uses: actions/setup-node@v7

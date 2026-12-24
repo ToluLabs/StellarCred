@@ -132,7 +132,7 @@ echo "Deploying proof_registry (-> verifier, issuer_registry)..."
 PROOF_REGISTRY_ID="$(deploy proof_registry --admin "$ADMIN" --verifier "$CREDENTIAL_VERIFIER_ID" --issuer_registry "$ISSUER_REGISTRY_ID")"
 
 echo "Deploying gated_pool (-> registry)..."
-GATED_POOL_ID="$(deploy gated_pool --registry "$PROOF_REGISTRY_ID" --required_type kyc)"
+GATED_POOL_ID="$(deploy gated_pool --admin "$ADMIN" --registry "$PROOF_REGISTRY_ID" --required_type kyc)"
 
 echo "Registering deployer as a trusted issuer for all credential types..."
 

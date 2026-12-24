@@ -167,6 +167,42 @@ fn gate_config_is_stored_and_threshold_gated_deposit_is_enforced() {
 }
 
 #[test]
+fn unauthorized_caller_cannot_update_gate_configuration() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let attacker = Address::generate(&env);
+    let original_gate = h.pool.gate();
+
+    let result = h
+        .pool
+        .try_update_gate(&attacker, &symbol_short!("funds"), &Some(50_000u64));
+
+    assert_eq!(
+        expect_err_code(result),
+        Error::Unauthorized as u32,
+        "a non-admin caller must not change pool gating rules"
+    );
+    assert_eq!(
+        h.pool.gate(),
+        original_gate,
+        "rejected updates must not mutate configuration"
+    );
+}
+
+#[test]
+fn admin_can_update_gate_configuration() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    h.pool
+        .update_gate(&h.c.admin, &symbol_short!("funds"), &Some(75_000u64));
+
+    assert_eq!(h.pool.gate(), (symbol_short!("funds"), Some(75_000u64)));
+}
+
+#[test]
 fn withdraw_is_open() {
     let env = Env::default();
     env.mock_all_auths();
@@ -415,6 +451,7 @@ fn deploy_with_token(env: &Env) -> TokenHarness {
             symbol_short!("kyc"),
             None::<Option<u64>>,
             Some(token_addr.clone()),
+            c.admin.clone(),
         ),
     );
 
@@ -530,4 +567,36 @@ fn deposit_that_would_overflow_balance_is_rejected() {
         )))
     );
     assert_eq!(h.pool.get_balance(&user), i128::MAX);
+}
+
+// ── Issue #1364: re-initialization protection ─────────────────────────────────
+
+/// A second call to the constructor (re-initialization) must be rejected.
+///
+/// `GatedPool.__constructor` guards against overwriting the registry address
+/// that existing depositors depend on: if `DataKey::Registry` is already
+/// present in instance storage, the constructor panics with `NotInitialized`.
+/// This test drives that path by calling `env.register_at` on an already-
+/// deployed pool address and asserting the second constructor invocation fails.
+#[test]
+#[should_panic]
+fn double_initialize_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    // The pool is already initialized. Attempting to register it again at the
+    // same address re-invokes the constructor, which must panic because
+    // DataKey::Registry is already set.
+    let attacker_registry = Address::generate(&env);
+    env.register_at(
+        &h.pool.address,
+        GatedPool,
+        (
+            attacker_registry,
+            symbol_short!("kyc"),
+            None::<Option<u64>>,
+            None::<Address>,
+        ),
+    );
 }

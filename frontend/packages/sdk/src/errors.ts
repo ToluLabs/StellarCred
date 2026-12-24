@@ -380,6 +380,7 @@ export const GatedPoolErrorCode = {
   NotKycVerified: 2,
   InvalidAmount: 3,
   InsufficientBalance: 4,
+  Unauthorized: 5,
 } as const;
 
 export type GatedPoolErrorCodeType = (typeof GatedPoolErrorCode)[keyof typeof GatedPoolErrorCode];

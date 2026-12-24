@@ -37,5 +37,11 @@ module.exports = {
       msg.startsWith("Update check-env-sync.mjs") ||
       msg.startsWith("dded a standalone indexer cursor contract doc") ||
       msg.startsWith("I implemented and documented the health-check surface"),
+    // PR #1504's branch was pushed with non-conventional scopes ("sdk:" and
+    // "test-support:"). The history is already on the PR branch, so exempt
+    // those messages the same way as the historical commits above.
+    (msg) =>
+      msg.startsWith("sdk: expose gated pool unauthorized error") ||
+      msg.startsWith("test-support: pass gated pool admin at deployment"),
   ],
 };

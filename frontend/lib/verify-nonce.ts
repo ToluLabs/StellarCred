@@ -42,7 +42,11 @@ export function decodeNonceBytes(nonce: string): Uint8Array {
   if (!trimmed) return new Uint8Array(0);
 
   const hexMatch = HEX_RE.exec(trimmed);
-  if (hexMatch && hexMatch[1].length % 2 === 0 && hexMatch[1].length >= MIN_NONCE_ENTROPY_BYTES * 2) {
+  if (
+    hexMatch &&
+    hexMatch[1].length % 2 === 0 &&
+    hexMatch[1].length >= MIN_NONCE_ENTROPY_BYTES * 2
+  ) {
     const hex = hexMatch[1];
     const out = new Uint8Array(hex.length / 2);
     for (let i = 0; i < out.length; i++) {
@@ -124,8 +128,7 @@ export function generatePresentationNonce(): string {
 }
 
 export type PresentationNonceResult =
-  | { ok: true }
-  | { ok: false; reason: "weak_entropy" | "replay" };
+  { ok: true } | { ok: false; reason: "weak_entropy" | "replay" };
 
 /**
  * Enforce both minimum 256-bit cryptographic entropy and single-use replay

@@ -61,7 +61,7 @@ const BALANCE_TTL: u32 = 120 * DAY_IN_LEDGERS;
 // Increment MAJOR on breaking changes (new entry points, changed ABI)
 // Increment MINOR on additive changes (new events, new query endpoints)
 // Increment PATCH on bug fixes with no ABI changes
-const CONTRACT_VERSION: u32 = 1_001_000; // 1.1.0 encoded as (major * 1000000) + (minor * 1000) + patch
+const CONTRACT_VERSION: u32 = 1_002_000; // 1.2.0 encoded as (major * 1000000) + (minor * 1000) + patch
 
 /// Typed client for the deployed ProofRegistry contract. Declared as an
 /// interface so this contract links only the client, not the registry's
@@ -102,6 +102,8 @@ pub enum DataKey {
     Token,
     /// Per-address pool balance, in the configured token's smallest units.
     Balance(Address),
+    /// Address authorized to update the pool's deposit gate configuration.
+    Admin,
 }
 
 /// Contract errors surfaced to callers through `panic_with_error!`.
@@ -117,6 +119,8 @@ pub enum Error {
     InvalidAmount = 3,
     /// A withdrawal exceeded the caller's recorded pool balance.
     InsufficientBalance = 4,
+    /// The caller is not the configured pool administrator.
+    Unauthorized = 5,
 }
 
 /// The GatedPool contract: deposits gated behind a ProofRegistry KYC proof,
@@ -142,13 +146,22 @@ impl GatedPool {
     ///   are tracked as an internal reference ledger only.
     ///
     /// Runs at deployment; no caller authorization is required.
+    ///
+    /// Panics with [`Error::NotInitialized`] if the contract has already been
+    /// initialized (i.e. `DataKey::Registry` is present in instance storage),
+    /// preventing a second constructor call from overwriting the registry
+    /// address that depositors' funds depend on.
     pub fn __constructor(
         env: Env,
         registry: Address,
         required_type: Symbol,
         min_threshold: Option<u64>,
         token: Option<Address>,
+        admin: Address,
     ) {
+        if env.storage().instance().has(&DataKey::Registry) {
+            panic_with_error!(&env, Error::NotInitialized);
+        }
         env.storage().instance().set(&DataKey::Registry, &registry);
         env.storage()
             .instance()
@@ -336,6 +349,35 @@ impl GatedPool {
     /// - [`Error::NotInitialized`] — the constructor has not run.
     pub fn gate(env: Env) -> (Symbol, Option<u64>) {
         (Self::required_type(&env), Self::min_threshold(&env))
+    }
+
+    /// Updates the credential requirements for future deposits. Only the
+    /// administrator supplied at deployment may change the gate.
+    ///
+    /// The admin address must authorize the invocation. A different address
+    /// is rejected with Unauthorized, even if it authorizes itself.
+    pub fn update_gate(
+        env: Env,
+        admin: Address,
+        required_type: Symbol,
+        min_threshold: Option<u64>,
+    ) {
+        admin.require_auth();
+        let configured_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        if admin != configured_admin {
+            panic_with_error!(&env, Error::Unauthorized);
+        }
+
+        env.storage()
+            .instance()
+            .set(&DataKey::RequiredType, &required_type);
+        env.storage()
+            .instance()
+            .set(&DataKey::MinThreshold, &min_threshold);
     }
 
     fn balance_of(env: &Env, account: &Address) -> i128 {

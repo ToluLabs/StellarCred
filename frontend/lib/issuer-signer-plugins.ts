@@ -331,11 +331,29 @@ export function encodeSpkiSecp256k1PublicKey(pub: Secp256k1PublicKey): Uint8Arra
     throw new Error("secp256k1 public key coordinates must be 32 bytes each");
   }
   const prefix = Uint8Array.from([
-    0x30, 0x56, // SEQUENCE (86 bytes)
-    0x30, 0x10, // SEQUENCE AlgorithmIdentifier (16 bytes)
-    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // ecPublicKey
-    0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x0a, // secp256k1
-    0x03, 0x42, 0x00, // BIT STRING (66 bytes, 0 unused bits)
+    0x30,
+    0x56, // SEQUENCE (86 bytes)
+    0x30,
+    0x10, // SEQUENCE AlgorithmIdentifier (16 bytes)
+    0x06,
+    0x07,
+    0x2a,
+    0x86,
+    0x48,
+    0xce,
+    0x3d,
+    0x02,
+    0x01, // ecPublicKey
+    0x06,
+    0x05,
+    0x2b,
+    0x81,
+    0x04,
+    0x00,
+    0x0a, // secp256k1
+    0x03,
+    0x42,
+    0x00, // BIT STRING (66 bytes, 0 unused bits)
     0x04, // uncompressed point prefix
   ]);
   const out = new Uint8Array(prefix.length + 64);
@@ -499,10 +517,9 @@ export class AwsKmsSigner implements IssuerSigningPlugin {
 
     this.keyId = options.keyId.trim();
     this.region = options.region.trim();
-    this.endpoint = (options.endpoint?.trim() || `https://kms.${this.region}.amazonaws.com`).replace(
-      /\/+$/,
-      "",
-    );
+    this.endpoint = (
+      options.endpoint?.trim() || `https://kms.${this.region}.amazonaws.com`
+    ).replace(/\/+$/, "");
     this.#accessKeyId = options.accessKeyId.trim();
     this.#secretAccessKey = options.secretAccessKey.trim();
     this.#sessionToken = options.sessionToken?.trim() || undefined;
@@ -584,9 +601,7 @@ export class AwsKmsSigner implements IssuerSigningPlugin {
       throw new Error("AWS KMS GetPublicKey response missing PublicKey");
     }
     if (res.KeySpec && res.KeySpec !== "ECC_SECG_P256K1") {
-      throw new Error(
-        `AWS KMS key spec mismatch: expected ECC_SECG_P256K1, got ${res.KeySpec}`,
-      );
+      throw new Error(`AWS KMS key spec mismatch: expected ECC_SECG_P256K1, got ${res.KeySpec}`);
     }
 
     const parsed = parseSpkiSecp256k1PublicKey(res.PublicKey);
@@ -743,7 +758,9 @@ export class HashiCorpVaultTransitSigner implements IssuerSigningPlugin {
         if (err instanceof Error && err.message.startsWith("Vault Transit ")) {
           throw err;
         }
-        lastError = new Error(`Vault Transit ${method} ${path} request failed: ${(err as Error).name}`);
+        lastError = new Error(
+          `Vault Transit ${method} ${path} request failed: ${(err as Error).name}`,
+        );
         if (attempt === this.maxRetries) {
           throw lastError;
         }
@@ -919,13 +936,11 @@ export function resolveConfiguredSignerProvider(): IssuerSignerProvider {
  * Instantiates a pluggable `IssuerSigningPlugin` from explicit configuration
  * or server-side environment variables.
  */
-export function createIssuerSigningPlugin(
-  config?: IssuerSignerPluginConfig,
-): IssuerSigningPlugin {
+export function createIssuerSigningPlugin(config?: IssuerSignerPluginConfig): IssuerSigningPlugin {
   const provider = config?.provider ?? resolveConfiguredSignerProvider();
 
   if (provider === "aws-kms") {
-    const opts = config?.provider === "aws-kms" ? config : {};
+    const opts: Partial<AwsKmsSignerOptions> = config?.provider === "aws-kms" ? config : {};
     const signer = new AwsKmsSigner({
       keyId: opts.keyId ?? process.env.AWS_KMS_KEY_ID ?? "",
       region: opts.region ?? process.env.AWS_KMS_REGION ?? process.env.AWS_REGION ?? "",
@@ -948,7 +963,8 @@ export function createIssuerSigningPlugin(
   }
 
   if (provider === "vault-transit") {
-    const opts = config?.provider === "vault-transit" ? config : {};
+    const opts: Partial<HashiCorpVaultTransitSignerOptions> =
+      config?.provider === "vault-transit" ? config : {};
     const envVersion = process.env.VAULT_TRANSIT_KEY_VERSION?.trim();
     let parsedVersion: number | undefined;
     if (envVersion) {
@@ -981,7 +997,9 @@ export function createIssuerSigningPlugin(
     return signer;
   }
 
-  const localOpts = config?.provider === "local" ? config : {};
-  const keyHex = localOpts.privateKeyHex ?? process.env.ISSUER_PRIVATE_KEY ?? "";
+  const keyHex =
+    (config?.provider === "local" ? config.privateKeyHex : undefined) ??
+    process.env.ISSUER_PRIVATE_KEY ??
+    "";
   return new LocalEnvSigner(keyHex);
 }
