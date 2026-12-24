@@ -1778,6 +1778,35 @@ fn register_issuer_rejects_a_pubkey_change() {
     assert_eq!(client.get_issuer_pubkey(&issuer), k0);
 }
 
+/// Registering the same issuer twice with a different signing key is a
+/// duplicate registration and must fail with the exact
+/// `KeyChangeRequiresRotation` error variant (#1346).
+#[test]
+fn duplicate_issuer_registration_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let k0 = BytesN::from_array(&env, &key(1));
+    let k1 = BytesN::from_array(&env, &key(2));
+    let types = vec![&env, symbol_short!("kyc")];
+    client.register_issuer(&issuer, &k0, &types);
+
+    let res = client.try_register_issuer(&issuer, &k1, &types);
+    assert_eq!(
+        res,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::KeyChangeRequiresRotation as u32
+        )))
+    );
+
+    // The rejected duplicate left the original registration intact.
+    assert_eq!(client.get_issuer_pubkey(&issuer), k0);
+    assert_eq!(client.issuer_count(), 1);
+    assert_eq!(client.get_issuers().len(), 1);
+}
+
 /// Re-registration is still the way to update credential types; only the pubkey
 /// is pinned.
 #[test]
