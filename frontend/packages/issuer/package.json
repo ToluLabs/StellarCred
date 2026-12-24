@@ -44,10 +44,10 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@noble/curves": "^2.2.0",
-    "@noble/hashes": "^2.2.0",
+    "@noble/curves": "^2.5.1",
+    "@noble/hashes": "^2.5.1",
     "@noir-lang/noir_js": "1.0.0-beta.9",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
