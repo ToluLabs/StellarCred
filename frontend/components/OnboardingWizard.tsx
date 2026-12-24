@@ -214,7 +214,7 @@ function ConnectWalletStep() {
   );
 }
 
-function GetCredentialStep() {
+function GetCredentialStep({ onIssued }: { onIssued: () => void }) {
   const { address } = useWallet();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -260,8 +260,9 @@ function GetCredentialStep() {
         throw new Error(data?.error ?? "Issuing failed");
       }
       const { credentials } = (await res.json()) as { credentials: Credential[] };
-      credentials.forEach((c) => saveCredential(c));
+      await Promise.all(credentials.map((c) => saveCredential(c)));
       setDone(true);
+      onIssued();
       toast.success("Demo credential issued!");
     } catch (e) {
       const message = (e as Error).message;
@@ -439,14 +440,20 @@ function UnlockStep() {
 
 /* ── Step content router ─────────────────────────────────────────────────── */
 
-function StepContent({ step }: { step: OnboardingStep }) {
+function StepContent({
+  step,
+  onCredentialIssued,
+}: {
+  step: OnboardingStep;
+  onCredentialIssued: () => void;
+}) {
   switch (step) {
     case "welcome":
       return <WelcomeStep />;
     case "connect-wallet":
       return <ConnectWalletStep />;
     case "get-credential":
-      return <GetCredentialStep />;
+      return <GetCredentialStep onIssued={onCredentialIssued} />;
     case "generate-proof":
       return <GenerateProofStep />;
     case "unlock":
@@ -506,7 +513,9 @@ export function OnboardingWizard() {
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 1000,
+        // Keep below Stellar Wallets Kit's selector modal (z-index 950/990)
+        // so the wallet picker opened from this wizard is not hidden behind it.
+        zIndex: 900,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -579,7 +588,10 @@ export function OnboardingWizard() {
         </h2>
 
         {/* Step content */}
-        <StepContent step={currentStep} />
+        <StepContent
+          step={currentStep}
+          onCredentialIssued={() => setHasAgeCredential(true)}
+        />
 
         {/* Navigation */}
         <div

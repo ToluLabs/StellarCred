@@ -432,11 +432,15 @@ jobs:
         id: build
         run: pnpm build
         env:
-          # Dummy values so the build doesn't error on missing env vars
-          NEXT_PUBLIC_PROOF_REGISTRY_ID: C000000000000000000000000000000000000000000000000000000000000001
-          NEXT_PUBLIC_ISSUER_REGISTRY_ID: C000000000000000000000000000000000000000000000000000000000000002
-          NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID: C000000000000000000000000000000000000000000000000000000000000003
-          NEXT_PUBLIC_GATED_POOL_ID: C000000000000000000000000000000000000000000000000000000000000004
+          # Stub values so the build doesn't error on missing env vars. The
+          # contract IDs are valid StrKey-encoded IDs (fixed 32-byte seeds) so
+          # the deterministic E2E flow suite can parse them like production
+          # IDs. Keep in sync with frontend/e2e/helpers/fixtures.ts and
+          # frontend/playwright.config.ts.
+          NEXT_PUBLIC_PROOF_REGISTRY_ID: CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526
+          NEXT_PUBLIC_ISSUER_REGISTRY_ID: CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ
+          NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID: CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3
+          NEXT_PUBLIC_GATED_POOL_ID: CACAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAINCW
           NEXT_PUBLIC_ISSUER_ADDRESS: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
           NEXT_PUBLIC_STELLAR_NETWORK: testnet
           NEXT_PUBLIC_RPC_URL: https://soroban-testnet.stellar.org
@@ -599,11 +603,11 @@ jobs:
       run:
         working-directory: frontend
     env:
-      # Dummy values required by Next.js at runtime (not at build time here)
-      NEXT_PUBLIC_PROOF_REGISTRY_ID: C000000000000000000000000000000000000000000000000000000000000001
-      NEXT_PUBLIC_ISSUER_REGISTRY_ID: C000000000000000000000000000000000000000000000000000000000000002
-      NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID: C000000000000000000000000000000000000000000000000000000000000003
-      NEXT_PUBLIC_GATED_POOL_ID: C000000000000000000000000000000000000000000000000000000000000004
+      # Stub values required by Next.js at runtime (not at build time here)
+      NEXT_PUBLIC_PROOF_REGISTRY_ID: CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526
+      NEXT_PUBLIC_ISSUER_REGISTRY_ID: CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ
+      NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID: CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3
+      NEXT_PUBLIC_GATED_POOL_ID: CACAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAINCW
       NEXT_PUBLIC_ISSUER_ADDRESS: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
       NEXT_PUBLIC_STELLAR_NETWORK: testnet
       NEXT_PUBLIC_RPC_URL: https://soroban-testnet.stellar.org
@@ -653,3 +657,70 @@ jobs:
           script: pnpm size --json
           package_manager: pnpm
           directory: frontend
+
+  # ── Frontend E2E flows (deterministic, mocked) ─────────────────────────────
+  # Runs on every pull request and push to main. Reuses the frontend build
+  # artifact and runs the flow suite in frontend/e2e/flows with a fully mocked
+  # wallet, Soroban RPC, and prover worker (see frontend/e2e/README.md). No
+  # secrets or live testnet access are required. Add projects in
+  # frontend/playwright.config.ts to extend this job to more browsers.
+  frontend-e2e:
+    name: Frontend E2E flows (mocked)
+    runs-on: ubuntu-latest
+    needs: frontend
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_PROOF_REGISTRY_ID: CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526
+      NEXT_PUBLIC_ISSUER_REGISTRY_ID: CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ
+      NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID: CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3
+      NEXT_PUBLIC_GATED_POOL_ID: CACAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAINCW
+      NEXT_PUBLIC_ISSUER_ADDRESS: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+      NEXT_PUBLIC_STELLAR_NETWORK: testnet
+      NEXT_PUBLIC_RPC_URL: https://soroban-testnet.stellar.org
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Download the build artifact produced by the `frontend` job instead of
+      # rebuilding. The artifact is scoped to the current SHA so it is always
+      # the exact output from the frontend job above.
+      - name: Download frontend build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-build-${{ github.sha }}
+          path: frontend
+
+      - name: Run deterministic frontend E2E flows
+        run: pnpm test:e2e:flows
+
+      - name: Upload Playwright report and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-${{ github.sha }}
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 7
