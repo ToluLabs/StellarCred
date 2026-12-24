@@ -17,8 +17,9 @@ import { useToast } from "@/components/Toast";
 import { useBatchProofFlow } from "@/lib/hooks/useBatchProofFlow";
 import type { Credential } from "@/lib/credential";
 import { ProofStep } from "./ProofStep";
-import { AnimatedDots } from "./ProgressWidgets";
+import { AnimatedDots, toHex } from "./ProgressWidgets";
 import { BatchCredRow } from "./BatchCredRow";
+import { VerificationReceiptExport } from "@/components/VerificationReceiptExport";
 
 export function BatchProofFlowView({
   creds,
@@ -311,6 +312,20 @@ export function BatchProofFlowView({
               >
                 Every credential is now live on Stellar — submitted in a single transaction.
               </div>
+              {txHash && (
+                <VerificationReceiptExport
+                  compact
+                  receiptInput={{
+                    transactionHash: txHash,
+                    publicInputs: credStates.flatMap((cs) =>
+                      cs.status === "ready" ? [`0x${toHex(cs.proof.publicInputs)}`] : [],
+                    ),
+                    credentialType: creds.length === 1 ? creds[0].type : "aggregate",
+                    claim: creds.map((c) => c.claim).join(" + "),
+                    holder,
+                  }}
+                />
+              )}
             </div>
           </div>
         )}
