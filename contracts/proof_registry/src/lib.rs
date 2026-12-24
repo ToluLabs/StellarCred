@@ -620,6 +620,14 @@ impl ProofRegistry {
     /// roles with the deployer's address and recording the verifier and issuer
     /// registry contract addresses.
     pub fn __constructor(env: Env, admin: Address, verifier: Address, issuer_registry: Address) {
+        // Reject a second initialization (#1363). The contract is deployed via
+        // `__constructor`, so re-running it (e.g. re-deploying at the same
+        // address) must not be able to overwrite the deployed admin, verifier
+        // and issuer registry. `Admin` is written first, so its presence is the
+        // "already initialized" marker.
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic_with_error!(&env, Error::NotInitialized);
+        }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Verifier, &verifier);
         env.storage()
