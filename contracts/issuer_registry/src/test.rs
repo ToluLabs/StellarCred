@@ -2310,3 +2310,27 @@ fn non_admin_cannot_call_admin_only_methods() {
     assert_eq!(client.admin(), admin);
     assert!(client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
 }
+
+// ── Issue #1362: re-initialization protection ────────────────────────────────
+
+/// A second call to the constructor (re-initialization) must be rejected.
+///
+/// `IssuerRegistry.__constructor` guards against overwriting the admin that
+/// governs issuer registration and key rotation: if `DataKey::Admin` is
+/// already present in instance storage, the constructor panics with
+/// `NotInitialized`. This test drives that path by calling `env.register_at`
+/// on an already-deployed registry address and asserting the second
+/// constructor invocation fails.
+#[test]
+#[should_panic]
+fn double_initialize_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    // The registry is already initialized. Attempting to register it again at
+    // the same address re-invokes the constructor, which must panic because
+    // DataKey::Admin is already set.
+    let attacker_admin = Address::generate(&env);
+    env.register_at(&client.address, IssuerRegistry, (attacker_admin,));
+}

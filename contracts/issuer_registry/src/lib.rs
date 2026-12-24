@@ -293,7 +293,15 @@ pub struct IssuerRegistry;
 #[contractimpl]
 impl IssuerRegistry {
     /// Set the protocol admin once, at deploy time.
+    ///
+    /// Panics with [`Error::NotInitialized`] if the contract has already been
+    /// initialized (i.e. `DataKey::Admin` is present in instance storage),
+    /// preventing a second constructor call from overwriting the admin that
+    /// governs issuer registration and key rotation.
     pub fn __constructor(env: Env, admin: Address) {
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic_with_error!(&env, Error::NotInitialized);
+        }
         env.storage().instance().set(&DataKey::Admin, &admin);
         // Seed the admin role with the deployer so the contract works out of the
         // box; further roles can be delegated via `grant_role`.

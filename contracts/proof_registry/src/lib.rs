@@ -274,7 +274,7 @@ const FIELD_BYTES: u32 = 32;
 
 /// On-chain record storing the result of a successful proof verification.
 #[contracttype]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ProofRecord {
     pub verified_at: u64,
     pub expiry: u64,
