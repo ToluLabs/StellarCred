@@ -45,6 +45,7 @@ Contract ID Env: `NEXT_PUBLIC_PROOF_REGISTRY_ID`
 | 16 | NullifierAlreadyUsed | validation | No | The nullifier has already been consumed in this application context. | Terminal error. Credentials cannot be reused for nullifier-gated actions. |
 | 17 | WeakNonceEntropy | validation | No | The presentation nonce does not meet minimum 256-bit cryptographic entropy requirements. | Generate a fresh cryptographically random 32-byte (256-bit) nonce using a CSPRNG before retrying. |
 | 18 | NonceAlreadyUsed | validation | No | The presentation nonce has already been consumed for this verification session context. | Replaying a previously used presentation nonce is rejected. Request a new session challenge and nonce. |
+| 19 | InvalidFeeConfig | validation | No | The partner fee tier configuration is invalid (e.g. negative, out-of-range, or non-monotonic tiers). | Supply valid non-negative, monotonic fee tiers before retrying configure_fee_tiers. |
 
 ---
 
@@ -67,6 +68,8 @@ Contract ID Env: `NEXT_PUBLIC_ISSUER_REGISTRY_ID`
 | 11 | KeyAlreadyCurrent | lifecycle | No | rotate_issuer_key was asked to install the key that is already active. | Provide a new public key distinct from the current key. |
 | 12 | KeyChangeRequiresRotation | lifecycle | No | register_issuer attempted to change the pubkey of an existing issuer. | Use rotate_issuer_key so existing credentials remain verifiable within their validity window. |
 | 13 | NoPendingAdmin | lifecycle | No | accept_admin was called with no pending admin proposal. | Admin must call propose_admin before accept_admin can succeed. |
+| 14 | NoPendingTrustUpdate | lifecycle | No | approve_trust_update, cancel_trust_update, or reject_trust_update was called with no pending trust update. | An admin must call propose_trust_update before approving, cancelling, or rejecting. |
+| 15 | SelfApprovalForbidden | authorization | No | The proposer of a pending trust update attempted to approve their own proposal. | A different admin role holder must call approve_trust_update. |
 
 ---
 
@@ -106,6 +109,7 @@ Contract ID Env: `NEXT_PUBLIC_GATED_POOL_ID`
 | 2 | NotKycVerified | validation | No | Caller does not possess a valid verified claim in ProofRegistry. | Complete credential verification and submit proof to ProofRegistry before joining the pool. |
 | 3 | InvalidAmount | validation | No | Deposit or withdrawal amount must be greater than zero. | Specify a positive non-zero token amount. |
 | 4 | InsufficientBalance | operational | No | Withdrawal amount exceeds caller deposited balance. | Request an amount less than or equal to current deposited balance. |
+| 5 | Unauthorized | authorization | No | Caller is not the configured pool administrator. | Use the configured administrator address to update the pool gate. |
 
 ---
 

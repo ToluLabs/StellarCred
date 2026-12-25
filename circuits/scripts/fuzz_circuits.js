@@ -28,6 +28,7 @@ const { execFileSync } = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { requireNargo } = require("./require-nargo");
 
 // ── Paths ────────────────────────────────────────────────────────────────────
 const SCRIPTS_DIR = __dirname;
@@ -1187,12 +1188,7 @@ function main() {
   console.log(`Toolchain: nargo`);
 
   // Verify nargo is available.
-  try {
-    execFileSync("nargo", ["--version"], { stdio: "pipe" });
-  } catch {
-    console.error("ERROR: nargo not found on PATH. Install Noir toolchain first.");
-    process.exit(2);
-  }
+  requireNargo();
 
   // Ensure the workspace target directory exists.
   fs.mkdirSync(WORKSPACE_TARGET, { recursive: true });

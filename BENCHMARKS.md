@@ -199,7 +199,7 @@ The script requires a funded testnet account and Stellar CLI v26+:
 
 ```bash
 # One-time: generate and fund a testnet account
-stellar keys generate --global benchmarker --network testnet --fund
+stellar keys generate benchmarker --network testnet --fund
 
 # Run benchmarks (deploys fresh contracts + measures each function)
 SOURCE=benchmarker bash scripts/benchmark.sh

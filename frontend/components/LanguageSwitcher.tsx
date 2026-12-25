@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { IconLanguage, IconChevronDown, IconCheck } from "@tabler/icons-react";
 import { locales, localeNames, type Locale } from "@/i18n.config";
 
@@ -17,6 +17,7 @@ import { locales, localeNames, type Locale } from "@/i18n.config";
  */
 export function LanguageSwitcher() {
   const locale = useLocale() as Locale;
+  const t = useTranslations("common");
   const router = useRouter();
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
@@ -24,9 +25,31 @@ export function LanguageSwitcher() {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
-  // Only render on client to avoid hydration mismatches
+  // Only render on client to avoid hydration mismatches. Restore the
+  // saved preference: it was written to localStorage on switch but never
+  // read back, so a return visit to an unprefixed URL lost the choice.
   useEffect(() => {
     setMounted(true);
+    try {
+      const stored = localStorage.getItem("preferred-locale");
+      const hasLocalePrefix = locales.some(
+        (loc) => pathname === `/${loc}` || pathname.startsWith(`/${loc}/`),
+      );
+      if (
+        stored &&
+        stored !== locale &&
+        (locales as readonly string[]).includes(stored) &&
+        !hasLocalePrefix
+      ) {
+        router.replace(
+          stored === "en" ? pathname : `/${stored}${pathname === "/" ? "" : pathname}`,
+        );
+      }
+    } catch {
+      // storage unavailable, keep the URL locale
+    }
+    // Run once on mount; pathname/locale changes come from navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Close dropdown on outside click or Escape
@@ -101,7 +124,8 @@ export function LanguageSwitcher() {
         }}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
-        title={`Current language: ${localeNames[locale]}`}
+        aria-label={t("selectLanguage")}
+        title={t("currentLanguage", { language: localeNames[locale] })}
       >
         <IconLanguage size={16} stroke={1.8} />
         <span>{localeNames[locale]}</span>

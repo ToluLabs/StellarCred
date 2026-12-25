@@ -26,9 +26,21 @@ vi.mock("../stellar", () => ({
   ],
 }));
 
-const { createEncryptedBackup, decryptBackup, mergeCredentials } = await import("../backup");
+const {
+  MIN_BACKUP_PASSPHRASE_LENGTH,
+  MIN_BACKUP_PBKDF2_ITERATIONS,
+  MAX_BACKUP_PBKDF2_ITERATIONS,
+  VAULT_BACKUP_FORMAT,
+  assessBackupPassphrase,
+  assertValidBackupEnvelope,
+  createEncryptedBackup,
+  decryptBackup,
+  mergeCredentials,
+  parseEncryptedBackupJson,
+  restoreEncryptedBackup,
+} = await import("../backup");
 const { CREDENTIALS_STORAGE_KEY } = await import("../credential");
-const { openWithPassphrase } = await import("../credential-crypto");
+const { openWithPassphrase, decodeB64, encodeB64Url } = await import("../credential-crypto");
 const { STORAGE_KEYS } = await import("../storage-keys");
 
 const PASSPHRASE = "correct horse battery staple";
@@ -40,7 +52,7 @@ function deploymentRef(networkPassphrase: string): DeploymentRef {
   };
 }
 
-function storedCredential(deployment?: unknown) {
+function storedCredential(deployment?: unknown, overrides?: Record<string, unknown>) {
   return {
     type: "kyc",
     title: "KYC Complete",
@@ -57,6 +69,7 @@ function storedCredential(deployment?: unknown) {
     issuedAt: 1700000000,
     expiry: "30 days",
     ...(deployment ? { deployment } : {}),
+    ...overrides,
   };
 }
 
@@ -64,14 +77,61 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+describe("assessBackupPassphrase (#1043)", () => {
+  it("rejects empty, whitespace-only, and short passphrases", () => {
+    expect(assessBackupPassphrase("")).toEqual({
+      valid: false,
+      strength: "weak",
+      reason: "Passphrase must not be empty",
+    });
+    expect(assessBackupPassphrase("   ")).toEqual({
+      valid: false,
+      strength: "weak",
+      reason: "Passphrase must not be empty",
+    });
+    const shortRes = assessBackupPassphrase("short");
+    expect(shortRes.valid).toBe(false);
+    expect(shortRes.strength).toBe("weak");
+    expect(shortRes.reason).toContain(String(MIN_BACKUP_PASSPHRASE_LENGTH));
+  });
+
+  it("classifies valid passphrases as fair or strong", () => {
+    expect(assessBackupPassphrase("abcdefgh")).toEqual({ valid: true, strength: "fair" });
+    expect(assessBackupPassphrase("Str0ng!Pass12")).toEqual({ valid: true, strength: "strong" });
+    expect(assessBackupPassphrase(PASSPHRASE)).toEqual({ valid: true, strength: "strong" });
+  });
+});
+
 describe("createEncryptedBackup", () => {
-  it("emits a version-3 consolidated envelope and records the current deployment", async () => {
+  it("emits a version-3 consolidated envelope with >= 100k PBKDF2 iterations and deployment metadata", async () => {
     localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([storedCredential()]));
     const backup = await createEncryptedBackup(PASSPHRASE);
     expect(backup.version).toBe(3);
     expect(backup.kdf).toBe("PBKDF2-SHA256");
     expect(backup.iterations).toBe(600_000);
+    expect(backup.iterations).toBeGreaterThanOrEqual(MIN_BACKUP_PBKDF2_ITERATIONS);
+    expect(backup.format).toBe(VAULT_BACKUP_FORMAT);
+    expect(backup.credentialCount).toBe(1);
+    expect(typeof backup.exportedAt).toBe("string");
     expect(backup.deployment).toEqual(deploymentRef(TESTNET_PASSPHRASE));
+  });
+
+  it("uses fresh random salt and IV on every export so identical vaults produce distinct ciphertexts", async () => {
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([storedCredential()]));
+    const first = await createEncryptedBackup(PASSPHRASE);
+    const second = await createEncryptedBackup(PASSPHRASE);
+
+    expect(first.salt).not.toBe(second.salt);
+    expect(first.iv).not.toBe(second.iv);
+    expect(first.ciphertext).not.toBe(second.ciphertext);
+    expect(decodeB64(first.salt)).toHaveLength(16);
+    expect(decodeB64(first.iv)).toHaveLength(12);
+  });
+
+  it("rejects empty or too-short passphrases before sealing", async () => {
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([storedCredential()]));
+    await expect(createEncryptedBackup("")).rejects.toThrow("Passphrase must not be empty");
+    await expect(createEncryptedBackup("1234567")).rejects.toThrow(/at least 8 characters/);
   });
 
   it("omits opted-out PII fields from the encrypted backup payload", async () => {
@@ -89,6 +149,107 @@ describe("createEncryptedBackup", () => {
 
     expect(exported[0]).not.toHaveProperty("value");
     expect(exported[0]).toHaveProperty("holder", "GTESTHOLDER");
+  });
+});
+
+describe("encrypted vault security & integrity (#1043)", () => {
+  it("round-trips multiple credentials and handles empty vaults cleanly", async () => {
+    // Empty vault round-trip
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([]));
+    const emptyBackup = await createEncryptedBackup(PASSPHRASE);
+    expect(emptyBackup.credentialCount).toBe(0);
+    expect(await decryptBackup(emptyBackup, PASSPHRASE)).toEqual([]);
+
+    // Multi-credential round-trip
+    const c1 = storedCredential(undefined, { type: "kyc", commitment: "0x1111" });
+    const c2 = storedCredential(undefined, { type: "age", commitment: "0x2222", value: "10000" });
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([c1, c2]));
+
+    const backup = await createEncryptedBackup(PASSPHRASE);
+    const restored = await decryptBackup(backup, PASSPHRASE);
+    expect(restored).toHaveLength(2);
+    expect(restored.map((c) => c.commitment).sort()).toEqual(["0x1111", "0x2222"]);
+  });
+
+  it("rejects wrong passphrase on v3 vault backups", async () => {
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([storedCredential()]));
+    const backup = await createEncryptedBackup(PASSPHRASE);
+
+    await expect(decryptBackup(backup, "wrong passphrase value")).rejects.toThrow(
+      "Wrong passphrase or corrupted backup",
+    );
+  });
+
+  it("rejects tampered ciphertext and tampered IV via AES-256-GCM authentication tag", async () => {
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([storedCredential()]));
+    const backup = await createEncryptedBackup(PASSPHRASE);
+
+    const ctBytes = decodeB64(backup.ciphertext);
+    ctBytes[0] ^= 0xff;
+    const tamperedCt = { ...backup, ciphertext: encodeB64Url(ctBytes) };
+    await expect(decryptBackup(tamperedCt, PASSPHRASE)).rejects.toThrow(
+      "Wrong passphrase or corrupted backup",
+    );
+
+    const ivBytes = decodeB64(backup.iv);
+    ivBytes[0] ^= 0x01;
+    const tamperedIv = { ...backup, iv: encodeB64Url(ivBytes) };
+    await expect(decryptBackup(tamperedIv, PASSPHRASE)).rejects.toThrow(
+      "Wrong passphrase or corrupted backup",
+    );
+  });
+
+  it("enforces PBKDF2 iteration floor (>= 100,000) and DoS ceiling on import", async () => {
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([storedCredential()]));
+    const backup = await createEncryptedBackup(PASSPHRASE);
+
+    await expect(
+      decryptBackup({ ...backup, iterations: MIN_BACKUP_PBKDF2_ITERATIONS - 1 }, PASSPHRASE),
+    ).rejects.toThrow(/Invalid PBKDF2 iteration count/);
+
+    await expect(
+      decryptBackup({ ...backup, iterations: MAX_BACKUP_PBKDF2_ITERATIONS + 1 }, PASSPHRASE),
+    ).rejects.toThrow(/Invalid PBKDF2 iteration count/);
+
+    await expect(decryptBackup({ ...backup, iterations: Number.NaN }, PASSPHRASE)).rejects.toThrow(
+      /Invalid PBKDF2 iteration count/,
+    );
+
+    await expect(decryptBackup({ ...backup, iterations: 150_000.5 }, PASSPHRASE)).rejects.toThrow(
+      /Invalid PBKDF2 iteration count/,
+    );
+  });
+
+  it("rejects malformed backup JSON, RAW KDF envelopes, and missing fields", () => {
+    expect(() => parseEncryptedBackupJson("not json")).toThrow();
+    expect(() => assertValidBackupEnvelope(null)).toThrow(/expected a JSON object/);
+    expect(() => assertValidBackupEnvelope([])).toThrow(/expected a JSON object/);
+    expect(() =>
+      assertValidBackupEnvelope({ version: 3, kdf: "RAW", salt: "aa", iv: "bb", ciphertext: "cc" }),
+    ).toThrow(/Unsupported backup KDF/);
+    expect(() =>
+      assertValidBackupEnvelope({ version: 3, kdf: "PBKDF2-SHA256", iv: "bb", ciphertext: "cc" }),
+    ).toThrow(/missing salt/);
+    expect(() =>
+      assertValidBackupEnvelope({ version: 3, kdf: "PBKDF2-SHA256", salt: "aa", ciphertext: "cc" }),
+    ).toThrow(/missing IV/);
+    expect(() =>
+      assertValidBackupEnvelope({ version: 3, kdf: "PBKDF2-SHA256", salt: "aa", iv: "bb" }),
+    ).toThrow(/missing ciphertext/);
+  });
+
+  it("restores credentials end-to-end from serialized JSON via restoreEncryptedBackup", async () => {
+    const cred = storedCredential(deploymentRef(TESTNET_PASSPHRASE), { commitment: "0xabc123" });
+    localStorage.setItem(CREDENTIALS_STORAGE_KEY, JSON.stringify([cred]));
+    const exportedJson = JSON.stringify(await createEncryptedBackup(PASSPHRASE));
+
+    // Simulate clearing browser storage or moving to a new device.
+    localStorage.clear();
+
+    const result = await restoreEncryptedBackup(exportedJson, PASSPHRASE);
+    expect(result.restoredCount).toBe(1);
+    expect(result.credentials).toHaveLength(1);
+    expect(result.credentials[0].commitment).toBe("0xabc123");
   });
 });
 

@@ -274,7 +274,7 @@ const FIELD_BYTES: u32 = 32;
 
 /// On-chain record storing the result of a successful proof verification.
 #[contracttype]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ProofRecord {
     pub verified_at: u64,
     pub expiry: u64,
@@ -582,6 +582,14 @@ impl ProofRegistry {
     /// roles with the deployer's address and recording the verifier and issuer
     /// registry contract addresses.
     pub fn __constructor(env: Env, admin: Address, verifier: Address, issuer_registry: Address) {
+        // Reject a second initialization (#1363). The contract is deployed via
+        // `__constructor`, so re-running it (e.g. re-deploying at the same
+        // address) must not be able to overwrite the deployed admin, verifier
+        // and issuer registry. `Admin` is written first, so its presence is the
+        // "already initialized" marker.
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic_with_error!(&env, Error::NotInitialized);
+        }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Verifier, &verifier);
         env.storage()
@@ -918,11 +926,7 @@ impl ProofRegistry {
     }
 
     /// Returns true if `nonce` has already been consumed within `session_context` (#1087).
-    pub fn is_presentation_nonce_used(
-        env: Env,
-        session_context: BytesN<32>,
-        nonce: Bytes,
-    ) -> bool {
+    pub fn is_presentation_nonce_used(env: Env, session_context: BytesN<32>, nonce: Bytes) -> bool {
         let nonce_hash: BytesN<32> = env.crypto().sha256(&nonce).into();
         let key = DataKey::PresentationNonce(session_context, nonce_hash);
         env.storage().persistent().has(&key)
@@ -932,11 +936,7 @@ impl ProofRegistry {
     /// in persistent state under `session_context` to prevent replay across
     /// verification sessions (#1087).
     #[allow(deprecated)]
-    pub fn consume_presentation_nonce(
-        env: Env,
-        session_context: BytesN<32>,
-        nonce: Bytes,
-    ) {
+    pub fn consume_presentation_nonce(env: Env, session_context: BytesN<32>, nonce: Bytes) {
         Self::ensure_not_paused(&env);
         if !has_minimum_nonce_entropy(&nonce) {
             panic_with_error!(&env, Error::WeakNonceEntropy);

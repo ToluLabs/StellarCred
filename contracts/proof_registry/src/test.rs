@@ -186,6 +186,26 @@ fn submit_then_verified() {
     assert_eq!(expiry, 9999);
 }
 
+// #1363: re-running the constructor at an already-initialized address must be
+// rejected. `register_at` re-invokes `__constructor` at the same contract id
+// (testutils-only behavior), so the guard added to `__constructor` makes this
+// second initialization panic instead of silently overwriting the deployed
+// admin, verifier and issuer registry.
+#[test]
+#[should_panic]
+fn double_initialize_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    let attacker = Address::generate(&env);
+    env.register_at(
+        &h.registry_id,
+        ProofRegistry,
+        (attacker.clone(), attacker.clone(), attacker),
+    );
+}
+
 #[test]
 fn submit_sets_ttl_through_expiry() {
     let env = Env::default();
@@ -2841,9 +2861,12 @@ fn test_nullifier_recording_and_duplicate_rejection_in_same_context() {
 
     // Reusing the same nullifier in the same app context is rejected on-chain
     let err = h.registry.try_record_nullifier(&app_context, &nullifier);
-    assert!(
-        err.is_err(),
-        "Duplicate nullifier in the same context must be rejected"
+    assert_eq!(
+        err,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::NullifierAlreadyUsed as u32
+        ))),
+        "Duplicate nullifier must return NullifierAlreadyUsed, got: {err:?}"
     );
 }
 
@@ -3224,14 +3247,18 @@ fn test_verify_nonce_entropy_accepts_strong_and_rejects_weak_nonces() {
     for (idx, slot) in repeating.iter_mut().enumerate() {
         *slot = if idx % 2 == 0 { 0xAB } else { 0xCD };
     }
-    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &repeating)));
+    assert!(!h
+        .registry
+        .verify_nonce_entropy(&Bytes::from_slice(&env, &repeating)));
 
     // Sequential monotonic ramp is rejected.
     let mut sequential = [0u8; 32];
     for (idx, slot) in sequential.iter_mut().enumerate() {
         *slot = idx as u8;
     }
-    assert!(!h.registry.verify_nonce_entropy(&Bytes::from_slice(&env, &sequential)));
+    assert!(!h
+        .registry
+        .verify_nonce_entropy(&Bytes::from_slice(&env, &sequential)));
 }
 
 #[test]
@@ -3260,7 +3287,9 @@ fn test_consume_presentation_nonce_rejects_weak_and_replayed_nonces() {
     assert!(h.registry.is_presentation_nonce_used(&session_a, &strong));
 
     // Replaying the same nonce in the same session context is rejected.
-    let replay_err = h.registry.try_consume_presentation_nonce(&session_a, &strong);
+    let replay_err = h
+        .registry
+        .try_consume_presentation_nonce(&session_a, &strong);
     assert_eq!(
         replay_err,
         Err(Ok(soroban_sdk::Error::from_contract_error(
@@ -3290,5 +3319,29 @@ fn test_consume_presentation_nonce_respects_pause() {
         Err(Ok(soroban_sdk::Error::from_contract_error(
             Error::SubmissionsPaused as u32
         )))
+    );
+}
+
+// ── Issue #1350: querying an unregistered proof ID returns cleanly ────────────
+
+/// `get_record` on a (holder, credential_type) pair that was never submitted
+/// must return `None` without panicking. This guards against any future
+/// regression that would trap or panic on a missing persistent-storage entry.
+#[test]
+fn get_record_for_unregistered_proof_id_returns_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    // A freshly-generated address has never submitted any proof.
+    let unknown_holder = Address::generate(&env);
+
+    let result = h
+        .registry
+        .get_record(&unknown_holder, &symbol_short!("kyc"));
+
+    assert!(
+        result.is_none(),
+        "expected None for an unregistered proof ID, got {result:?}"
     );
 }
