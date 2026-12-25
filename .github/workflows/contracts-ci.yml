@@ -40,6 +40,8 @@ jobs:
   contracts:
     name: Soroban contract build & test (${{ matrix.rust }})
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
     strategy:
       fail-fast: false
       matrix:

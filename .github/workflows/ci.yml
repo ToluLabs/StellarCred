@@ -352,6 +352,8 @@ jobs:
   contracts:
     name: Contract tests & build (${{ matrix.rust }})
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
     strategy:
       fail-fast: false
       matrix:
