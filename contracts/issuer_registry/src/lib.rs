@@ -131,8 +131,7 @@ const DAY_IN_LEDGERS: u32 = 17280;
 const BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const ENTRY_TTL: u32 = 120 * DAY_IN_LEDGERS;
 
-fn bytesn_eq<const N: usize>(env: &Env, a: &BytesN<N>, b: &BytesN<N>) -> bool {
-    let _ = env;
+fn bytesn_eq<const N: usize>(a: &BytesN<N>, b: &BytesN<N>) -> bool {
     a.to_array().ct_eq(&b.to_array()).into()
 }
 
@@ -362,7 +361,7 @@ impl IssuerRegistry {
         // pubkey must go through `rotate_issuer_key`: silently swapping it here
         // is exactly what used to invalidate every outstanding credential.
         if let Some(existing) = env.storage().persistent().get::<_, Issuer>(&key) {
-            if !bytesn_eq(&env, &existing.pubkey, &pubkey) {
+            if !bytesn_eq(&existing.pubkey, &pubkey) {
                 panic_with_error!(&env, Error::KeyChangeRequiresRotation);
             }
         }
@@ -594,7 +593,7 @@ impl IssuerRegistry {
             .get(&issuer_key)
             .unwrap_or_else(|| panic_with_error!(&env, Error::IssuerNotFound));
 
-        if bytesn_eq(&env, &new_pubkey, &issuer.pubkey) {
+        if bytesn_eq(&new_pubkey, &issuer.pubkey) {
             panic_with_error!(&env, Error::KeyAlreadyCurrent);
         }
         let now = env.ledger().timestamp();
@@ -609,7 +608,7 @@ impl IssuerRegistry {
         // credentials signed during the window it was retired in.
         let mut keys = Self::pruned_retired_keys(env, &issuer_id, now);
         for i in 0..keys.len() {
-            if bytesn_eq(&env, &keys.get(i).unwrap().pubkey, &new_pubkey) {
+            if bytesn_eq(&keys.get(i).unwrap().pubkey, &new_pubkey) {
                 panic_with_error!(&env, Error::KeyAlreadyRetired);
             }
         }
@@ -671,7 +670,7 @@ impl IssuerRegistry {
             .unwrap_or_else(|| panic_with_error!(&env, Error::IssuerNotFound));
         let now = env.ledger().timestamp();
 
-        if bytesn_eq(&env, &pubkey, &issuer.pubkey) {
+        if bytesn_eq(&pubkey, &issuer.pubkey) {
             let revoked_flag = DataKey::CurrentKeyRevoked(issuer_id.clone());
             if env.storage().persistent().has(&revoked_flag) {
                 panic_with_error!(&env, Error::KeyAlreadyRevoked);
@@ -697,7 +696,7 @@ impl IssuerRegistry {
         let mut keys = Self::retired_keys(&env, &issuer_id);
         let mut found: Option<u32> = None;
         for i in 0..keys.len() {
-            if bytesn_eq(&env, &keys.get(i).unwrap().pubkey, &pubkey) {
+            if bytesn_eq(&keys.get(i).unwrap().pubkey, &pubkey) {
                 found = Some(i);
                 break;
             }
@@ -748,12 +747,12 @@ impl IssuerRegistry {
         if issuer.revoked {
             return false;
         }
-        if bytesn_eq(&env, &pubkey, &issuer.pubkey) {
+        if bytesn_eq(&pubkey, &issuer.pubkey) {
             return !Self::current_key_revoked(&env, &issuer_id);
         }
         let now = env.ledger().timestamp();
         for record in Self::retired_keys(&env, &issuer_id).iter() {
-            if bytesn_eq(&env, &record.pubkey, &pubkey) {
+            if bytesn_eq(&record.pubkey, &pubkey) {
                 return !record.revoked && now <= record.valid_until;
             }
         }
