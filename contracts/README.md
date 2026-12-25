@@ -58,5 +58,5 @@ The root `Makefile` wraps the same commands:
 | --- | --- |
 | `make fmt` | `cargo fmt --all --check` |
 | `make lint-contracts` | `cargo clippy --workspace --all-targets -- -D warnings` |
-| `make test-contracts` | `cargo test --locked` |
+| `make test-contracts` | `cargo test --workspace --locked` |
 | `make build-contracts` | `cargo build --release --target wasm32v1-none --locked` |
