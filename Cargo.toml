@@ -17,7 +17,8 @@ default-members = [
 [workspace.dependencies]
 # Pinned to 26.0.1 to match rs-soroban-ultrahonk, whose verifier uses the
 # host-native BN254 crypto added in soroban-sdk 26.
-soroban-sdk = "26.0.1"
+soroban-sdk = "=26.0.1"
+subtle = { version = "2.6.1", default-features = false }
 # Real UltraHonk verifier (host-native BN254). Not published — sourced from git,
 # pinned to the commit studied during de-risking.
 ultrahonk_soroban_verifier = { git = "https://github.com/yugocabrio/rs-soroban-ultrahonk", rev = "661db07200f890b1bd9a7349ed787c70a706dd12", default-features = false }

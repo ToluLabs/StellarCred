@@ -49,4 +49,12 @@ describe('Issue #786: Artifact Encryption & Secure Download URLs', () => {
     expect(verification.isValid).toBe(false);
     expect(verification.error).toBe('Token has expired');
   });
+
+  it('rejects tampered download token signatures', () => {
+    const { token } = generateSecureDownloadUrl('art_tampered', 'tenant_xyz', 60);
+    const [payload, signature] = token.split('.');
+    const tampered = `${payload}.${'A'.repeat(signature.length)}`;
+
+    expect(verifySecureDownloadToken(tampered).isValid).toBe(false);
+  });
 });

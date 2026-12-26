@@ -38,8 +38,14 @@ env:
 
 jobs:
   contracts:
-    name: Soroban contract build & test
+    name: Soroban contract build & test (${{ matrix.rust }})
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ["1.91.1", "1.93.1"]
     steps:
       - uses: actions/checkout@v7
 
@@ -55,7 +61,7 @@ jobs:
           # lets the action pre-fetch the toolchain before the cache is
           # restored. Bump both pins together when the WASM hashes in
           # DEPLOYMENTS.md are re-recorded.
-          toolchain: "1.93.1"
+          toolchain: ${{ matrix.rust }}
           targets: wasm32v1-none
 
       - name: Cache cargo registry + build products
@@ -69,7 +75,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-contracts-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-${{ runner.os }}-contracts-v1-${{ matrix.rust }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-${{ runner.os }}-contracts-v1-
             cargo-${{ runner.os }}-contracts-

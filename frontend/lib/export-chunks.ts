@@ -15,6 +15,7 @@
  */
 
 import { auditLogAppend, auditLogPersist } from "./audit-log";
+import { randomUUID } from "node:crypto";
 import {
   buildExportRows,
   createExportJob,
@@ -40,7 +41,7 @@ export interface ServeChunkResult {
 function auditAppendChunk(recordId: string, action: string): void {
   auditLogAppend({
     timestamp: Date.now(),
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     issuer: "admin", // PII-free constant; per-admin id awaits session support
     commitment: recordId, // PII-free record id
     adminAction: action, // "export:chunk" | "export:chunk:done"
