@@ -1716,3 +1716,24 @@ fn verify_proof_rejects_non_canonical_public_input_scalars() {
         Ok(Ok(true))
     );
 }
+// #1361: re-running the constructor at an already-initialized address must be
+// rejected. `register_at` re-invokes `__constructor` at the same contract id
+// (testutils-only behavior), so the guard in `__constructor` makes the second
+// initialization panic instead of overwriting the deployed admin.
+#[test]
+#[should_panic]
+fn prevents_reinitialization() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin1 = Address::generate(&env);
+    let admin2 = Address::generate(&env);
+
+    // Initialize the credential verifier successfully with admin1.
+    let id = env.register(CredentialVerifier, (admin1.clone(),));
+    let c = CredentialVerifierClient::new(&env, &id);
+    assert_eq!(c.admin(), admin1);
+
+    // Re-initialize the same contract address with a different admin. The
+    // constructor must panic because DataKey::Admin is already set.
+    env.register_at(&id, CredentialVerifier, (admin2,));
+}
