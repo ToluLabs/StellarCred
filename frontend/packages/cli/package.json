@@ -18,7 +18,7 @@
   ],
   "type": "module",
   "engines": {
-    "node": ">=18.17"
+    "node": ">=20.19.0"
   },
   "bin": {
     "stellarcred": "./dist/cli.mjs"
