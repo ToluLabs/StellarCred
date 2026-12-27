@@ -460,6 +460,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         ceil(65409, 17169, 3, 1, 1, 1, 81),
     ),
     (
+        "proof_registry::get_revocations_page",
+        ceil(94343, 24499, 4, 1, 1, 276, 36),
+    ),
+    (
         "proof_registry::grant_role",
         ceil(210804, 62834, 4, 3, 866, 1, 86),
     ),
@@ -478,6 +482,10 @@ const CEILINGS: &[(&str, Ceiling)] = &[
     (
         "proof_registry::is_presentation_nonce_used",
         ceil(93153, 31724, 3, 1, 1, 1, 116),
+    ),
+    (
+        "proof_registry::is_revoked",
+        ceil(64558, 21418, 3, 1, 1, 1, 81),
     ),
     (
         "proof_registry::is_verified",
@@ -524,8 +532,12 @@ const CEILINGS: &[(&str, Ceiling)] = &[
         ceil(659954, 166311, 6, 4, 826, 451, 81),
     ),
     (
+        "proof_registry::revocation_count",
+        ceil(56304, 20578, 3, 1, 1, 1, 6),
+    ),
+    (
         "proof_registry::revoke",
-        ceil(299223, 80713, 8, 3, 546, 351, 141),
+        ceil(631297, 180252, 11, 6, 1256, 351, 141),
     ),
     (
         "proof_registry::revoke_all",
@@ -1439,6 +1451,43 @@ fn proof_registry_worst_case() {
         "proof_registry::revoke_all",
         (all_holder.clone(),),
         r.revoke_all(&all_holder)
+    );
+
+    // Fill the revocation registry to the maximum page size: the calls above
+    // revoke 8 credentials (1 + 1 + 6), so two more holders carrying the six
+    // credential types bring the total to 20 for a full-page read.
+    for _ in 0..2 {
+        let extra_holder = Address::generate(&env);
+        for circuit in [&KYC, &AGE, &INCOME, &FUNDS, &JURISDICTION, &EMPLOYMENT] {
+            r.submit_proof(
+                &extra_holder,
+                &issuers[circuit.name],
+                &circuit.ct(&env),
+                &circuit.proof_bytes(&env),
+                &circuit.public_inputs_bytes(&env),
+                &None,
+                &expiry,
+            );
+        }
+        r.revoke_all(&extra_holder);
+    }
+    measure!(
+        &env,
+        "proof_registry::is_revoked",
+        (holder.clone(), ct.clone()),
+        r.is_revoked(&holder, &ct)
+    );
+    measure!(
+        &env,
+        "proof_registry::revocation_count",
+        (),
+        r.revocation_count()
+    );
+    measure!(
+        &env,
+        "proof_registry::get_revocations_page",
+        (0u32, 20u32),
+        r.get_revocations_page(&0, &20)
     );
 
     // Admin: migrations, pause, roles, admin handover, getters.
