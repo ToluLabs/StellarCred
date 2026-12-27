@@ -40,9 +40,20 @@ module.exports = { generateChecksum, verifyChecksum };
 
 if (require.main === module) {
   const target = process.argv[2];
-  if (target) {
-    generateChecksum(target);
+  if (target === "--help" || target === "-h" || !target) {
+    console.log([
+      "Usage: node scripts/export-checksum.js <path-to-artifact>",
+      "",
+      "Generate a SHA-256 checksum sidecar for an artifact.",
+      "  --help, -h  Show this help message",
+    ].join("\n"));
+    process.exitCode = 0;
   } else {
-    console.log('Usage: node scripts/export-checksum.js <path-to-artifact>');
+    try {
+      generateChecksum(target);
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
   }
 }

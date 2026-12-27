@@ -50,12 +50,12 @@ describe("ToastProvider", () => {
     const info = screen.getByRole("button", { name: "info" });
 
     act(() => info.click());
-    act(() => vi.advanceTimersByTime(4000));
+    void act(() => vi.advanceTimersByTime(4000));
     act(() => info.click());
-    act(() => vi.advanceTimersByTime(1500));
+    void act(() => vi.advanceTimersByTime(1500));
     expect(screen.getByText("Repeated message")).toBeInTheDocument();
 
-    act(() => vi.advanceTimersByTime(3500));
+    void act(() => vi.advanceTimersByTime(3500));
     expect(screen.queryByText("Repeated message")).not.toBeInTheDocument();
   });
 

@@ -55,6 +55,27 @@ fn test_zero_value_non_zero_commitment() {
     assert(c != 0);
 }
 
+// Deterministic zero-input test vector: commitment for (value = 0, salt = 12345).
+// The expected value is the committed generator output for the range_proof
+// `all_zero` edge vector (circuits/testvectors/edge/range_proof.json), which
+// binds the same 2-arity Poseidon2([0, 12345]) preimage this circuit computes.
+// `salt` must be non-zero, so the only zero input here is `value`.
+#[test]
+fn test_zero_value_deterministic_vector() {
+    let expected: Field =
+        9223928655406035802013966885589620822238170174897487211164943105350131763757;
+    assert(main(0, 12345) == expected);
+}
+
+// The zero-input commitment must be reproducible: identical inputs always
+// produce the identical commitment.
+#[test]
+fn test_zero_inputs_deterministic() {
+    let c1 = main(0, 12345);
+    let c2 = main(0, 12345);
+    assert(c1 == c2);
+}
+
 // A zero salt must be rejected outright - this is the fix for the
 // salt-entropy issue: a zero (or otherwise degenerate) salt makes the
 // commitment a brute-forceable hash of a low-entropy value.

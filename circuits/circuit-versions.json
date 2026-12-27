@@ -47,6 +47,7 @@
     "employment_proof": { "version": "1.0.0", "vkVersion": 1 },
     "aggregate_proof": { "version": "1.0.0", "vkVersion": 1 },
     "set_membership": { "version": "1.0.0", "vkVersion": 1 },
-    "composite_eligibility_proof": { "version": "1.0.0", "vkVersion": 1 }
+    "composite_eligibility_proof": { "version": "1.0.0", "vkVersion": 1 },
+    "non_revocation": { "version": "1.0.0", "vkVersion": 1 }
   }
 }

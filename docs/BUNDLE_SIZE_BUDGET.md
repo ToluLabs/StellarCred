@@ -77,3 +77,19 @@ The GitHub Actions workflow [`.github/workflows/ci.yml`](../.github/workflows/ci
 1. **Build**: The `frontend` job builds the app with `pnpm build` and uploads the `.next` output as an artifact.
 2. **Budget Enforcement** (`Check bundle size budget`): Runs `pnpm size` immediately after the build. The step uses `continue-on-error: true` while the baseline is being established. It briefly switches the job to Node 22, because size-limit 13 imports `glob` from `node:fs/promises` (Node ≥ 22) and would otherwise crash on the job's Node 20 without measuring anything.
 3. **PR Reporting** (`Report bundle size on PR`): On pull requests, posts a detailed bundle size breakdown table as a PR comment using `andresz1/size-limit-action`.
+
+### Automated Pull Request Bundle Size Diff (#1100)
+
+The dedicated workflow [`.github/workflows/bundle-size-diff.yml`](../.github/workflows/bundle-size-diff.yml) runs on every pull request modifying `frontend/`:
+
+1. Builds the PR head with `ANALYZE=true pnpm build` (`@next/bundle-analyzer`) and uploads the interactive HTML treemap reports (`client.html`, `nodejs.html`, `edge.html`) as a workflow artifact (`bundle-analyzer-report-<sha>`).
+2. Builds the PR base commit in an isolated checkout and measures both builds with [`frontend/scripts/bundle-size-diff.mjs`](../frontend/scripts/bundle-size-diff.mjs).
+3. Posts (or updates in-place) a single PR comment containing a visual page-by-page and asset-group gzip diff table plus the top changed chunks.
+
+Run the measurement and diff script locally:
+```bash
+cd frontend
+ANALYZE=true pnpm build
+node scripts/bundle-size-diff.mjs measure --next-dir .next --out /tmp/head.json
+node scripts/bundle-size-diff.mjs compare --base /tmp/base.json --head /tmp/head.json
+```

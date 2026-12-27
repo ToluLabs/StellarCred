@@ -22,6 +22,11 @@ permissions:
   contents: read
   pull-requests: write
 
+
+concurrency:
+  group: preview-deployment-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   deploy-preview:
     if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
@@ -186,3 +191,4 @@ jobs:
           PREVIEW_URL: ${{ steps.find-url.outputs.preview_url }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+

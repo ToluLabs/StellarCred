@@ -34,6 +34,7 @@ const path = require("path");
 
 const { poseidon2Hash, buildTree, merklePathForIndex, DEPTH } = require("./merkle_tree.js");
 const { sign } = require("./sign.js");
+const { requireNargo } = require("./require-nargo.js");
 
 const CIRCUITS_ROOT = path.join(__dirname, "..");
 const OUT_DIR = path.join(CIRCUITS_ROOT, "testvectors", "edge");
@@ -279,6 +280,35 @@ function ageProof() {
       "current_date < dob + threshold*365",
       0n,
       eighteen - 1n,
+      18n,
+    ),
+    // Exact 18th birthday for a non-zero date of birth (#1367): the epoch
+    // pair above cannot tell `dob + t*365` apart from `t*365`. 3650 is the
+    // Prover.toml / testvectors/age_proof.json date of birth.
+    ok(
+      "exact_18th_birthday",
+      "boundary",
+      "current_date exactly dob + 18*365 for dob 3650",
+      3650n,
+      3650n + eighteen,
+      18n,
+    ),
+    no(
+      "day_before_18th_birthday",
+      "boundary",
+      "Same holder (dob 3650) one day before dob + 18*365",
+      "current_date < dob + threshold*365",
+      3650n,
+      3650n + eighteen - 1n,
+      18n,
+    ),
+    no(
+      "one_day_younger_than_18",
+      "boundary",
+      "Holder born one day later (dob 3651), checked on 3650 + 18*365",
+      "current_date < dob + threshold*365",
+      3651n,
+      3650n + eighteen,
       18n,
     ),
     ok(
@@ -999,6 +1029,7 @@ function cmdCheck(circuits) {
 }
 
 function cmdExecute(circuits) {
+  requireNargo();
   let mismatches = 0;
   let total = 0;
   for (const circuit of circuits) {

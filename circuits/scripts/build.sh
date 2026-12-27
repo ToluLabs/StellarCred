@@ -25,7 +25,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FRONTEND_CIRCUITS="$(cd "$ROOT/.." && pwd)/frontend/public/circuits"
 export PATH="$HOME/.nargo/bin:$HOME/.bb/bin:$PATH"
 
-command -v nargo >/dev/null || { echo "nargo not found — run: noirup -v $NOIR_VERSION"; exit 1; }
+# shellcheck source=require-nargo.sh
+source "$ROOT/scripts/require-nargo.sh"
+require_nargo "$NOIR_VERSION"
 command -v bb >/dev/null    || { echo "bb not found — run: bbup -v $BB_VERSION"; exit 1; }
 
 # Map circuit directory -> frontend credential-type filename. Resolved from the

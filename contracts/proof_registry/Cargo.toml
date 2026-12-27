@@ -8,6 +8,9 @@ publish = false
 crate-type = ["lib", "cdylib"]
 doctest = false
 
+[features]
+testutils = ["soroban-sdk/testutils"]
+
 [dependencies]
 soroban-sdk = { workspace = true }
 
@@ -21,6 +24,13 @@ soroban-sdk = { workspace = true, features = ["testutils"] }
 # Kept out of [dependencies] to avoid linking their exported wasm symbols.
 credential_verifier = { path = "../credential_verifier" }
 issuer_registry = { path = "../issuer_registry" }
+# Enable the contract's native-test feature so the copy of the crate that the
+# tests actually invoke compiles the `cfg(any(test, feature = "testutils"))`
+# branches (e.g. the resource metering read in `estimate_proof_resources`).
+# The crate is linked twice: once as `proof_registry` under test (`cfg(test)`
+# on) and once as a dependency of this harness (`cfg(test)` off), and only the
+# latter is reachable through `Contracts::deploy`.
+proof_registry = { path = "../proof_registry", features = ["testutils"] }
 proptest = "1.4"
 # Property-based testing: generates arbitrary u64 values, boundary cases,
 # and random mid-range values to verify check_claim threshold logic exhaustively.

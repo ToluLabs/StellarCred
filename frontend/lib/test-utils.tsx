@@ -6,7 +6,7 @@
 import React from "react";
 import { render, type RenderResult } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import messages from "../public/locales/en.json";
+import messages from "../messages/en.json";
 
 export function renderWithIntl(ui: React.ReactElement): RenderResult {
   return render(

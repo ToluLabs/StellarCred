@@ -55,7 +55,7 @@ export function WalletOnboarding() {
       setWalletNetwork(null);
       return;
     }
-    walletNetworkName().then(setWalletNetwork);
+    void walletNetworkName().then(setWalletNetwork);
   }, [address, networkMismatch]);
 
   // ── Connected and on the right network — nothing to show ──

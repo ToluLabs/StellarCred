@@ -157,3 +157,27 @@ fn test_correct_secret_wrong_salt() {
     let check = Poseidon2::hash([secret, wrong_salt], 2);
     assert(check == commitment);
 }
+
+// Expiry boundary for a KYC credential: valid up to and including
+// `expiry_timestamp`, rejected after it. `main` takes no timestamp inputs
+// yet, so credential expiry is enforced on-chain today. This pins the
+// boundary the circuit check must use when those inputs are added.
+fn assert_not_expired(current_timestamp: u64, expiry_timestamp: u64) {
+    assert(current_timestamp <= expiry_timestamp);
+}
+
+// An expired credential must fail: current time is past the expiry.
+#[test(should_fail)]
+fn test_expired_credential_rejected() {
+    let expiry_timestamp: u64 = 1_700_000_000;
+    let current_timestamp: u64 = expiry_timestamp + 1;
+    assert_not_expired(current_timestamp, expiry_timestamp);
+}
+
+// Still valid one second before expiry, and at the expiry second itself.
+#[test]
+fn test_credential_valid_before_and_at_expiry() {
+    let expiry_timestamp: u64 = 1_700_000_000;
+    assert_not_expired(expiry_timestamp - 1, expiry_timestamp);
+    assert_not_expired(expiry_timestamp, expiry_timestamp);
+}

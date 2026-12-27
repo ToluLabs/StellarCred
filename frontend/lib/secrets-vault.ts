@@ -233,6 +233,15 @@ export class EnvSecretsProvider implements SecretsProvider {
 
   async setSecret(pathOrKey: string, value: string): Promise<void> {
     process.env[pathOrKey] = value;
+    // Keep the normalized lookup consistent with getSecret so a secret
+    // written by path is readable by the same path.
+    const normalizedKey = pathOrKey
+      .replace(/[^a-zA-Z0-9_]/g, "_")
+      .replace(/_+/g, "_")
+      .toUpperCase();
+    if (normalizedKey !== pathOrKey) {
+      process.env[normalizedKey] = value;
+    }
   }
 
   async healthCheck(): Promise<boolean> {

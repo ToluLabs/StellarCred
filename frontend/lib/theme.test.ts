@@ -7,6 +7,7 @@
  * and THEME_BOOT_SCRIPT.
  */
 
+/* eslint-disable @typescript-eslint/no-floating-promises -- node:test registers tests via describe/it, which return promises. */
 import assert from "node:assert/strict";
 import { describe, it, beforeEach, afterEach } from "node:test";
 

@@ -59,7 +59,7 @@ export function CredentialExportPanel() {
   const [exported, setExported] = useState(false);
 
   const refresh = useCallback(() => {
-    loadCredentials().then(setCreds);
+    void loadCredentials().then(setCreds);
     setHistory(getSubmissions());
   }, []);
 

@@ -14,7 +14,7 @@ StellarCred delegates all sensitive cryptographic key management—including ten
 │ (Tenant Resolution +     │   HTTPS     │       (KV v2 Engine)      │
 │  Issuance Handler)       │────────────▶│                           │
 │                          │  X-Vault-   │ secret/data/stellarcred/  │
-│  frontend/lib/           │   Token     │   ├── default/issuer-key  │
+│  frontend/lib/           │   Token     │   ├── issuer/private-key  │
 │  secrets-vault.ts        │             │   └── tenants/<tenant-id>/│
 └──────────────────────────┘             └───────────────────────────┘
 ```
@@ -46,14 +46,20 @@ Secret paths follow standard hierarchical conventions:
 
 ```text
 secret/data/stellarcred/
-  ├── default/
-  │     └── issuer-key                 # Default deployment-wide issuer key
+  ├── issuer/
+  │     └── private-key                 # Default deployment-wide issuer key
   └── tenants/
         ├── org_acme/
         │     └── signing-key          # Tenant Acme's private signing key
         └── org_bank/
               └── signing-key          # Tenant Bank's private signing key
 ```
+
+The service resolves the default key through the secret reference
+`stellarcred/issuer/private-key`; each tenant configuration stores only its
+Vault reference in `signingKeySecretRef` (for example
+`stellarcred/tenants/org_acme/signing-key`). No secret material is stored in
+the repository, the database, or environment files.
 
 #### Secret Payload Schema
 
@@ -68,19 +74,22 @@ Secrets are stored as JSON key-value pairs:
 }
 ```
 
-The provider automatically resolves `.privateKey`, `.signingKey`, or `.value` fields.
+The provider resolves the signing material from the payload in this order: a
+field named explicitly via `path#field` targeting (e.g.
+`stellarcred/tenants/org_acme/signing-key#privateKey`), then `privateKey`,
+`signingKey`, `value`, `secret`, `key`, then the payload's single field.
 
 ---
 
 ## 3. Access Control & Least-Privilege Policies
 
-### 3.1 StellarCred App Server Policy (`stellarcred-service.hcl`)
+### 3.1 StellarCred App Server Policy (`policies/stellarcred-service.hcl`)
 
-The main service needs read access to tenant signing keys and the default issuer key:
+The main service needs read access to tenant signing keys and the default issuer key. The policy ships in this directory as [`policies/stellarcred-service.hcl`](policies/stellarcred-service.hcl):
 
 ```hcl
 # Read default issuer key
-path "secret/data/stellarcred/default/*" {
+path "secret/data/stellarcred/issuer/*" {
   capabilities = ["read"]
 }
 
@@ -101,9 +110,9 @@ Apply the policy:
 vault policy write stellarcred-service deployment/vault/policies/stellarcred-service.hcl
 ```
 
-### 3.2 Tenant Isolation Policy Template
+### 3.2 Tenant Isolation Policy Template (`policies/tenant-admin-template.hcl`)
 
-For multi-tenant setups where tenants administer their own keys via Vault AppRole or OIDC tokens:
+For multi-tenant setups where tenants administer their own keys via Vault AppRole or OIDC tokens, the template is maintained in [`policies/tenant-admin-template.hcl`](policies/tenant-admin-template.hcl):
 
 ```hcl
 # Restrict tenant administrators strictly to their own path prefix
@@ -160,6 +169,19 @@ Set the following environment variables in `.env.local` or container environment
 | `VAULT_TOKEN` | Yes | Authentication token for the service | `""` |
 | `VAULT_MOUNT_PATH` | No | KV secrets mount path | `secret` |
 | `VAULT_NAMESPACE` | No | Vault Enterprise namespace (optional) | `""` |
+
+When `VAULT_ADDR` and `VAULT_TOKEN` are both set, the server instantiates the
+Vault provider; otherwise it falls back to `EnvSecretsProvider`, which maps
+secret references to environment variables. A reference such as
+`stellarcred/tenants/org_acme/signing-key` resolves to
+`STELLARCRED_TENANTS_ORG_ACME_SIGNING_KEY`, signing-key/private-key references
+fall back to `ISSUER_PRIVATE_KEY`, and the default issuer reference resolves
+from `ISSUER_PRIVATE_KEY`. No plaintext key material ships in the repository;
+environment values are supplied at runtime by the deployment platform or Vault
+agent injection.
+
+Secrets are cached in memory for a configurable TTL (default 60 seconds), so
+key rotation propagates without a restart.
 
 ---
 

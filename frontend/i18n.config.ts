@@ -10,8 +10,8 @@ export type Locale = (typeof locales)[number];
 export const defaultLocale: Locale = 'en';
 
 export const messages = {
-  en: () => import('./public/locales/en.json').then((module) => module.default),
-  es: () => import('./public/locales/es.json').then((module) => module.default),
+  en: () => import('./messages/en.json').then((module) => module.default),
+  es: () => import('./messages/es.json').then((module) => module.default),
 } as const;
 
 export const localeNames: Record<Locale, string> = {

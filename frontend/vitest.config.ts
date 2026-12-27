@@ -44,6 +44,7 @@ export default defineConfig({
       "packages/sdk/src/**/*.test.{js,ts}",
       "app/**/*.test.{js,ts,tsx}",
       "components/**/*.test.{js,ts,tsx}",
+      "test/**/*.test.{js,ts,tsx}",
     ],
     testTimeout: 30000,
     coverage: {

@@ -44,7 +44,40 @@ async function main(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     server.listen(config.port, () => resolve());
-    server.once("error", reject);
+    server.once("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EADDRINUSE") {
+        // Print a human-readable message before rejecting so newcomers
+        // understand what went wrong and how to fix it, rather than seeing
+        // a raw EADDRINUSE stack trace.
+        const nextPort = config.port + 1;
+        process.stderr.write(
+          [
+            "",
+            `\x1b[31m\x1b[1mError:\x1b[0m Port ${config.port} is already in use.`,
+            "",
+            `  The indexer tried to listen on port \x1b[1m${config.port}\x1b[0m,`,
+            `  but another process is already bound to that address.`,
+            "",
+            "  To identify what is using the port:",
+            `    \x1b[34mlsof -i :${config.port}\x1b[0m          # macOS / Linux`,
+            `    \x1b[34mnetstat -ano | findstr :${config.port}\x1b[0m  # Windows`,
+            "",
+            `  To start the indexer on a different port, set \x1b[1mPORT\x1b[0m:`,
+            `    \x1b[34mPORT=${nextPort} npm start\x1b[0m`,
+            `    \x1b[34mPORT=${nextPort} npm run dev\x1b[0m`,
+            "",
+            `  If you are using the dev launcher script:`,
+            `    \x1b[34mINDEXER_PORT=${nextPort} ./scripts/dev.sh\x1b[0m`,
+            "",
+            "  Note: if you change PORT, also update \x1b[1mNEXT_PUBLIC_INDEXER_URL\x1b[0m in",
+            "    frontend/.env.local  to point at the new port, e.g.:",
+            `    \x1b[34mNEXT_PUBLIC_INDEXER_URL=http://localhost:${nextPort}\x1b[0m`,
+            "",
+          ].join("\n") + "\n",
+        );
+      }
+      reject(err);
+    });
   });
   logger.info("indexer_listening", { port: config.port });
 

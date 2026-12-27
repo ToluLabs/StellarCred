@@ -9,7 +9,7 @@
 #
 # Usage:
 #   # One-time: generate and fund a testnet account
-#   stellar keys generate --global benchmarker --network testnet --fund
+#   stellar keys generate benchmarker --network testnet --fund
 #
 #   # Full run (deploys fresh contracts, then benchmarks every function)
 #   SOURCE=benchmarker bash scripts/benchmark.sh
@@ -37,6 +37,11 @@
 #   min_resource_fee      — Minimum fee in stroops (÷ 10,000,000 = XLM)
 #
 set -euo pipefail
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  sed -n '1,38p' "$0" | sed 's/^# \?//'
+  exit 0
+fi
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 SOURCE="${SOURCE:-benchmarker}"
@@ -157,7 +162,7 @@ if [ -z "$ISSUER_REGISTRY_ID" ]; then
     --issuer_registry "$ISSUER_REGISTRY_ID")"
   log "proof_registry:      $PROOF_REGISTRY_ID"
 
-  GATED_POOL_ID="$(deploy gated_pool --registry "$PROOF_REGISTRY_ID")"
+  GATED_POOL_ID="$(deploy gated_pool --admin "$ADMIN" --registry "$PROOF_REGISTRY_ID" --required_type kyc)"
   log "gated_pool:          $GATED_POOL_ID"
 
   # Register a benchmark issuer (uses a dummy 64-byte zero pubkey for cost measurement)

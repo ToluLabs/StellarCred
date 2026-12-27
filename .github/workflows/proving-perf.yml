@@ -34,6 +34,11 @@ env:
   NOIR_VERSION: "1.0.0-beta.9"
   BB_VERSION: "0.87.0"
 
+
+concurrency:
+  group: proving-perf-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   proving-perf:
     name: Proving performance regression gate
@@ -116,3 +121,4 @@ jobs:
             perf/proving-perf-report.json
             perf/proving-payloads-report.json
           retention-days: 14
+

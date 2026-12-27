@@ -37,7 +37,7 @@ npm run backfill -- --from 1000000 --to head --batch-size 100 --checkpoint /var/
 | --- | --- | --- |
 | `--from` | `genesis` | First ledger to index. `genesis` uses `START_LEDGER`, or the earliest Horizon retains when it is 0. |
 | `--to` | `head` | Last ledger to index. Always capped at `head - FINALITY_LAG`. |
-| `--batch-size` | `200` | Events per Horizon page (1 to 200). |
+| `--batch-size` | `200` | Initial events per Horizon page (1 to 200). The runner adapts this up on fast sparse pages and down on slow/dense pages. |
 | `--resume` | off | Continue from the checkpoint instead of starting a new range. |
 | `--checkpoint` | `.backfill-checkpoint.json` | Checkpoint path. Also settable with `BACKFILL_CHECKPOINT`. |
 
@@ -57,6 +57,13 @@ unfinished checkpoint exists is refused; resume it or delete the file first.
 
 Transient Horizon errors (429, 5xx, network) are retried with exponential
 backoff; other errors stop the run with the checkpoint intact.
+
+## Adaptive batch sizing
+
+The page limit starts at `--batch-size` and adjusts after every request. Fast
+pages with sparse or no events grow the limit (1.5x, capped at 200) so empty
+ledger ranges are covered quickly. Slow RPC responses (>= 2s) or dense ledgers
+(>= 1 event per ledger) shrink the limit (0.5x, minimum 1) to protect Horizon.
 
 ## Timing
 

@@ -42,7 +42,7 @@ export function Footer() {
       }
     };
 
-    fetchVersions();
+    void fetchVersions();
   }, []);
 
   const sdkVersion = "0.1.1"; // From frontend/packages/sdk/package.json

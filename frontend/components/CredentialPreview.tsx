@@ -11,6 +11,7 @@ import { IconArrowLeft, IconKey, IconAlertTriangle, IconShieldCheck } from "@tab
 import type { CredentialPreviewData } from "@/lib/credential-preview";
 import { formatAttributeDisplay } from "@/lib/credential-preview";
 import { truncateAddress } from "@/lib/format";
+import { sanitizeCredentialText } from "@/lib/security/credential-sanitizer";
 
 interface CredentialPreviewProps {
   data: CredentialPreviewData;
@@ -75,6 +76,16 @@ export function CredentialPreview({ data, onConfirm, onBack, busy }: CredentialP
     data.attributeValue ?? "",
     data.attributeLabel,
   );
+  const safeTitle = sanitizeCredentialText(data.title);
+  const safeClaimLabel = sanitizeCredentialText(data.claimLabel);
+  const safeAttributeLabel = data.attributeLabel
+    ? sanitizeCredentialText(data.attributeLabel, { maxLength: 128 })
+    : null;
+  const safeDisplayValue = displayValue ? sanitizeCredentialText(displayValue) : null;
+  const safeHolder = sanitizeCredentialText(data.holder, { maxLength: 128 });
+  const safeIssuerName = sanitizeCredentialText(data.issuerName, { maxLength: 128 });
+  const safeIssuerId = sanitizeCredentialText(data.issuerId, { maxLength: 128 });
+  const safeExpiry = sanitizeCredentialText(data.expiry, { maxLength: 64 });
 
   return (
     <div className="card reveal" style={{ maxWidth: 560, margin: "0 auto" }}>
@@ -105,22 +116,22 @@ export function CredentialPreview({ data, onConfirm, onBack, busy }: CredentialP
           marginBottom: "1.25rem",
         }}
       >
-        <PreviewRow label="Credential type" value={data.title} />
-        <PreviewRow label="Claim / threshold" value={data.claimLabel} />
-        {data.attributeLabel && displayValue && (
-          <PreviewRow label={data.attributeLabel} value={displayValue} />
+        <PreviewRow label="Credential type" value={safeTitle} />
+        <PreviewRow label="Claim / threshold" value={safeClaimLabel} />
+        {safeAttributeLabel && safeDisplayValue && (
+          <PreviewRow label={safeAttributeLabel} value={safeDisplayValue} />
         )}
-        <PreviewRow label="Holder" value={data.holder} mono />
-        <PreviewRow label="Issuer" value={data.issuerName} />
+        <PreviewRow label="Holder" value={safeHolder} mono />
+        <PreviewRow label="Issuer" value={safeIssuerName} />
         <PreviewRow
           label="Issuer address"
           value={
-            <span className="mono" title={data.issuerId}>
-              {truncateAddress(data.issuerId)}
+            <span className="mono" title={safeIssuerId}>
+              {truncateAddress(safeIssuerId)}
             </span>
           }
         />
-        <PreviewRow label="Expiry" value={data.expiry} />
+        <PreviewRow label="Expiry" value={safeExpiry} />
       </div>
 
       {/* Privacy notice */}

@@ -18,7 +18,18 @@ import {
   type IndexerClaimRow,
 } from "./indexer";
 // RpcError has been moved to ./errors.ts (issue #404)
-import { RpcError, ContractError, ContractErrorCode, parseContractError } from "./errors";
+import {
+  RpcError,
+  ContractError,
+  ContractErrorCode,
+  parseContractError,
+  TransactionSubmissionError,
+  classifyVerificationError,
+  safeVerificationMessage,
+  VerificationError,
+  type VerificationErrorCategory,
+  type VerificationErrorCode,
+} from "./errors";
 import { ClaimCache, claimCacheKey, type ClaimCacheKey } from "./claim-cache";
 import {
   abortReason,
@@ -766,9 +777,29 @@ export class TimeoutError extends Error {
  * `registryId`). Only surfaces when `{ throwOnError: true }` is passed.
  */
 export class ConfigError extends Error {
-  constructor(message = "StellarCred is not configured: missing registryId") {
+  readonly category: VerificationErrorCategory;
+  readonly code: VerificationErrorCode;
+  readonly retryable: boolean;
+  readonly httpStatus?: number;
+  readonly cause?: unknown;
+
+  constructor(
+    message = "StellarCred is not configured: missing registryId",
+    options: {
+      category?: VerificationErrorCategory;
+      code?: VerificationErrorCode;
+      retryable?: boolean;
+      httpStatus?: number;
+      cause?: unknown;
+    } = {},
+  ) {
     super(message);
     this.name = "ConfigError";
+    this.category = options.category ?? "configuration_error";
+    this.code = options.code ?? "configuration_error";
+    this.retryable = options.retryable ?? this.category === "network_error";
+    this.httpStatus = options.httpStatus;
+    this.cause = options.cause;
   }
 }
 
@@ -832,7 +863,7 @@ export function isValidClaimType(value: string): value is ClaimType {
 export function assertValidClaimType(value: string): asserts value is ClaimType {
   if (!isValidClaimType(value)) {
     throw new InvalidClaimTypeError(
-      `Invalid claim type: "${value}". Expected one of: ${CLAIM_TYPES.join(", ")}`,
+      `Invalid claim type. Expected one of: ${CLAIM_TYPES.join(", ")}`,
     );
   }
 }
@@ -844,28 +875,10 @@ export interface ClaimOptions {
   requestTimeoutMs?: number;
   throwOnError?: boolean;
   retryOptions?: RetryOptions;
-  /**
-   * Where to read from. Defaults to `"chain"`.
-   *
-   * ⚠️ `"indexer"` reads come from an operator-run off-chain cache, not from
-   * ProofRegistry. They are faster but can be stale or wrong, and **must not be
-   * the sole basis for a security decision** — gate-critical checks should use
-   * `"chain"`, or `"indexer-verified"` to keep the chain as the authority.
-   * Requires `indexerUrl` to be configured. See {@link ClaimSource}.
-   */
+  dryRun?: DryRunOptions;
+  /** Where to read from: the on-chain registry (default) or an indexer. */
   source?: ClaimSource;
-  /**
-   * Application context identifier for unique-personhood / Sybil resistance (#395).
-   * Protocols pass `appContext` to enforce one-per-person verification per app
-   * without linking identities across apps.
-   */
-  appContext?: string;
-  /** Optional pre-derived nullifier. When omitted with appContext, derived from witness if available. */
-  nullifier?: string;
-  /**
-   * Skip the opt-in claim cache for this read and go to the source. The fresh
-   * result still refreshes the cache. No effect when `claimCache` is off.
-   */
+  /** Bypass the in-memory claim cache for this read. */
   fresh?: boolean;
 }
 
@@ -881,9 +894,10 @@ export interface BatchClaimOptions {
   requestTimeoutMs?: number;
   throwOnError?: boolean;
   retryOptions?: RetryOptions;
-  /** See the warning on {@link ClaimOptions.source}. */
+  dryRun?: DryRunOptions;
+  /** Where to read from: the on-chain registry (default) or an indexer. */
   source?: ClaimSource;
-  /** See {@link ClaimOptions.fresh}. */
+  /** Bypass the in-memory claim cache for these reads. */
   fresh?: boolean;
 }
 
@@ -902,15 +916,8 @@ export type CredentialFailureReason =
   | "expired"
   | "revoked"
   | "wrong_issuer"
-  | "unmet_threshold"
-  | "unsupported"
-  | "unavailable";
-
-/**
- * All typed outcomes for credential claim inspection (#1007).
- */
-export type ClaimOutcomeState = "verified" | CredentialFailureReason;
-export type ClaimOutcomeStatus = ClaimOutcomeState;
+  | "untrusted_issuer"
+  | "unmet_threshold";
 
 export interface ProofRecordDetails {
   verifiedAt: number;
@@ -924,13 +931,40 @@ export interface ProofRecordDetails {
 
 export interface CredentialStatusResult {
   valid: boolean;
-  status: ClaimOutcomeState;
+  status:
+    | "verified"
+    | "rpc_failure"
+    | "unsupported"
+    | "unavailable"
+    | CredentialFailureReason;
   record?: ProofRecordDetails | null;
   error?: string;
+  errorCategory?: VerificationErrorCategory;
+  errorCode?: VerificationErrorCode;
   cause?: unknown;
 }
 
-export type ClaimOutcomeResult = CredentialStatusResult;
+export type DryRunClaimState = CredentialStatusResult["status"];
+
+export interface DryRunClaimFixture {
+  wallet?: string;
+  claimType: string;
+  state: DryRunClaimState;
+  verifiedAt?: number;
+  expiry?: number;
+  revoked?: boolean;
+  issuer?: string;
+  threshold?: number;
+  vkVersion?: number;
+  error?: string;
+}
+
+export interface DryRunOptions {
+  enabled: true;
+  claims: DryRunClaimFixture[];
+  nowSeconds?: number;
+}
+
 
 // ---------------------------------------------------------------------------
 // Low-level read: ProofRegistry.is_verified via simulation
@@ -966,7 +1000,7 @@ export async function validateIssuer(issuer: string): Promise<string> {
   }
   const { StrKey } = await getSdk();
   if (!StrKey.isValidEd25519PublicKey(normalized)) {
-    throw new InvalidIssuerError(`Invalid issuer address: "${normalized}"`);
+    throw new InvalidIssuerError("Invalid issuer address");
   }
   return normalized;
 }
@@ -978,6 +1012,105 @@ export function validateThreshold(minThreshold: number | undefined): void {
       `Invalid minThreshold: ${minThreshold}. Threshold must be a non-negative integer.`,
     );
   }
+}
+
+function dryRunFixtureFor(
+  wallet: string,
+  claimType: string,
+  dryRun?: DryRunOptions,
+): DryRunClaimFixture | null {
+  if (!dryRun?.enabled) return null;
+  const normalizedWallet = wallet.trim();
+  return (
+    dryRun.claims.find(
+      (fixture) =>
+        fixture.claimType === claimType &&
+        (!fixture.wallet || fixture.wallet.trim() === normalizedWallet),
+    ) ?? null
+  );
+}
+
+function dryRunStatus(
+  wallet: string,
+  claimType: string,
+  opts?: ClaimOptions,
+): CredentialStatusResult | null {
+  const fixture = dryRunFixtureFor(wallet, claimType, opts?.dryRun);
+  if (!fixture) {
+    return opts?.dryRun?.enabled
+      ? {
+          valid: false,
+          status: "not_verified",
+          record: null,
+          error: `Dry-run fixture missing for "${claimType}".`,
+        }
+      : null;
+  }
+
+  const nowSeconds = opts?.dryRun?.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const record: ProofRecordDetails = {
+    verifiedAt: fixture.verifiedAt ?? nowSeconds,
+    expiry:
+      fixture.expiry ??
+      (fixture.state === "expired" ? nowSeconds - 1 : nowSeconds + 86_400),
+    revoked: fixture.revoked ?? fixture.state === "revoked",
+    issuer: fixture.issuer,
+    threshold: fixture.threshold,
+    vkVersion: fixture.vkVersion ?? 1,
+  };
+
+  if (fixture.state === "verified") {
+    if (record.expiry <= nowSeconds) {
+      return {
+        valid: false,
+        status: "expired",
+        record,
+        error: `Dry-run credential "${claimType}" is expired.`,
+      };
+    }
+    if (record.revoked) {
+      return {
+        valid: false,
+        status: "revoked",
+        record,
+        error: `Dry-run credential "${claimType}" is revoked.`,
+      };
+    }
+    if (opts?.trustedIssuers?.length) {
+      if (!record.issuer || !opts.trustedIssuers.includes(record.issuer)) {
+        return {
+          valid: false,
+          status: "untrusted_issuer",
+          record,
+          error: `Dry-run issuer "${record.issuer ?? "unknown"}" is not trusted.`,
+        };
+      }
+    }
+    if (opts?.minThreshold !== undefined) {
+      const provenThreshold = record.threshold ?? 0;
+      if (provenThreshold < opts.minThreshold) {
+        return {
+          valid: false,
+          status: "unmet_threshold",
+          record,
+          error: `Dry-run threshold (${provenThreshold}) is less than required minimum (${opts.minThreshold}).`,
+        };
+      }
+    }
+    return { valid: true, status: "verified", record };
+  }
+
+  return {
+    valid: false,
+    status: fixture.state,
+    record:
+      fixture.state === "not_verified" || fixture.state === "rpc_failure"
+        ? null
+        : record,
+    error:
+      fixture.error ??
+      `Dry-run fixture for "${claimType}" returned ${fixture.state}.`,
+  };
 }
 
 const _clients = new Map<string, Promise<ProofRegistryClient>>();
@@ -1191,6 +1324,9 @@ async function fanOut<T, R>(
 }
 
 function isRetryable(error: any): boolean {
+  if (error instanceof VerificationError || error instanceof TransactionSubmissionError) {
+    return error.retryable;
+  }
   if (
     error instanceof ConfigError ||
     error instanceof InvalidAddressError ||
@@ -1199,6 +1335,18 @@ function isRetryable(error: any): boolean {
     error instanceof InvalidThresholdError
   ) {
     return false;
+  }
+  // Transient RPC/transport failures: HTTP 429/5xx, network timeouts, and
+  // unknown error shapes that are not obviously terminal.
+  if (error instanceof RpcError) {
+    if (error.contractError) return error.contractError.isRetryable();
+    const status = error.status;
+    if (status === undefined) return true;
+    if (status === 429 || (status >= 500 && status < 600)) return true;
+    return false;
+  }
+  if (error instanceof ContractError) {
+    return error.isRetryable();
   }
   if (error && typeof error.message === "string") {
     const msg = error.message.toLowerCase();
@@ -1210,17 +1358,6 @@ function isRetryable(error: any): boolean {
     ) {
       return false;
     }
-  }
-  // Transient RPC/transport failures: HTTP 429/5xx, network timeouts, and
-  // unknown error shapes that are not obviously terminal.
-  if (error instanceof RpcError) {
-    const status = error.status;
-    if (status === undefined) return true;
-    if (status === 429 || (status >= 500 && status < 600)) return true;
-    return false;
-  }
-  if (error instanceof ContractError) {
-    return error.isRetryable();
   }
   return true;
 }
@@ -1240,7 +1377,12 @@ class ReadTimeoutError extends Error {
 export type TransientFailureKind =
   | { kind: "rate_limited"; statusCode: number; retryAfterMs?: number }
   | { kind: "server_error"; statusCode: number }
-  | { kind: "network_error"; message: string };
+  | {
+      kind: "network_error";
+      message: string;
+      category: "network_error";
+      code: VerificationErrorCode;
+    };
 
 /**
  * Inspect a thrown error from a submission or RPC path and return a structured
@@ -1249,6 +1391,10 @@ export type TransientFailureKind =
  */
 export function classifyTransientFailure(error: unknown): TransientFailureKind | null {
   if (!isRetryable(error)) return null;
+  const normalized = classifyVerificationError(error, {
+    fallbackCategory: "network_error",
+    fallbackCode: "network_error",
+  });
 
   if (error instanceof RpcError) {
     const status = error.status;
@@ -1259,7 +1405,12 @@ export function classifyTransientFailure(error: unknown): TransientFailureKind |
       return { kind: "server_error", statusCode: status };
     }
     // An unknown/unset RpcError still counts as transient.
-    return { kind: "network_error", message: error.message };
+    return {
+      kind: "network_error",
+      message: normalized.message,
+      category: "network_error",
+      code: normalized.code,
+    };
   }
 
   if (error instanceof ContractError) {
@@ -1269,11 +1420,16 @@ export function classifyTransientFailure(error: unknown): TransientFailureKind |
     return null;
   }
 
-  if (error instanceof Error) {
-    return { kind: "network_error", message: error.message };
+  if (normalized.code === ContractErrorCode.SubmissionsPaused) {
+    return { kind: "server_error", statusCode: 503 };
   }
 
-  return { kind: "network_error", message: String(error) };
+  return {
+    kind: "network_error",
+    message: normalized.message,
+    category: "network_error",
+    code: normalized.code,
+  };
 }
 
 function withRequestTimeout<T>(operation: () => Promise<T>, timeoutMs: number): Promise<T> {
@@ -1520,8 +1676,14 @@ async function readIndexerRows(
     if (throwOnError) {
       if (err instanceof ConfigError) throw err;
       if (err instanceof IndexerError) throw err;
-      throw new IndexerError(`Indexer read failed for wallet "${wallet}"`, {
+      const normalized = classifyVerificationError(err, {
+        fallbackCategory: "network_error",
+        fallbackCode: "indexer_read_failed",
+      });
+      throw new IndexerError(normalized.message, {
         cause: err,
+        status: normalized.httpStatus,
+        code: normalized.code,
       });
     }
     return null;
@@ -1695,7 +1857,7 @@ async function readIsVerifiedFromChain(
   } catch (err) {
     if (throwOnError) {
       if (err instanceof ConfigError) throw err;
-      throw new RpcError(`is_verified RPC failed for claim "${claimType}"`, {
+      throw new RpcError("is_verified RPC failed", {
         cause: err,
       });
     }
@@ -1730,7 +1892,7 @@ async function readCheckClaimFromChain(
   } catch (err) {
     if (throwOnError) {
       if (err instanceof ConfigError) throw err;
-      throw new RpcError(`check_claim RPC failed for claim "${claimType}"`, {
+      throw new RpcError("check_claim RPC failed", {
         cause: err,
       });
     }
@@ -1792,7 +1954,7 @@ async function readRecordWithStatus(
   } catch (err) {
     if (throwOnError) {
       if (err instanceof ConfigError) throw err;
-      throw new RpcError(`get_record RPC failed for claim "${claimType}"`, {
+      throw new RpcError("get_record RPC failed", {
         cause: err,
       });
     }
@@ -1967,10 +2129,20 @@ export async function hasClaim(
   claimType: string,
   opts?: ClaimOptions,
 ): Promise<boolean> {
-  // An indexer-only read does not touch ProofRegistry, so a missing registryId
-  // is not a problem worth warning about.
-  if (opts?.source !== "indexer") warnIfMissingRegistryIdOnce();
   const throwOnError = opts?.throwOnError === true;
+
+  if (opts?.dryRun?.enabled) {
+    if (opts?.minThreshold !== undefined) {
+      validateThreshold(opts.minThreshold);
+    }
+    const result = dryRunStatus(wallet, claimType, opts);
+    if (result?.status === "rpc_failure" && throwOnError) {
+      throw new RpcError(result.error ?? "Dry-run RPC failure");
+    }
+    return result?.valid === true;
+  }
+
+  warnIfMissingRegistryIdOnce();
 
   let normalizedWallet: string;
   try {
@@ -2013,10 +2185,27 @@ export async function getClaim(
   claimType: string,
   opts?: Pick<
     ClaimOptions,
-    "trustedIssuers" | "requestTimeoutMs" | "throwOnError" | "retryOptions" | "source" | "fresh"
+    | "trustedIssuers"
+    | "requestTimeoutMs"
+    | "throwOnError"
+    | "retryOptions"
+    | "dryRun"
+    | "source"
+    | "fresh"
   >,
 ): Promise<{ valid: boolean; verifiedAt: number; expiry: number } | null> {
-  if (opts?.source !== "indexer") warnIfMissingRegistryIdOnce();
+  if (opts && "dryRun" in opts && opts.dryRun?.enabled) {
+    const result = dryRunStatus(wallet, claimType, opts as ClaimOptions);
+    return result?.valid && result.record
+      ? {
+          valid: true,
+          verifiedAt: result.record.verifiedAt,
+          expiry: result.record.expiry,
+        }
+      : null;
+  }
+
+  warnIfMissingRegistryIdOnce();
 
   let normalizedWallet: string;
   try {
@@ -2044,8 +2233,15 @@ export async function getClaim(
 export async function getClaimRecord(
   wallet: string,
   claimType: string,
-  opts?: Pick<ClaimOptions, "requestTimeoutMs" | "throwOnError" | "retryOptions">,
+  opts?: Pick<
+    ClaimOptions,
+    "requestTimeoutMs" | "throwOnError" | "retryOptions" | "dryRun" | "source" | "fresh"
+  >,
 ): Promise<ProofRecordDetails | null> {
+  if (opts && "dryRun" in opts && opts.dryRun?.enabled) {
+    return dryRunStatus(wallet, claimType, opts as ClaimOptions)?.record ?? null;
+  }
+
   warnIfMissingRegistryIdOnce();
 
   let normalizedWallet: string;
@@ -2075,8 +2271,27 @@ export async function checkClaimStatus(
   claimType: string,
   opts?: ClaimOptions,
 ): Promise<CredentialStatusResult> {
-  warnIfMissingRegistryIdOnce();
   const throwOnError = opts?.throwOnError === true;
+
+  if (opts?.dryRun?.enabled) {
+    if (opts?.minThreshold !== undefined) {
+      validateThreshold(opts.minThreshold);
+    }
+    const result = dryRunStatus(wallet, claimType, opts);
+    if (result?.status === "rpc_failure" && throwOnError) {
+      throw new RpcError(result.error ?? "Dry-run RPC failure");
+    }
+    return (
+      result ?? {
+        valid: false,
+        status: "not_verified",
+        record: null,
+        error: `Dry-run fixture missing for "${claimType}".`,
+      }
+    );
+  }
+
+  warnIfMissingRegistryIdOnce();
 
   let normalizedWallet: string;
   try {
@@ -2088,36 +2303,62 @@ export async function checkClaimStatus(
         valid: false,
         status: "not_verified",
         record: null,
-        error: "Invalid Stellar address",
+        error: safeVerificationMessage("invalid_input", "invalid_address"),
+        errorCategory: "invalid_input",
+        errorCode: "invalid_address",
       };
     }
     if (throwOnError) {
       throw new RpcError("Failed to validate Stellar address", { cause: err });
     }
+    const error = classifyVerificationError(err, {
+      fallbackCategory: "network_error",
+      fallbackCode: "address_validation_failed",
+    });
     return {
       valid: false,
       status: "not_verified",
       record: null,
-      error: "Failed to validate Stellar address",
+      error: error.message,
+      errorCategory: error.category,
+      errorCode: error.code,
     };
   }
 
   if (!isValidClaimType(claimType)) {
     if (throwOnError) {
       throw new InvalidClaimTypeError(
-        `Invalid claim type: "${claimType}". Expected one of: ${CLAIM_TYPES.join(", ")}`,
+        `Invalid claim type. Expected one of: ${CLAIM_TYPES.join(", ")}`,
       );
     }
     return {
       valid: false,
       status: "unsupported",
       record: null,
-      error: `Claim type "${claimType}" is unsupported. Supported types: ${CLAIM_TYPES.join(", ")}`,
+      error: safeVerificationMessage("unsupported_credential", "unsupported_credential"),
+      errorCategory: "unsupported_credential",
+      errorCode: "unsupported_credential",
     };
   }
 
   if (opts?.minThreshold !== undefined) {
-    validateThreshold(opts.minThreshold);
+    try {
+      validateThreshold(opts.minThreshold);
+    } catch (err) {
+      if (throwOnError) throw err;
+      const error = classifyVerificationError(err, {
+        fallbackCategory: "invalid_input",
+        fallbackCode: "invalid_threshold",
+      });
+      return {
+        valid: false,
+        status: "unsupported",
+        record: null,
+        error: error.message,
+        errorCategory: error.category,
+        errorCode: error.code,
+      };
+    }
   }
 
   const {
@@ -2133,15 +2374,17 @@ export async function checkClaimStatus(
   );
 
   if (unavailable) {
-    const errorMsg =
-      readError instanceof Error
-        ? readError.message
-        : `RPC or network unavailable while checking claim "${claimType}".`;
+    const error = classifyVerificationError(readError, {
+      fallbackCategory: "network_error",
+      fallbackCode: "claim_read_failed",
+    });
     return {
       valid: false,
       status: "unavailable",
       record: null,
-      error: errorMsg,
+      error: error.message,
+      errorCategory: error.category,
+      errorCode: error.code,
       cause: readError,
     };
   }
@@ -2151,7 +2394,9 @@ export async function checkClaimStatus(
       valid: false,
       status: "not_verified",
       record: null,
-      error: `Wallet has no on-chain proof for "${claimType}".`,
+      error: safeVerificationMessage("policy_rejection", "proof_not_found"),
+      errorCategory: "policy_rejection",
+      errorCode: "proof_not_found",
     };
   }
 
@@ -2160,7 +2405,9 @@ export async function checkClaimStatus(
       valid: false,
       status: "revoked",
       record,
-      error: `Credential "${claimType}" was revoked by issuer.`,
+      error: safeVerificationMessage("policy_rejection", "proof_revoked"),
+      errorCategory: "policy_rejection",
+      errorCode: "proof_revoked",
     };
   }
 
@@ -2170,7 +2417,9 @@ export async function checkClaimStatus(
       valid: false,
       status: "expired",
       record,
-      error: `Credential "${claimType}" expired at ${new Date(record.expiry * 1000).toISOString()}.`,
+      error: safeVerificationMessage("expired_proof", "expired_proof"),
+      errorCategory: "expired_proof",
+      errorCode: "expired_proof",
     };
   }
 
@@ -2180,7 +2429,9 @@ export async function checkClaimStatus(
         valid: false,
         status: "wrong_issuer",
         record,
-        error: `Credential issuer "${record.issuer ?? "unknown"}" is not in trusted issuers list.`,
+        error: safeVerificationMessage("policy_rejection", "issuer_not_trusted"),
+        errorCategory: "policy_rejection",
+        errorCode: "issuer_not_trusted",
       };
     }
   }
@@ -2192,7 +2443,9 @@ export async function checkClaimStatus(
         valid: false,
         status: "unmet_threshold",
         record,
-        error: `Proven threshold (${proventhreshold}) is less than required minimum (${opts.minThreshold}).`,
+        error: safeVerificationMessage("policy_rejection", "threshold_not_met"),
+        errorCategory: "policy_rejection",
+        errorCode: "threshold_not_met",
       };
     }
   }
@@ -2244,14 +2497,18 @@ export interface ClaimReadResult {
   verifiedAt?: number;
   expiry?: number;
   record?: ProofRecordDetails | null;
+  /** Safe display message; never contains raw transport or credential data. */
   error?: string;
+  /** Typed failure category for programmatic recovery. */
+  errorCategory?: VerificationErrorCategory;
+  /** Stable diagnostic identifier preserved from the original failure. */
+  errorCode?: VerificationErrorCode;
 }
 
-/** Backwards-friendly aliases for the result type. */
 /** Backwards-friendly alias for the detailed read result type. */
 export type ClaimReadOutcomeResult = ClaimReadResult;
 
-async function performClaimRead(
+async function _performClaimRead(
   wallet: string,
   claimType: string,
   opts?: ClaimOptions,
@@ -2260,11 +2517,17 @@ async function performClaimRead(
 
   // Validate claim type first.
   if (!isValidClaimType(claimType)) {
+    const error = classifyVerificationError(new InvalidClaimTypeError(claimType), {
+      fallbackCategory: "unsupported_credential",
+      fallbackCode: "unsupported_credential",
+    });
     return {
       outcome: "unsupported",
       status: "unsupported",
       valid: false,
-      error: `Unsupported claim type: "${claimType}".`,
+      error: error.message,
+      errorCategory: error.category,
+      errorCode: error.code,
     };
   }
 
@@ -2278,17 +2541,25 @@ async function performClaimRead(
         outcome: "unsupported",
         status: "unsupported",
         valid: false,
-        error: "Invalid Stellar address",
+        error: safeVerificationMessage("invalid_input", "invalid_address"),
+        errorCategory: "invalid_input",
+        errorCode: "invalid_address",
       };
     }
     if (throwOnError) {
       throw new RpcError("Failed to validate Stellar address", { cause: err });
     }
+    const error = classifyVerificationError(err, {
+      fallbackCategory: "network_error",
+      fallbackCode: "address_validation_failed",
+    });
     return {
       outcome: "unavailable",
       status: "unavailable",
       valid: false,
-      error: "Failed to validate Stellar address",
+      error: error.message,
+      errorCategory: error.category,
+      errorCode: error.code,
     };
   }
 
@@ -2298,11 +2569,17 @@ async function performClaimRead(
       validateThreshold(minThreshold);
     } catch (err) {
       if (throwOnError) throw err;
+      const error = classifyVerificationError(err, {
+        fallbackCategory: "invalid_input",
+        fallbackCode: "invalid_threshold",
+      });
       return {
         outcome: "unsupported",
         status: "unsupported",
         valid: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: error.message,
+        errorCategory: error.category,
+        errorCode: error.code,
       };
     }
   }
@@ -2318,7 +2595,9 @@ async function performClaimRead(
       outcome: "unavailable",
       status: "unavailable",
       valid: false,
-      error: "StellarCred is not configured: missing registryId",
+      error: safeVerificationMessage("configuration_error", "configuration_error"),
+      errorCategory: "configuration_error",
+      errorCode: "configuration_error",
     };
   }
 
@@ -2332,7 +2611,9 @@ async function performClaimRead(
         outcome: "unavailable",
         status: "unavailable",
         valid: false,
-        error: "StellarCred is not configured for indexer reads: missing indexerUrl",
+        error: safeVerificationMessage("configuration_error", "configuration_error"),
+        errorCategory: "configuration_error",
+        errorCode: "configuration_error",
       };
     }
   }
@@ -2385,6 +2666,9 @@ async function performClaimRead(
           verifiedAt: record.verifiedAt,
           expiry: record.expiry,
           record,
+          error: safeVerificationMessage("expired_proof", "expired_proof"),
+          errorCategory: "expired_proof",
+          errorCode: "expired_proof",
         };
       }
       return {
@@ -2393,6 +2677,9 @@ async function performClaimRead(
         valid: false,
         verifiedAt,
         expiry,
+        error: safeVerificationMessage("policy_rejection", "proof_not_found"),
+        errorCategory: "policy_rejection",
+        errorCode: "proof_not_found",
       };
     }
 
@@ -2405,6 +2692,9 @@ async function performClaimRead(
         valid: false,
         verifiedAt,
         expiry,
+        error: safeVerificationMessage("expired_proof", "expired_proof"),
+        errorCategory: "expired_proof",
+        errorCode: "expired_proof",
       };
     }
 
@@ -2416,36 +2706,34 @@ async function performClaimRead(
       expiry,
     };
   } catch (err) {
+    const normalized = classifyVerificationError(err, {
+      fallbackCategory: "unknown",
+      fallbackCode: "claim_read_failed",
+    });
     if (throwOnError) {
-      if (err instanceof ConfigError) throw err;
-      if (err instanceof InvalidAddressError) throw err;
-      if (err instanceof InvalidClaimTypeError) throw err;
-      throw new RpcError(`Claim read failed for "${claimType}"`, { cause: err });
+      if (
+        err instanceof ConfigError ||
+        err instanceof InvalidAddressError ||
+        err instanceof InvalidClaimTypeError ||
+        err instanceof RpcError ||
+        err instanceof ContractError ||
+        err instanceof IndexerError ||
+        err instanceof VerificationError
+      ) {
+        throw err;
+      }
+      throw normalized;
     }
     return {
       outcome: "unavailable",
       status: "unavailable",
       valid: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: normalized.message,
+      errorCategory: normalized.category,
+      errorCode: normalized.code,
     };
   }
 }
-
-export async function readClaim(
-  wallet: string,
-  claimType: string,
-  opts?: ClaimOptions,
-): Promise<ClaimReadResult> {
-  return performClaimRead(wallet, claimType, opts);
-}
-
-// Aliases for the detailed read API (issue #979).
-export const readClaimOutcome = readClaim;
-export const getClaimReadOutcome = readClaim;
-export const getClaimReadResult = readClaim;
-export const readClaimResult = readClaim;
-export const getClaimStatusOutcome = readClaim;
-export const readClaimStatus = readClaim;
 
 /**
  * Reads a wallet's credential claim and returns a granular, typed outcome
@@ -2457,11 +2745,18 @@ export async function getClaimOutcome(
   wallet: string,
   claimType: string,
   opts?: ClaimOptions,
-): Promise<ClaimOutcomeResult> {
+): Promise<CredentialStatusResult> {
   return checkClaimStatus(wallet, claimType, opts);
 }
 
 export const checkClaimOutcome = getClaimOutcome;
+export const readClaim = getClaimOutcome;
+export const readClaimOutcome = getClaimOutcome;
+export const getClaimReadOutcome = getClaimOutcome;
+export const getClaimReadResult = getClaimOutcome;
+export const readClaimResult = getClaimOutcome;
+export const getClaimStatusOutcome = getClaimOutcome;
+export const readClaimStatus = getClaimOutcome;
 
 /**
  * Batched form of {@link hasClaim}: checks several claim types for one wallet.
@@ -2471,10 +2766,30 @@ export async function hasClaims(
   types: readonly ClaimType[],
   opts?: BatchClaimOptions,
 ): Promise<Partial<Record<ClaimType, boolean>>> {
-  if (opts?.source !== "indexer") warnIfMissingRegistryIdOnce();
-
   const unique = Array.from(new Set(types));
   const results: Partial<Record<ClaimType, boolean>> = {};
+
+  if (opts?.dryRun?.enabled) {
+    for (const type of unique) {
+      const minThreshold = opts.minThresholds?.[type];
+      if (minThreshold !== undefined) {
+        validateThreshold(minThreshold);
+      }
+      const result = dryRunStatus(wallet, type, {
+        minThreshold,
+        trustedIssuers: opts.trustedIssuers,
+        throwOnError: opts.throwOnError,
+        dryRun: opts.dryRun,
+      });
+      if (result?.status === "rpc_failure" && opts.throwOnError) {
+        throw new RpcError(result.error ?? "Dry-run RPC failure");
+      }
+      results[type] = result?.valid === true;
+    }
+    return results;
+  }
+
+  warnIfMissingRegistryIdOnce();
 
   let normalizedWallet: string;
   try {
@@ -2554,10 +2869,23 @@ export async function verifyPreset(
  */
 export async function getClaims(
   wallet: string,
-  opts?: Pick<ClaimOptions, "throwOnError" | "requestTimeoutMs" | "retryOptions" | "source">,
+  opts?: Pick<
+    ClaimOptions,
+    "throwOnError" | "requestTimeoutMs" | "retryOptions" | "dryRun" | "source"
+  >,
 ): Promise<Claim[]> {
-  if (opts?.source !== "indexer") warnIfMissingRegistryIdOnce();
   const throwOnError = opts?.throwOnError === true;
+
+  if (opts?.dryRun?.enabled) {
+    return CLAIM_TYPES.flatMap((type) => {
+      const result = dryRunStatus(wallet, type, { dryRun: opts.dryRun });
+      return result?.valid && result.record
+        ? [{ type, verifiedAt: result.record.verifiedAt, expiry: result.record.expiry }]
+        : [];
+    });
+  }
+
+  warnIfMissingRegistryIdOnce();
 
   let normalizedWallet: string;
   try {
@@ -2877,7 +3205,7 @@ export async function isNullifierUsed(
   } catch (err) {
     if (throwOnError) {
       if (err instanceof ConfigError) throw err;
-      throw new RpcError(`Failed to check nullifier for context "${appContext}"`, {
+      throw new RpcError("Failed to check nullifier usage", {
         cause: err,
       });
     }

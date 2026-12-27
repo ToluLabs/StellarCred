@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { CredentialBrand } from "@/components/CredentialBrand";
 import { useSearchParams } from "next/navigation";
 import { verifyPreset, type PresetVerificationResult } from "@stellarcred/sdk";
 import { decodePresetClaims } from "@/lib/presets";
@@ -47,9 +48,10 @@ function VerifyPresetInner() {
 
   return (
     <>
-      <div style={{ marginBottom: "2rem" }}>
+      <div className="credential-page-header credential-page-heading">
+        <CredentialBrand />
         <span className="eyebrow">Verify preset</span>
-        <h1 style={{ fontSize: "2rem", marginTop: "0.35rem" }}>{name}</h1>
+        <h1>{name}</h1>
       </div>
 
       {claims.length === 0 ? (
@@ -57,7 +59,7 @@ function VerifyPresetInner() {
           This link doesn&apos;t name any recognised claims — ask the holder for a fresh one.
         </p>
       ) : (
-        <div className="card" style={{ maxWidth: 480 }}>
+        <div className="card credential-preset-card">
           <p
             className="faint"
             style={{

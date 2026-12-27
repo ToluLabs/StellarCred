@@ -20,6 +20,7 @@
 import { createHash } from "crypto";
 import type { Config, DbPoolConfig } from "./config";
 import { DEFAULT_DB_POOL } from "./config";
+import { buildPgSslOptions } from "./db-tls";
 import { bindSql, type PlaceholderStyle, type SqlDialect, type SqlParam } from "./db-dialect";
 import { createReadReplicaRouter } from "./db-router";
 import { createSharedDb } from "./db-shared";
@@ -231,26 +232,25 @@ export function createPostgresDb(config: Config): Db {
   pg.types.setTypeParser(23, Number); // INT4 / INTEGER
 
   const poolConfig = config.dbPool ?? DEFAULT_DB_POOL;
-  const pool = new Pool({
-    connectionString: config.databaseUrl,
+  const ssl = buildPgSslOptions(config.dbTls);
+  const sharedPoolOptions = {
     ...poolOptions(poolConfig),
+    ...(ssl ? { ssl } : {}),
+  };
+
+  const primaryPool = new Pool({
+    connectionString: config.databaseUrl,
+    ...sharedPoolOptions,
   });
 
   // An idle client can die out from under the pool (server restart, failover,
   // idle-session reaper). node-postgres re-emits that error on the pool, and an
   // unhandled `error` event would take the whole indexer down; log it and let
   // the pool replace the connection on the next acquisition instead.
-  pool.on("error", (err: Error) => {
+  primaryPool.on("error", (err: Error) => {
     console.error(`[indexer] PostgreSQL idle client error: ${err.message}`);
   });
 
-  return createSharedDb(
-    createPostgresDialect(pool, {
-      statements: poolConfig.preparedStatements ? "prepared" : "simple",
-      statementCache: createPgStatementCache(),
-    }),
-  );
-  const primaryPool = new Pool({ connectionString: config.databaseUrl });
   const replicaUrls = (config.databaseReadReplicaUrls ?? []).filter(
     (u) => u.trim().length > 0,
   );
@@ -259,7 +259,16 @@ export function createPostgresDb(config: Config): Db {
     replicaUrls.length > 0
       ? createReadReplicaRouter(
           primaryPool,
-          replicaUrls.map((url) => new Pool({ connectionString: url })),
+          replicaUrls.map((url) => {
+            const replicaPool = new Pool({
+              connectionString: url,
+              ...sharedPoolOptions,
+            });
+            replicaPool.on("error", (err: Error) => {
+              console.error(`[indexer] PostgreSQL replica idle client error: ${err.message}`);
+            });
+            return replicaPool;
+          }),
           {
             fallbackToPrimary: config.databaseReplicaFallbackToPrimary ?? true,
             onReplicaError: (replicaIndex, err) => {
@@ -272,5 +281,10 @@ export function createPostgresDb(config: Config): Db {
         )
       : primaryPool;
 
-  return createSharedDb(createPostgresDialect(connection));
+  return createSharedDb(
+    createPostgresDialect(connection, {
+      statements: poolConfig.preparedStatements ? "prepared" : "simple",
+      statementCache: createPgStatementCache(),
+    }),
+  );
 }

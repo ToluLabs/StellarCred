@@ -73,6 +73,44 @@ export interface WebhookDelivery extends ClaimLifecycleEvent {
   last_error: string | null;
 }
 
+export type DeadLetterStatus = "pending" | "replayed" | "exhausted";
+
+export interface DeadLetterEventInput {
+  event_key: string;
+  contract_id: string;
+  ledger_sequence: number;
+  tx_hash: string;
+  raw_payload: string;
+  error_code: string;
+  error_message: string;
+  max_attempts?: number;
+  next_retry_at: number;
+}
+
+export interface DeadLetterEventRow {
+  id: number;
+  event_key: string;
+  contract_id: string;
+  ledger_sequence: number;
+  tx_hash: string;
+  raw_payload: string;
+  error_code: string;
+  error_message: string;
+  attempts: number;
+  max_attempts: number;
+  status: DeadLetterStatus;
+  next_retry_at: number;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+}
+
+export interface DeadLetterQueryOptions {
+  status?: DeadLetterStatus;
+  limit?: number;
+  dueBefore?: number;
+}
+
 // ── Adapter interface ──────────────────────────────────────────────────────
 
 export interface SchemaCompatibility {
@@ -236,6 +274,24 @@ export interface Db {
   ): void | Promise<void>;
   /** Return a subscription's recent delivery history. */
   webhookDeliveries(subscriptionId: number, limit: number): WebhookDelivery[] | Promise<WebhookDelivery[]>;
+
+  /** Insert or update a failed/malformed event in the dead-letter queue (#1071). */
+  enqueueDeadLetterEvent(input: DeadLetterEventInput): Promise<number>;
+  /** List dead-letter events filtered by status and/or retry eligibility (#1071). */
+  listDeadLetterEvents(opts?: DeadLetterQueryOptions): Promise<DeadLetterEventRow[]>;
+  /** Fetch a single dead-letter event by id (#1071). */
+  getDeadLetterEvent(id: number): Promise<DeadLetterEventRow | undefined>;
+  /** Mark a dead-letter event as successfully replayed (#1071). */
+  markDeadLetterReplayed(id: number): Promise<void>;
+  /** Record a failed replay attempt, optionally transitioning to exhausted (#1071). */
+  recordDeadLetterRetryFailure(
+    id: number,
+    errorMessage: string,
+    nextRetryAt: number,
+    exhausted: boolean,
+  ): Promise<void>;
+  /** Count dead-letter events, optionally filtered by status (#1071). */
+  countDeadLetterEvents(status?: DeadLetterStatus): Promise<number>;
 
   /** Close the underlying connection / pool. */
   close(): void | Promise<void>;

@@ -21,6 +21,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { versionOf } = require("./circuit-versions");
+const { requireNargo } = require("./require-nargo");
 
 const NOIR_VERSION = "1.0.0-beta.9";
 const BB_VERSION = "0.87.0";
@@ -161,6 +162,7 @@ function main() {
     process.exit(2);
   }
 
+  requireNargo();
   const toolchain = toolVersions();
   if (toolchain.nargoVersion !== NOIR_VERSION || toolchain.bbVersion !== BB_VERSION) {
     const errorMsg =
@@ -173,6 +175,7 @@ function main() {
       `If this toolchain upgrade was intentional, update NOIR_VERSION and BB_VERSION in:\n` +
       `  - circuits/scripts/testvectors.js\n` +
       `  - circuits/scripts/build.sh\n` +
+      `  - circuits/scripts/require-nargo.js and require-nargo.sh (nargo only)\n` +
       `  - circuits/README.md\n` +
       `then regenerate test vectors with: node circuits/scripts/testvectors.js update\n`;
 

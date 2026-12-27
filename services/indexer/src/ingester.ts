@@ -55,6 +55,11 @@ import type { Config } from "./config";
 import type { Db } from "./db";
 import { createWebhookDispatcher } from "./webhooks";
 import { injectTraceHeaders, logger, withSpan } from "./logging";
+import {
+  createDeadLetterOrchestrator,
+  validateHorizonEvent,
+  type DlqReplaySummary,
+} from "./dlq";
 
 // ── Retry configuration ───────────────────────────────────────────────────
 
@@ -100,6 +105,8 @@ export interface IngesterMetrics {
   dbWriteLatencySeconds: number;
   /** Ledgers behind head (head - last processed). */
   lag: number;
+  /** Total malformed or failed events routed to the dead-letter queue (#1071). */
+  deadLetterEventsTotal?: number;
 }
 
 function freshHealth(): IngesterHealth {
@@ -515,6 +522,8 @@ export interface Ingester {
   getHealth(): IngesterHealth;
   /** Get Prometheus metrics for the ingester. */
   getMetrics(): IngesterMetrics;
+  /** Replay due events from the dead-letter queue (#1071). */
+  replayDeadLetters?(nowSec?: number, limit?: number): Promise<DlqReplaySummary>;
 }
 
 export function createIngester(config: Config, db: Db): Ingester {
@@ -550,6 +559,7 @@ export function createIngester(config: Config, db: Db): Ingester {
   const startTime = Date.now();
   let eventsProcessedTotal = 0;
   let fetchErrorsTotal = 0;
+  let deadLetterEventsTotal = 0;
 
   // ── Fetch current Horizon head ledger (cached per tick) ────────────────
   // We fetch this once at the start of each tick so lag is observable
@@ -637,53 +647,88 @@ export function createIngester(config: Config, db: Db): Ingester {
     const page = (await res.json()) as HorizonEventsPage;
     const records = page._embedded?.records ?? [];
 
-    // Filter out events beyond the finality boundary
+    // Filter out events beyond the finality boundary while retaining malformed
+    // records so processEvents can route them to the dead-letter queue (#1071).
     return records.filter((ev) => {
+      if (!ev || typeof ev !== "object") return true;
       const evLedger =
         typeof ev.ledger === "string" ? parseInt(ev.ledger, 10) : ev.ledger;
+      if (typeof evLedger !== "number" || Number.isNaN(evLedger)) return true;
       return evLedger <= maxLedger;
     });
   }
 
-  /** Process a batch of events, upserting/revoking claims. Returns count. */
+  /** Process a single validated event. Returns true if it mutated claim state. */
+  async function processSingleEvent(ev: HorizonContractEvent): Promise<boolean> {
+    const parsed = parseEvent(ev, config.proofRegistryContractId);
+
+    if (parsed.kind === "verified") {
+      if (!parsed.holder) {
+        throw new Error("Malformed verified event: missing holder address");
+      }
+      await db.upsertClaim({
+        wallet: parsed.holder,
+        credential_type: parsed.credentialType,
+        issuer: parsed.issuer,
+        verified_at: parsed.verifiedAt,
+        expiry: parsed.expiry,
+        ledger_sequence: parsed.ledgerSequence,
+        threshold: null,
+        revoked: 0,
+        reason_code: "other",
+      });
+      return true;
+    }
+
+    if (parsed.kind === "revoked") {
+      const claim = await db.claimByWalletAndType(
+        parsed.holder,
+        parsed.credentialType,
+      );
+      await db.revokeClaim(parsed.holder, parsed.credentialType, parsed.reason);
+      if (webhookDispatcher) {
+        await db.enqueueWebhookEvent({
+          event_id: `${parsed.reasonCode}:${ev.transaction_hash ?? ev.paging_token}:${parsed.holder}:${parsed.credentialType}`,
+          type: "revoked",
+          wallet: parsed.holder,
+          credential_type: parsed.credentialType,
+          expiry: claim?.expiry ?? 0,
+          ledger_sequence:
+            typeof ev.ledger === "string" ? Number(ev.ledger) : ev.ledger,
+          occurred_at: parsed.revokedAt,
+          reason_code: parsed.reasonCode,
+        });
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  const dlq = createDeadLetterOrchestrator(db, processSingleEvent);
+
+  /**
+   * Process a batch of events, upserting/revoking claims. Malformed or failing
+   * events are isolated in the dead-letter queue so valid sibling events in the
+   * stream continue without disruption (#1071).
+   */
   async function processEvents(events: HorizonContractEvent[]): Promise<number> {
     let processed = 0;
     for (const ev of events) {
-      const parsed = parseEvent(ev, config.proofRegistryContractId);
+      const validation = validateHorizonEvent(ev);
+      if (!validation.valid) {
+        await dlq.routeToDeadLetter(ev, validation.reason, validation.code);
+        deadLetterEventsTotal++;
+        continue;
+      }
 
-      if (parsed.kind === "verified") {
-        await db.upsertClaim({
-          wallet: parsed.holder,
-          credential_type: parsed.credentialType,
-          issuer: parsed.issuer,
-          verified_at: parsed.verifiedAt,
-          expiry: parsed.expiry,
-          ledger_sequence: parsed.ledgerSequence,
-          threshold: null,
-          revoked: 0,
-          reason_code: "other",
-        });
-        processed++;
-      } else if (parsed.kind === "revoked") {
-        const claim = await db.claimByWalletAndType(
-          parsed.holder,
-          parsed.credentialType,
-        );
-        await db.revokeClaim(parsed.holder, parsed.credentialType, parsed.reason);
-        if (webhookDispatcher) {
-          await db.enqueueWebhookEvent({
-            event_id: `${parsed.reasonCode}:${ev.transaction_hash ?? ev.paging_token}:${parsed.holder}:${parsed.credentialType}`,
-            type: "revoked",
-            wallet: parsed.holder,
-            credential_type: parsed.credentialType,
-            expiry: claim?.expiry ?? 0,
-            ledger_sequence:
-              typeof ev.ledger === "string" ? Number(ev.ledger) : ev.ledger,
-            occurred_at: parsed.revokedAt,
-            reason_code: parsed.reasonCode,
-          });
+      try {
+        if (await processSingleEvent(validation.event)) {
+          processed++;
         }
-        processed++;
+      } catch (err) {
+        await dlq.routeToDeadLetter(ev, err, "event_processing_error");
+        deadLetterEventsTotal++;
       }
     }
     return processed;
@@ -780,11 +825,12 @@ export function createIngester(config: Config, db: Db): Ingester {
     const processed = await processEvents(events);
     eventsProcessedTotal += processed;
 
-    // Advance cursor to the highest ledger among processed events.
+    // Advance cursor to the highest valid ledger among processed events.
     let maxLedger = lastLedger;
     for (const ev of events) {
+      if (!ev || typeof ev !== "object") continue;
       const evLedger = typeof ev.ledger === "string" ? parseInt(ev.ledger, 10) : ev.ledger;
-      if (evLedger > maxLedger) maxLedger = evLedger;
+      if (Number.isSafeInteger(evLedger) && evLedger > maxLedger) maxLedger = evLedger;
     }
     if (maxLedger > lastLedger) {
       await db.setLastLedger(maxLedger);
@@ -896,7 +942,11 @@ export function createIngester(config: Config, db: Db): Ingester {
         uptimeSeconds: uptimeSec,
         dbWriteLatencySeconds: lastTickDurationSec,
         lag,
+        deadLetterEventsTotal,
       };
+    },
+    replayDeadLetters(nowSec?: number, limit?: number): Promise<DlqReplaySummary> {
+      return dlq.replayDueEvents(nowSec, limit);
     },
   };
 }

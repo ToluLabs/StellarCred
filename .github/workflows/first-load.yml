@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+
+concurrency:
+  group: first-load-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   first-load:
     name: Lighthouse budgets + proving-asset critical-path check

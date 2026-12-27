@@ -312,3 +312,45 @@ The public inputs for `composite_proof` are:
 | 6 | `clauses` | `[[Comparison; 2]; 4]` | Four clauses, two comparisons each (the policy encoding above) |
 | 7 | `list` | `[u64; 8]` | Shared membership list (ISO 3166-1 numeric, padded with `0`s) |
 | 8 | `pass` | `bool` | The single revealed result of the policy evaluation |
+
+### `age_verification` (Calendar-Exact Leap-Year & Timezone-Calibrated Age Proof, #1035)
+
+`circuits/age_verification` and the reusable `credential_lib::date` module (`circuits/lib/src/date.nr`) provide exact Gregorian calendar age verification without the 4–5 day drift of fixed 365-day arithmetic:
+
+- **Gregorian leap-year rules**: Accounts for standard 4-year leap years, century non-leap years (`1900`, `2100`), and 400-year leap centuries (`2000`, `2400`) via Howard Hinnant's shifted-epoch civil/days bijection (pure unsigned `u64`, supporting pre-1970 birth dates without underflow).
+- **Feb 29 leapling semantics**: A holder born on Feb 29 reaches age `N` on Feb 29 when `birth_year + N` is a leap year and on Mar 1 when `birth_year + N` is a common year.
+- **Timezone offset calibration**: Converts public UTC Unix timestamps (`current_utc_timestamp`) to local calendar dates using a biased offset `tz_offset_biased_minutes` in `[0, 1560]` (`UTC-12:00` = `0`, `UTC+00:00` = `720`, `UTC+14:00` = `1560`), eliminating UTC midnight ambiguity near exact 18+ and 21+ boundaries.
+
+| Index | Name | Type | Description |
+|-------|------|------|-------------|
+| 0 | `commitment` | `Field` | `Poseidon2([dob_yyyymmdd, salt], 2)` |
+| 1 | `issuer_x` | `[u8; 32]` | Issuer secp256k1 public key X coordinate |
+| 2 | `issuer_y` | `[u8; 32]` | Issuer secp256k1 public key Y coordinate |
+| 3 | `current_utc_timestamp` | `u64` | Current UTC Unix timestamp in seconds |
+| 4 | `tz_offset_biased_minutes` | `u64` | Biased IANA UTC offset in minutes (`offset_min + 720`, range `0..=1560`) |
+| 5 | `threshold_years` | `u32` | Minimum required age in years (e.g. `18`, `21`, max `200`) |
+
+### `composite_policy` (Multi-Credential Boolean Evaluation Tree, #1029)
+
+`circuits/composite_policy` and the reusable `credential_lib::boolean_tree` module (`circuits/lib/src/boolean_tree.nr`) evaluate customizable post-order AND / OR / NOT boolean trees (up to `MAX_NODES = 15` nodes) over up to `MAX_CREDENTIALS = 4` independent issuer-signed credential commitments in a single atomic proof:
+
+- **Multi-issuer composition**: Each credential slot carries its own public `(commitment, issuer_x, issuer_y)`, allowing policies such as `KYC AND (Accredited Investor OR Institutional Partner)` across distinct issuers.
+- **Post-order DAG soundness**: Every internal node at index `i` may only reference children with strictly smaller indices (`left < i`, `right < i`), structurally ruling out cycles and enabling single-pass evaluation.
+- **Kleene 3-valued disjunction soundness**: Optional credentials in unsatisfied OR branches may be omitted (`present[k] = false`) without preventing proof generation, while `NOT(unknown)` stays unknown so an absent credential can never forge an exclusion or negated check.
+
+### Multi-Version Toolchain Regression Matrix (#1033)
+
+`circuits/toolchain-matrix.json`, `circuits/scripts/toolchain-regression.mjs`, and `.github/workflows/circuit-toolchain-matrix.yml` automate formal regression testing across supported Noir and Barretenberg (ACVM) releases:
+
+```bash
+# Offline manifest consistency check & unit tests (no nargo/bb required)
+node circuits/scripts/toolchain-regression.mjs --check-manifest
+node --test circuits/scripts/toolchain-regression.test.mjs
+
+# Run full determinism, constraint, ABI, VK, and proof verification suite locally
+node circuits/scripts/toolchain-regression.mjs \
+  --matrix-id noir-1.0.0-beta.9 \
+  --verify-determinism \
+  --verify-proofs \
+  --output toolchain-reports/noir-1.0.0-beta.9.json
+```

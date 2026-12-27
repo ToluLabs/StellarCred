@@ -1,0 +1,9 @@
+[advisories]
+ignore = [
+    # Both crates are semver-pinned by soroban-env-host (host test runtime only;
+    # neither crate is reachable from deployed WASM). Fixing requires a Soroban SDK major bump.
+    # k256 0.13 -> elliptic-curve 0.13 -> crypto-bigint ^0.5
+    "RUSTSEC-2026-0387",
+    # ed25519-dalek 2 -> curve25519-dalek ^4
+    "RUSTSEC-2026-0620",
+]

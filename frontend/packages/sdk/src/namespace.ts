@@ -57,6 +57,10 @@ import {
   ContractErrorCode,
   parseContractError,
   TransactionSubmissionError,
+  VerificationError,
+  classifyVerificationError,
+  verificationErrorFromApi,
+  safeVerificationMessage,
 } from "./errors";
 import { submitTransaction } from "./submit";
 import { bootstrap, fetchCapabilities, validateCapabilitiesDescriptor } from "./capabilities";
@@ -88,7 +92,22 @@ import {
   CredentialValidationError,
 } from "./validateCredential";
 import { getIssuer, isValidIssuer, listIssuerIds, listIssuers } from "./issuers";
+import {
+  clearWasmCache,
+  compileWasm,
+  detectWasmRuntime,
+  getWasmCacheSize,
+  initWasm,
+  isStreamingSupported,
+  isWasmSupported,
+  WasmLoadError,
+} from "./wasm";
 import { telemetry } from "./telemetry";
+import {
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
+} from "./uniqueness";
 
 export const StellarCred = {
   configure,
@@ -153,6 +172,9 @@ export const StellarCred = {
   verifyWalletClaim,
   createPresentationToken,
   verifyPresentationToken,
+  canonicalizeUniquenessPayload,
+  createUniquenessAttestation,
+  sameUniquenessSubject,
   CLAIM_TYPES,
   deriveNullifier,
   isNullifierUsed,
@@ -171,8 +193,21 @@ export const StellarCred = {
   ContractError,
   ContractErrorCode,
   TransactionSubmissionError,
+  VerificationError,
+  classifyVerificationError,
+  verificationErrorFromApi,
+  safeVerificationMessage,
   CredentialValidationError,
   parseContractError,
+  // Universal WASM helpers
+  initWasm,
+  compileWasm,
+  detectWasmRuntime,
+  isWasmSupported,
+  isStreamingSupported,
+  clearWasmCache,
+  getWasmCacheSize,
+  WasmLoadError,
   telemetry,
 };
 

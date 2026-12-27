@@ -22,6 +22,11 @@ env:
   BB_VERSION: "0.87.0"
   NODE_VERSION: "20"
 
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── Dependency review: advisories, licenses, maintenance ──────────────────
   # Runs early in the matrix to fail fast on dependency violations.
@@ -106,6 +111,24 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Check API reference against contract source
         run: node .github/scripts/check-api-reference.mjs
+      - name: Verify contract error codes compatibility (#967)
+        run: node scripts/verify-contract-errors.mjs
+
+  sdk-layout:
+    name: Canonical SDK layout check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Check canonical SDK layout
+        run: node .github/scripts/check-sdk-layout.mjs
+      - name: Run SDK layout tests
+        run: node --test test/sdk-layout.test.js
 
   # ── Docs: no new process artifacts (issue #684) ──────────────────────────
   # Implementation summaries, status reports and PR descriptions document how a
@@ -133,6 +156,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
+      - name: Verify CSP and security-header configuration (#1085)
+        run: node .github/scripts/check-csp-config.mjs
+
   # ── Docs: component ownership matrix agrees with CODEOWNERS ───────────────
   # The matrix in docs/COMPONENT_OWNERSHIP.md is only useful if its paths,
   # CODEOWNERS rules and owner handles still match the repository. Fails fast —
@@ -153,6 +179,26 @@ jobs:
 
       - name: Test the ownership checker
         run: node --test test/component-ownership.test.js
+
+  # ── Package engines: every package.json agrees on engines.node (#1387) ─────
+  # Monorepo sub-packages drift on the declared Node.js version; this gate keeps
+  # them identical. Pure Node.js, no install step, so it fails fast.
+  package-engines:
+    name: Package engines consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Check engines.node consistency
+        run: node .github/scripts/check-package-engines.mjs
+
+      - name: Test the package engines checker
+        run: node --test .github/scripts/check-package-engines.test.mjs
 
   # ── Environment variable sync & deploy env smoke check (#621) ───────────────
   # Fast static check verifying .env.example stays in sync with code and
@@ -176,20 +222,151 @@ jobs:
         working-directory: frontend
         run: node scripts/validate-deploy-env.mjs --smoke-test
 
+      # Every .env*.example parses as KEY=value and carries no real
+      # credentials (#1385).
+      - name: Validate .env example files
+        run: node --test test/env-example.test.js
+
+  # ── SDK Docs: build API reference and publish to GitHub Pages ─────────────
+  # Generates the browsable TypeDoc API reference from SDK TSDoc on every push
+  # and PR, and publishes to GitHub Pages on main.
+  sdk-docs:
+    name: SDK API reference (TypeDoc)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      # TypeDoc follows the SDK's linked registry clients into sibling package
+      # sources. Install the parent graph so those sources can resolve their
+      # Stellar SDK dependency and the React entry point can resolve React.
+      - name: Install frontend dependency graph
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install SDK dependencies
+        working-directory: frontend/packages/sdk
+        run: pnpm install --frozen-lockfile --ignore-workspace
+
+      - name: Build SDK API reference
+        working-directory: frontend/packages/sdk
+        run: pnpm docs:api
+
+      - name: Upload API reference artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-api-reference
+          path: frontend/packages/sdk/docs/api
+          retention-days: 7
+
+      - name: Setup Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/packages/sdk/docs/api
+
+      - name: Deploy to GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Deploy to gh-pages branch (fallback)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: frontend/packages/sdk/docs/api
+
+  # ── Node.js compatibility matrix: unit and integration suites ─────────────
+  node-matrix:
+    name: Node.js ${{ matrix.node }} unit & integration
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend unit & integration tests
+        working-directory: frontend
+        run: pnpm test
+
+      - name: Run SDK unit tests
+        working-directory: frontend/packages/sdk
+        run: pnpm test
+
+      - name: Install indexer dependencies
+        working-directory: services/indexer
+        run: npm ci
+
+      - name: Build indexer
+        working-directory: services/indexer
+        run: npm run build
+
+      - name: Run indexer unit tests
+        working-directory: services/indexer
+        run: npm test
+
   # ── Contracts: Rust / WASM / Clippy ────────────────────────────────────────
   # Runs in parallel with circuits, frontend, and indexer.
   contracts:
-    name: Contract tests & build
+    name: Contract tests & build (${{ matrix.rust }})
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ["1.91.1", "1.93.1"]
     steps:
       - uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          # Toolchain version is read from rust-toolchain.toml; specifying it
-          # here too lets the action cache by version rather than just "stable".
-          toolchain: "1.93.1"
+          # Test the pinned stable toolchain and the minimum supported Rust
+          # toolchain before contract changes can merge.
+          toolchain: ${{ matrix.rust }}
           targets: wasm32v1-none
           components: clippy
 
@@ -200,7 +377,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ matrix.rust }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-
 
@@ -251,6 +428,11 @@ jobs:
       - name: Build WASM artifacts
         # --locked ensures Cargo.lock is respected exactly (no silent dep upgrades).
         run: cargo build --release --target wasm32v1-none --locked
+
+      - name: Check contract WASM size budgets
+        # Ensures compiled Soroban contract WASM binaries stay within the
+        # network deployment size ceiling (#1109).
+        run: node scripts/check-wasm-size.mjs --budget-file contracts/wasm-size-budgets.json
 
       - name: Lint (clippy)
         # Blocking — clippy warnings are treated as errors for all contract
@@ -317,7 +499,7 @@ jobs:
       - name: Compile circuits
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership date_range; do
+          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation date_range age_verification composite_policy fractional_ownership scoped_credential_proof selective_disclosure; do
             echo "=== $dir ==="
             (cd "$dir" && nargo compile)
           done
@@ -400,6 +582,17 @@ jobs:
         # would be checked against a version nobody declared (#633).
         run: node scripts/stamp-circuit-version.js check-all ../frontend/public/circuits
 
+      - name: Check circuit release consistency
+        run: node ../scripts/check-circuit-release-consistency.mjs
+
+      - name: Upload circuit release consistency report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: circuit-release-report-${{ github.sha }}
+          path: circuits/release-consistency-report.json
+          if-no-files-found: ignore
+
       - name: Check verify-wasm.sh syntax
         run: bash -n ../scripts/verify-wasm.sh
 
@@ -415,10 +608,15 @@ jobs:
       - name: Check benchmark.sh syntax
         run: bash -n ../scripts/benchmark.sh
 
+      - name: Validate toolchain regression manifest and unit tests (#1033)
+        run: |
+          node scripts/toolchain-regression.mjs --check-manifest
+          node --test scripts/toolchain-regression.test.mjs
+
       - name: Run Noir unit tests (nargo test)
         run: |
           export PATH="$HOME/.nargo/bin:$PATH"
-          for dir in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership range_proof date_range; do
+          for dir in lib commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof employment_proof aggregate_proof set_membership non_revocation range_proof date_range age_verification composite_policy fractional_ownership scoped_credential_proof selective_disclosure; do
             echo "=== nargo test $dir ==="
             (cd "$dir" && nargo test)
           done
@@ -636,7 +834,7 @@ jobs:
 
       - name: Build SDK distribution
         working-directory: frontend/packages/sdk
-        run: npx --yes -p tsup -p typescript@5 tsup src/index.ts src/server.ts src/testing.ts --format cjs,esm --dts --clean
+        run: npx --yes -p tsup -p typescript@5 tsup src/index.ts src/server.ts src/testing.ts --format cjs,esm --dts --clean --no-config
 
       # Issue #751: the TypeScript example is documentation, but it has to keep
       # compiling. A renamed export or changed type in the SDK breaks this step
@@ -837,6 +1035,13 @@ jobs:
         env:
           PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
           RPC_URL: https://soroban-testnet.stellar.org
+
+      - name: Run database migration rollback tests (up/down/up) (#1074)
+        run: npm test -- --testPathPattern=db-migration-rollback
+        env:
+          PROOF_REGISTRY_CONTRACT_ID: C000000000000000000000000000000000000000000000000000000000000001
+          RPC_URL: https://soroban-testnet.stellar.org
+          TEST_POSTGRES_URL: postgres://indexer:indexer@localhost:5432/indexer
 
       # One jest run per job, with coverage. The Postgres leg shares a
       # single database across every test in the suite, and beforeEach only
@@ -1083,8 +1288,8 @@ jobs:
         run: node .github/scripts/check-coverage.mjs
         env:
           COVERAGE_DIR: coverage-artifacts
-          # Floor set to the tree's actual merged coverage (lines 21.98%,
-          # functions 70.95%, branches 72.67%, statements 22.00%) — the
+          # Floor set to the tree's actual merged coverage (lines 43.70%,
+          # functions 79.38%, branches 76.75%, statements 43.73%) — the
           # original 80/75/70/80 targets were never enforced because the
           # workflow could not run (the YAML-separator breakage repaired
           # in this branch). Re-measured after merging current main, whose
@@ -1094,7 +1299,7 @@ jobs:
           # coverage-improvement PRs.
           MIN_LINES: "21"
           MIN_FUNCTIONS: "70"
-          MIN_BRANCHES: "70"
+          MIN_BRANCHES: "76"
           MIN_STATEMENTS: "21"
 
       - name: Upload merged coverage summary
@@ -1104,3 +1309,4 @@ jobs:
           name: coverage-summary-${{ github.sha }}
           path: coverage-artifacts
           retention-days: 14
+

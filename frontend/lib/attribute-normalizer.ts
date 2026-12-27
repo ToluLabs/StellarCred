@@ -36,6 +36,46 @@ export const ATTRIBUTE_FIELD_BY_TYPE: Record<CredentialType, string | undefined>
 };
 
 /**
+ * The exact attribute keys the `@stellarcred/issuer` schema accepts for each
+ * credential type. The schemas are `.strict()`, so handing a credential the
+ * whole request-level `attributes` map — which carries a field for every type
+ * in a multi-type request — is rejected as "Unrecognized key".
+ */
+const ATTRIBUTE_KEYS_BY_TYPE: Record<CredentialType, readonly string[]> = {
+  kyc: [],
+  age: ["date_of_birth"],
+  income: ["income"],
+  jurisdiction: ["country_code"],
+  funds: ["balance"],
+  accreditation: ["net_worth"],
+  employment: ["seniority"],
+};
+
+/**
+ * Narrow a request-level `attributes` map down to the keys `type`'s strict
+ * schema accepts, so a multi-credential request (`age` + `funds`, say) can
+ * carry one `date_of_birth` and one `balance` without either credential
+ * tripping the other's "Unrecognized key" rejection.
+ *
+ * Returns a new object; unknown types yield `{}` (the caller validates types
+ * separately). Never mutates the input.
+ */
+export function attributesForType(
+  type: string,
+  attributes: Record<string, string> = {},
+): Record<string, string> {
+  if (!Object.prototype.hasOwnProperty.call(ATTRIBUTE_KEYS_BY_TYPE, type)) return {};
+  const keys = ATTRIBUTE_KEYS_BY_TYPE[type as CredentialType];
+  const filtered: Record<string, string> = {};
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(attributes, key)) {
+      filtered[key] = attributes[key];
+    }
+  }
+  return filtered;
+}
+
+/**
  * Merge the single-value `attribute` shorthand into a full `attributes` map,
  * returning a new object (the input map is never mutated).
  *

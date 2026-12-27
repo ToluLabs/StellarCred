@@ -3,7 +3,13 @@ import os from "os";
 import path from "path";
 import type { Config } from "./config";
 import type { Db } from "./db";
-import { parseBackfillArgs, readCheckpoint, runBackfill, type BackfillOptions } from "./backfill";
+import {
+  AdaptiveBatchSizer,
+  parseBackfillArgs,
+  readCheckpoint,
+  runBackfill,
+  type BackfillOptions,
+} from "./backfill";
 import * as ingester from "./ingester";
 
 const CONTRACT = "CCONTRACT";
@@ -289,5 +295,86 @@ describe("runBackfill", () => {
     const res = await runBackfill(config, asDb, opts(dir), { fetchImpl: flaky, log, sleep });
     expect(res.processed).toBe(1);
     expect(sleep).toHaveBeenCalled();
+  });
+
+  it("grows the batch size on fast sparse pages (#1081)", async () => {
+    const events = [ev(100), ev(2000), ev(2001), ev(2002)];
+    const fetchImpl = makeHorizon(10_000, events) as unknown as jest.Mock;
+    const res = await runBackfill(
+      config,
+      makeDb().asDb,
+      opts(dir, { from: 100, to: 5000, batchSize: 2 }),
+      { fetchImpl: fetchImpl as unknown as typeof fetch, log, sleep }
+    );
+
+    expect(res.processed).toBe(4);
+    const limits = fetchImpl.mock.calls
+      .map(([input]) => new URL(input as string))
+      .filter((u) => u.pathname.includes("/events"))
+      .map((u) => Number(u.searchParams.get("limit")));
+    expect(limits[0]).toBe(2);
+    expect(limits[1]).toBe(3);
+  });
+
+  it("shrinks the batch size on dense ledgers (#1081)", async () => {
+    const events = Array.from({ length: 8 }, (_, i) => ev(100, i));
+    const fetchImpl = makeHorizon(1000, events) as unknown as jest.Mock;
+    const res = await runBackfill(
+      config,
+      makeDb().asDb,
+      opts(dir, { from: 100, to: 100, batchSize: 4 }),
+      { fetchImpl: fetchImpl as unknown as typeof fetch, log, sleep }
+    );
+
+    expect(res.processed).toBe(8);
+    const limits = fetchImpl.mock.calls
+      .map(([input]) => new URL(input as string))
+      .filter((u) => u.pathname.includes("/events"))
+      .map((u) => Number(u.searchParams.get("limit")));
+    expect(limits.slice(0, 3)).toEqual([4, 2, 1]);
+  });
+
+  it("shrinks the batch size when RPC latency is high (#1081)", async () => {
+    const events = [ev(100), ev(110), ev(120), ev(130)];
+    const fetchImpl = makeHorizon(1000, events) as unknown as jest.Mock;
+    const ticks = [0, 5000, 5000, 5001, 5001, 5002];
+    let tick = 0;
+    const now = () => ticks[Math.min(tick++, ticks.length - 1)];
+
+    await runBackfill(
+      config,
+      makeDb().asDb,
+      opts(dir, { from: 100, to: 200, batchSize: 4 }),
+      { fetchImpl: fetchImpl as unknown as typeof fetch, log, sleep, now }
+    );
+
+    const limits = fetchImpl.mock.calls
+      .map(([input]) => new URL(input as string))
+      .filter((u) => u.pathname.includes("/events"))
+      .map((u) => Number(u.searchParams.get("limit")));
+    expect(limits[0]).toBe(4);
+    expect(limits[1]).toBe(2);
+  });
+});
+
+describe("AdaptiveBatchSizer (#1081)", () => {
+  it("grows on fast empty/sparse samples and clamps at max", () => {
+    const sizer = new AdaptiveBatchSizer(10, { maxSize: 25 });
+    expect(sizer.record({ latencyMs: 100, eventCount: 0, ledgerSpan: 0 })).toBe(15);
+    expect(sizer.record({ latencyMs: 100, eventCount: 1, ledgerSpan: 100 })).toBe(23);
+    expect(sizer.record({ latencyMs: 100, eventCount: 0, ledgerSpan: 0 })).toBe(25);
+  });
+
+  it("shrinks on dense or slow samples and clamps at min", () => {
+    const sizer = new AdaptiveBatchSizer(20, { minSize: 4 });
+    expect(sizer.record({ latencyMs: 100, eventCount: 50, ledgerSpan: 10 })).toBe(10);
+    expect(sizer.record({ latencyMs: 5000, eventCount: 1, ledgerSpan: 100 })).toBe(5);
+    expect(sizer.record({ latencyMs: 5000, eventCount: 1, ledgerSpan: 100 })).toBe(4);
+    expect(sizer.record({ latencyMs: 5000, eventCount: 1, ledgerSpan: 100 })).toBe(4);
+  });
+
+  it("keeps the size steady for normal mid-density pages", () => {
+    const sizer = new AdaptiveBatchSizer(8);
+    expect(sizer.record({ latencyMs: 200, eventCount: 2, ledgerSpan: 11 })).toBe(8);
   });
 });

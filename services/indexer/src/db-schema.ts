@@ -148,6 +148,26 @@ export function buildSchema(dialect: SqlDialect): Schema {
   const seedSchemaVersion = `INSERT ${dialect.insertIgnorePrefix}INTO schema_version (id, version)
   VALUES (1, ${CURRENT_SCHEMA_VERSION})${dialect.conflictDoNothing}`;
 
+  // Dead-letter queue for malformed or failing contract events (#1071).
+  const deadLetterEvents = `CREATE TABLE IF NOT EXISTS dead_letter_events (
+  ${column("id", dialect.submissionIdType)},
+  ${column("event_key", "TEXT", { notNull: true })},
+  ${column("contract_id", "TEXT", { notNull: true, default: "''" })},
+  ${column("ledger_sequence", int, { notNull: true, default: "0" })},
+  ${column("tx_hash", "TEXT", { notNull: true, default: "''" })},
+  ${column("raw_payload", "TEXT", { notNull: true })},
+  ${column("error_code", "TEXT", { notNull: true, default: "'malformed_event'" })},
+  ${column("error_message", "TEXT", { notNull: true })},
+  ${column("attempts", "INTEGER", { notNull: true, default: "1" })},
+  ${column("max_attempts", "INTEGER", { notNull: true, default: "5" })},
+  ${column("status", "TEXT", { notNull: true, default: "'pending'" })},
+  ${column("next_retry_at", int, { notNull: true, default: "0" })},
+  ${column("created_at", dialect.createdAtType)},
+  ${column("updated_at", dialect.createdAtType)},
+  ${column("resolved_at", dialect.timestampType)},
+  UNIQUE (event_key)
+)`;
+
   const tables = [
     claims,
     ledgerCursor,
@@ -159,12 +179,15 @@ export function buildSchema(dialect: SqlDialect): Schema {
     appSubmissions,
     webhookSubscriptions,
     webhookDeliveries,
+    deadLetterEvents,
     `CREATE INDEX IF NOT EXISTS idx_app_submissions_status
   ON app_submissions (status)`,
     `CREATE INDEX IF NOT EXISTS idx_webhook_subscriptions_wallet_type
   ON webhook_subscriptions (wallet, credential_type)`,
     `CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
   ON webhook_deliveries (delivered_at, next_attempt_at, attempts)`,
+    `CREATE INDEX IF NOT EXISTS idx_dead_letter_events_status_retry
+  ON dead_letter_events (status, next_retry_at)`,
   ].join(";\n\n");
 
   const indexes = [

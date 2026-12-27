@@ -1,0 +1,20 @@
+{
+  "$schema": "https://stellarcred.xyz/schemas/wasm-size-budgets.v1.json",
+  "description": "Per-contract Soroban WASM size ceilings (#1109). Standard contracts stay under 64 KiB; the two feature-dense contracts are budgeted comfortably below the 128 KiB Soroban protocol limit: credential_verifier embeds the UltraHonk BN254 verifier, and proof_registry carries fee tiers, partner rebates, presentation nonces, batch/aggregate submission and the record migrations (50 entry points).",
+  "defaultMaxBytes": 65536,
+  "warnRatio": 0.9,
+  "contracts": {
+    "credential_verifier": {
+      "maxBytes": 110592
+    },
+    "gated_pool": {
+      "maxBytes": 65536
+    },
+    "issuer_registry": {
+      "maxBytes": 65536
+    },
+    "proof_registry": {
+      "maxBytes": 110592
+    }
+  }
+}

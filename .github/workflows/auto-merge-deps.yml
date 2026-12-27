@@ -23,6 +23,11 @@ permissions:
 env:
   AUTOMERGE_LABEL: ${{ vars.AUTOMERGE_DEPS_LABEL || 'deps' }}
 
+
+concurrency:
+  group: auto-merge-deps-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   auto-merge-deps:
     name: Evaluate & Auto-merge Minor Dependencies
@@ -179,3 +184,4 @@ jobs:
                 console.log(`CI checks still in progress for PR #${prNumber}. Auto-merge will trigger once checks complete.`);
               }
             }
+

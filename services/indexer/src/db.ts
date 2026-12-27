@@ -35,6 +35,15 @@ export {
   type ReadReplicaRouterOptions,
   type ReadReplicaRouterStats,
 } from "./db-router";
+export {
+  INDEXER_MIGRATIONS,
+  readSchemaVersion,
+  runMigrationsDown,
+  runMigrationsUp,
+  verifyMigrationRollbackCycle,
+  type MigrationCycleReport,
+  type MigrationStep,
+} from "./db-migrations";
 
 // ── Factory ────────────────────────────────────────────────────────────────
 

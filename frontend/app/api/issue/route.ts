@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { previewCredential, type CredentialType } from "@stellarcred/issuer";
+import { attributesForType } from "@/lib/attribute-normalizer";
 import { bodyErrorResponse } from "@/lib/request-limits";
 import { logger, stripSensitiveFields, resolveRequestId } from "@/lib/logger";
 import { recordIssuance } from "@/lib/metrics";
@@ -26,6 +27,7 @@ import {
 import { enforceIpRateLimit, enforceWalletRateLimit } from "./handlers/rateLimit";
 import { runIssuanceFlow } from "./handlers/issuanceFlow";
 import { authenticateTenant, authErrorResponse } from "@/app/api/_middleware";
+import { classifyVerificationError, verificationErrorFromApi } from "@/packages/sdk/src/errors";
 
 /**
  * POST /api/issue — thin dispatcher.
@@ -127,9 +129,21 @@ function replayIdempotencyRecord(record: IdempotencyRecord, requestId: string): 
   );
 }
 
-/** Render a validation verdict as the JSON error response callers expect. */
+/** Render a validation verdict as a typed, non-echoing error response. */
 function failureResponse(failure: ValidationFailure): NextResponse {
-  return NextResponse.json({ error: failure.error }, { status: failure.status });
+  const error = verificationErrorFromApi(failure.status, {
+    code: failure.code,
+    error: failure.error,
+  });
+  return NextResponse.json(
+    {
+      error: failure.code === undefined ? error.message : failure.error,
+      code: error.code,
+      category: error.category,
+      retryable: error.retryable,
+    },
+    { status: failure.status },
+  );
 }
 
 async function executeRequest(
@@ -241,7 +255,7 @@ async function executeRequest(
             issuerId: validated.request.issuerId,
             issuerName: validated.request.issuerName,
             expiry: validated.request.expiry,
-            attribute: validated.request.attributes,
+            attribute: attributesForType(type, validated.request.attributes),
             claimParams: validated.request.claimParams,
           }),
         ),
@@ -249,7 +263,21 @@ async function executeRequest(
       outcome = "success";
       return sendResponse(NextResponse.json({ preview: true, credentials: previews }));
     } catch (e) {
-      return sendResponse(NextResponse.json({ error: (e as Error).message }, { status: 400 }));
+      const error = classifyVerificationError(e, {
+        fallbackCategory: "invalid_input",
+        fallbackCode: "invalid_credential",
+      });
+      return sendResponse(
+        NextResponse.json(
+          {
+            error: error.message,
+            code: error.code,
+            category: error.category,
+            retryable: error.retryable,
+          },
+          { status: error.httpStatus ?? 400 },
+        ),
+      );
     }
   }
 

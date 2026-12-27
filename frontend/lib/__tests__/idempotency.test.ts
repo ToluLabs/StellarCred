@@ -286,7 +286,7 @@ describe("idempotency store", () => {
     });
 
     it("settling shares only the produced minimal record", async () => {
-      idempotencyInFlightBegin("key-1");
+      void idempotencyInFlightBegin("key-1");
       const joined = idempotencyInFlightBegin("key-1")!;
       const record = makeRecord();
       idempotencyInFlightSettle("key-1", record);
@@ -295,7 +295,7 @@ describe("idempotency store", () => {
     });
 
     it("a settled slot allows the next caller to become a new leader", async () => {
-      idempotencyInFlightBegin("key-1");
+      void idempotencyInFlightBegin("key-1");
       const joined = idempotencyInFlightBegin("key-1")!;
       idempotencyInFlightSettle("key-1", makeRecord());
       await joined;
@@ -303,7 +303,7 @@ describe("idempotency store", () => {
     });
 
     it("failing rejects waiting duplicates", async () => {
-      idempotencyInFlightBegin("key-1");
+      void idempotencyInFlightBegin("key-1");
       const joined = idempotencyInFlightBegin("key-1")!;
       idempotencyInFlightFail("key-1", new Error("boom"));
       await expect(joined).rejects.toThrow("boom");
@@ -311,7 +311,7 @@ describe("idempotency store", () => {
     });
 
     it("clear resets in-flight slots", () => {
-      idempotencyInFlightBegin("key-1");
+      void idempotencyInFlightBegin("key-1");
       expect(idempotencyInFlightSize()).toBe(1);
       idempotencyClear();
       expect(idempotencyInFlightSize()).toBe(0);
@@ -327,11 +327,11 @@ describe("idempotency store", () => {
       const now = Date.now();
       const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
 
-      idempotencyInFlightBegin("key-1");
+      void idempotencyInFlightBegin("key-1");
       const joined = idempotencyInFlightBegin("key-1")!;
 
       nowSpy.mockReturnValue(now + 61_000);
-      idempotencyInFlightBegin("key-2");
+      void idempotencyInFlightBegin("key-2");
 
       await expect(joined).rejects.toThrow("idempotency in-flight slot expired");
       expect(idempotencyInFlightSize()).toBe(1);

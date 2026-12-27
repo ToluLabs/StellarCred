@@ -36,6 +36,7 @@ import {
 } from "@/lib/issuer-service";
 import { readJsonBody, type BodyResult } from "@/lib/request-limits";
 import { validateTenantCredentialTypes, type Tenant } from "@/lib/tenancy";
+import type { VerificationErrorCode } from "@/packages/sdk/src/errors";
 
 const SIM_ACCOUNT =
   env.NEXT_PUBLIC_ISSUER_ADDRESS ?? "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -90,6 +91,7 @@ export interface IssueRequest extends NormalizedIssueRequest {
 export interface ValidationFailure {
   status: 400 | 401 | 403 | 500;
   error: string;
+  code?: VerificationErrorCode;
 }
 
 export type ValidationResult =
@@ -221,6 +223,7 @@ export function validateIssueRequest(
       ok: false,
       failure: {
         status: 403,
+        code: "tenant_issuer_mismatch",
         error: `Unauthorized issuerId for tenant '${tenant.id}'. Configured issuerId is '${tenant.config.issuerId}'.`,
       },
     };
@@ -233,6 +236,7 @@ export function validateIssueRequest(
         ok: false,
         failure: {
           status: 403,
+          code: "tenant_credential_not_allowed",
           error: `Tenant '${tenant.id}' is not authorized to issue credential type '${typeCheck.disallowedType}'.`,
         },
       };
@@ -244,14 +248,15 @@ export function validateIssueRequest(
 
 /**
  * Resolve the tenant's signing key and build a client for it. Untenanted
- * requests return `undefined`, which makes the issuer service fall back to the
- * server's own key.
+ * requests resolve the deployment's own key through the same secrets-provider
+ * path (Vault KV in production, env fallback locally, demo key of last
+ * resort), so every issuance is signed by the key the secrets provider
+ * reports rather than a separately constructed demo client.
  */
 export async function resolveIssuerClient(
   tenant: Tenant | null | undefined,
-): Promise<IssuerClient | undefined> {
-  if (!tenant) return undefined;
-  const signingKey = await resolveIssuerSigningKey(tenant.config.signingKeySecretRef);
+): Promise<IssuerClient> {
+  const signingKey = await resolveIssuerSigningKey(tenant?.config.signingKeySecretRef);
   return createIssuerClient(signingKey);
 }
 
@@ -282,6 +287,7 @@ export async function validateIssuerRegistration(
   if (!equals(registered, localKey)) {
     return {
       status: 403,
+      code: "issuer_key_mismatch",
       error:
         "ISSUER_PRIVATE_KEY does not match the selected issuer's registered public key on IssuerRegistry. Choose the issuer that matches your server key, or update ISSUER_PRIVATE_KEY.",
     };

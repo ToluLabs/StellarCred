@@ -1,0 +1,73 @@
+# Mutual TLS (mTLS) override for internal indexer <-> PostgreSQL traffic (#1097).
+#
+# Usage:
+#   1. Generate CA, server, and client certificates:
+#        bash scripts/generate-mtls-certs.sh ./certs/mtls
+#   2. Start the stack with mTLS enforced:
+#        docker compose -f docker-compose.yml -f docker-compose.mtls.yml up -d
+#
+# See docs/security/INDEXER_DATABASE_MTLS.md for full production setup,
+# certificate rotation, and verification procedures.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-indexer}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-indexer}
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/postgresql.mtls.conf:/etc/postgresql/postgresql.conf:ro
+      - ./docker/postgres/pg_hba.mtls.conf:/etc/postgresql/pg_hba.conf:ro
+      - ${MTLS_CERTS_DIR:-./certs/mtls}/ca.crt:/etc/postgresql/certs/ca.crt:ro
+      - ${MTLS_CERTS_DIR:-./certs/mtls}/server.crt:/etc/postgresql/certs/server.crt:ro
+      - ${MTLS_CERTS_DIR:-./certs/mtls}/server.key:/etc/postgresql/certs/server.key:ro
+    networks:
+      - internal_db
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-indexer} -d ${POSTGRES_DB:-indexer}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  indexer:
+    environment:
+      DB_DRIVER: postgres
+      DATABASE_URL: postgres://${POSTGRES_USER:-indexer}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-indexer}
+      DB_SSL_MODE: verify-full
+      DB_SSL_CA_PATH: /run/secrets/mtls/ca.crt
+      DB_SSL_CERT_PATH: /run/secrets/mtls/indexer.crt
+      DB_SSL_KEY_PATH: /run/secrets/mtls/indexer.key
+      DB_SSL_MIN_VERSION: TLSv1.3
+      DB_SSL_SERVER_NAME: postgres
+    volumes:
+      - ${MTLS_CERTS_DIR:-./certs/mtls}/ca.crt:/run/secrets/mtls/ca.crt:ro
+      - ${MTLS_CERTS_DIR:-./certs/mtls}/indexer.crt:/run/secrets/mtls/indexer.crt:ro
+      - ${MTLS_CERTS_DIR:-./certs/mtls}/indexer.key:/run/secrets/mtls/indexer.key:ro
+    networks:
+      - default
+      - internal_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+networks:
+  internal_db:
+    driver: bridge
+    internal: true
+
+volumes:
+  postgres_data:

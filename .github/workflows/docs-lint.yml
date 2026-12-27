@@ -1,0 +1,79 @@
+name: Docs lint
+
+# ── Automated spell checking and markdown linting (#1108) ───────────────────
+# Runs cspell and markdownlint-cli on every markdown file in the repo to catch
+# typos, inconsistent formatting, and broken relative links before they reach
+# main. Fast (~30 s) and entirely self-contained — no build required.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "**/*.mdx"
+      - ".cspell.json"
+      - ".markdownlint.json"
+      - ".github/workflows/docs-lint.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "**/*.mdx"
+      - ".cspell.json"
+      - ".markdownlint.json"
+      - ".github/workflows/docs-lint.yml"
+  # Allow manual trigger so contributors can run it on demand.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+
+jobs:
+  markdownlint:
+    name: Markdown lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install markdownlint-cli
+        run: npm install --global markdownlint-cli@0.41.0
+
+      - name: Lint markdown files
+        run: |
+          markdownlint \
+            --config .markdownlint.json \
+            --ignore CHANGELOG.md \
+            --ignore node_modules \
+            --ignore .git \
+            --ignore frontend/.next \
+            --ignore target \
+            "**/*.md"
+
+  spellcheck:
+    name: Spell check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install cspell
+        run: npm install --global cspell@8.19.4
+
+      - name: Run spell check
+        run: cspell --config .cspell.json "**/*.md"
