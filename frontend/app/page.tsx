@@ -11,25 +11,22 @@ import {
   IconRouteSquare,
 } from "@tabler/icons-react";
 import { CredentialCard } from "@/components/CredentialCard";
+import { getTranslations } from "next-intl/server";
 
-export const metadata: Metadata = {
-  title: "StellarCred — Prove anything. Reveal nothing.",
-  description:
-    "Zero-knowledge credentials on Stellar. Prove facts about yourself without the underlying data ever touching the chain.",
-  openGraph: {
-    title: "StellarCred — Prove anything. Reveal nothing.",
-    description:
-      "Zero-knowledge credentials on Stellar. Prove facts about yourself without the underlying data ever touching the chain.",
-    siteName: "StellarCred",
-    type: "website",
-  },
-  twitter: {
-    card: "summary",
-    title: "StellarCred — Prove anything. Reveal nothing.",
-    description:
-      "Zero-knowledge credentials on Stellar. Prove facts about yourself without the underlying data ever touching the chain.",
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("meta");
+  return {
+    title: t("title"),
+    description: t("description"),
+    openGraph: {
+      title: t("title"),
+      description: t("description"),
+      siteName: "StellarCred",
+      type: "website",
+    },
+    twitter: { card: "summary", title: t("title"), description: t("description") },
+  };
+}
 
 const ECOSYSTEM = ["LendFi", "StellarSwap", "PayrollX", "RWA Market", "TreasuryHub"];
 
@@ -59,38 +56,36 @@ const STEPS = [
   {
     n: "01",
     icon: <IconFingerprint size={20} stroke={1.5} color="var(--accent)" />,
-    title: "Issue",
-    body: "A trusted issuer signs a credential to your wallet. It lives on your device — never on a server.",
+    titleKey: "how_it_works.step_01_title",
+    bodyKey: "how_it_works.step_01_body",
   },
   {
     n: "02",
     icon: <IconBolt size={20} stroke={1.5} color="var(--accent)" />,
-    title: "Prove",
-    body: "Generate a zero-knowledge proof locally in your browser. Only the claim leaves; the data behind it never does.",
+    titleKey: "how_it_works.step_02_title",
+    bodyKey: "how_it_works.step_02_body",
   },
   {
     n: "03",
     icon: <IconCloudUpload size={20} stroke={1.5} color="var(--accent)" />,
-    title: "Verify",
-    body: "Any Stellar protocol reads ProofRegistry on-chain. One proof, valid across every protocol, for 30 days.",
+    titleKey: "how_it_works.step_03_title",
+    bodyKey: "how_it_works.step_03_body",
   },
 ];
 
 const STATS = [
-  { value: "4",        label: "Credential types" },
-  { value: "UltraHonk", label: "ZK proof system" },
-  { value: "~10s",    label: "Proof generation" },
-  { value: "30 days", label: "Proof validity" },
-];
+  { value: "4", labelKey: "stats.types" },
+  { value: "UltraHonk", labelKey: "stats.system" },
+  { value: "~10s", labelKey: "stats.generation" },
+  { valueKey: "stats.validityValue", labelKey: "stats.validity" },
+] as const;
 
-export default function Home() {
+export default async function Home() {
+  const t = await getTranslations("home");
   return (
     <>
       {/* ── Hero ─────────────────────────────────────────────────────── */}
-      <section
-        className="reveal"
-        style={{ paddingTop: "3rem" }}
-      >
+      <section className="reveal" style={{ paddingTop: "3rem" }}>
         {/* eyebrow chip */}
         <div style={{ marginBottom: "2rem" }}>
           <span
@@ -107,34 +102,28 @@ export default function Home() {
             }}
           >
             <IconShieldLock size={13} stroke={2} />
-            Zero-knowledge credentials · Stellar testnet
+            {t("hero.badge")}
           </span>
         </div>
 
-        <div
-          className="grid grid-2"
-          style={{ alignItems: "center", gap: "4rem" }}
-        >
+        <div className="grid grid-2" style={{ alignItems: "center", gap: "4rem" }}>
           {/* left: copy */}
           <div>
             <h1 style={{ marginBottom: "1.25rem" }}>
-              Prove anything.{" "}
-              <span className="gradient-text">Reveal&nbsp;nothing.</span>
+              {t("hero.title_part1")} <span className="gradient-text">{t("hero.title_part2")}</span>
             </h1>
 
             <p className="lead" style={{ maxWidth: 480, marginBottom: "2rem" }}>
-              Hold a credential from a trusted issuer, generate an UltraHonk
-              zero-knowledge proof locally, and verify your claim on Stellar —
-              without the underlying data ever touching the chain.
+              {t("hero.subtitle")}
             </p>
 
             <div className="row" style={{ gap: "0.65rem", flexWrap: "wrap" }}>
               <Link href="/apps" className="btn btn-primary btn-lg">
-                See the demo
+                {t("hero.cta_demo")}
                 <IconArrowRight size={16} />
               </Link>
               <Link href="/verify" className="btn btn-secondary btn-lg">
-                Get a credential
+                {t("hero.cta_credential")}
               </Link>
             </div>
           </div>
@@ -142,17 +131,17 @@ export default function Home() {
           {/* right: credential card */}
           <div style={{ display: "flex", justifyContent: "right" }}>
             <CredentialCard
-              issuer="StellarCred Authority"
-              type="Identity Credential"
+              issuer={t("card.issuer")}
+              type={t("card.type")}
               holder="GA7X…K3NP"
               fields={[
-                { label: "KYC status",   value: "verified" },
-                { label: "Age",          value: null },
-                { label: "Country",      value: null },
-                { label: "Income range", value: null },
+                { label: t("card.kycStatus"), value: t("card.verified") },
+                { label: t("card.age"), value: null },
+                { label: t("card.country"), value: null },
+                { label: t("card.incomeRange"), value: null },
               ]}
               proofHash="0x4a3f8b2c00d9e1"
-              validity="valid 30 days"
+              validity={t("card.validity")}
             />
           </div>
         </div>
@@ -160,10 +149,12 @@ export default function Home() {
         {/* stats strip */}
         <div className="stats-strip reveal" style={{ marginTop: "3.5rem" }}>
           {STATS.map((s, i) => (
-            <div key={s.label} style={{ display: "contents" }}>
+            <div key={s.labelKey} style={{ display: "contents" }}>
               <div className="stat-item">
-                <span className="stat-value gradient-text">{s.value}</span>
-                <span className="stat-label">{s.label}</span>
+                <span className="stat-value gradient-text">
+                  {"value" in s ? s.value : t(s.valueKey)}
+                </span>
+                <span className="stat-label">{t(s.labelKey)}</span>
               </div>
               {i < STATS.length - 1 && <div className="stat-divider" />}
             </div>
@@ -174,8 +165,10 @@ export default function Home() {
       {/* ── How it works ─────────────────────────────────────────────── */}
       <section style={{ marginTop: "8rem" }}>
         <div style={{ marginBottom: "2.5rem" }}>
-          <p className="eyebrow" style={{ marginBottom: "0.75rem" }}>Protocol</p>
-          <h2>How StellarCred works</h2>
+          <p className="eyebrow" style={{ marginBottom: "0.75rem" }}>
+            {t("how_it_works.eyebrow")}
+          </p>
+          <h2>{t("how_it_works.title")}</h2>
         </div>
 
         <div className="grid grid-3" style={{ gap: "1.25rem" }}>
@@ -201,9 +194,9 @@ export default function Home() {
               </div>
               <div>
                 <p className="feature-num">{s.n}</p>
-                <h3 style={{ marginBottom: "0.5rem" }}>{s.title}</h3>
+                <h3 style={{ marginBottom: "0.5rem" }}>{t(s.titleKey)}</h3>
                 <p className="muted" style={{ fontSize: "0.9rem", lineHeight: 1.65 }}>
-                  {s.body}
+                  {t(s.bodyKey)}
                 </p>
               </div>
             </div>
@@ -214,11 +207,12 @@ export default function Home() {
       {/* ── Verified once. Trusted everywhere. ───────────────────────── */}
       <section style={{ marginTop: "8rem" }}>
         <div style={{ marginBottom: "2rem" }}>
-          <p className="eyebrow" style={{ marginBottom: "0.75rem" }}>Infrastructure</p>
-          <h2>Verified once. Trusted everywhere.</h2>
+          <p className="eyebrow" style={{ marginBottom: "0.75rem" }}>
+            {t("trusted_everywhere.eyebrow")}
+          </p>
+          <h2>{t("trusted_everywhere.title")}</h2>
           <p className="lead" style={{ fontSize: "1rem", marginTop: "0.5rem" }}>
-            Any protocol on Stellar can verify your credentials in one contract
-            call. No API. No backend. No re-verification.
+            {t("trusted_everywhere.subtitle_full")}
           </p>
         </div>
 
@@ -227,10 +221,7 @@ import { StellarCred } from "@stellarcred/sdk";
 
 const canDeposit = await StellarCred.hasClaim(wallet, "kyc");`}</CodeBlock>
 
-        <div
-          className="row"
-          style={{ gap: "0.6rem", flexWrap: "wrap", marginTop: "1.75rem" }}
-        >
+        <div className="row" style={{ gap: "0.6rem", flexWrap: "wrap", marginTop: "1.75rem" }}>
           {ECOSYSTEM.map((name) => (
             <span
               key={name}
@@ -252,8 +243,10 @@ const canDeposit = await StellarCred.hasClaim(wallet, "kyc");`}</CodeBlock>
       {/* ── Two ways to get verified ─────────────────────────────────── */}
       <section style={{ marginTop: "8rem" }}>
         <div style={{ marginBottom: "2.5rem" }}>
-          <p className="eyebrow" style={{ marginBottom: "0.75rem" }}>Flows</p>
-          <h2>Two ways to get verified</h2>
+          <p className="eyebrow" style={{ marginBottom: "0.75rem" }}>
+            {t("trusted_everywhere.flowsEyebrow")}
+          </p>
+          <h2>{t("trusted_everywhere.flowsTitle")}</h2>
         </div>
 
         <div className="grid grid-2" style={{ gap: "1.25rem" }}>
@@ -273,14 +266,17 @@ const canDeposit = await StellarCred.hasClaim(wallet, "kyc");`}</CodeBlock>
               <IconUserCheck size={20} stroke={1.5} color="var(--accent)" />
             </div>
             <div>
-              <h3 style={{ marginBottom: "0.5rem" }}>Verify directly</h3>
+              <h3 style={{ marginBottom: "0.5rem" }}>{t("trusted_everywhere.direct_verify")}</h3>
               <p className="muted" style={{ fontSize: "0.9rem", lineHeight: 1.65 }}>
-                Visit StellarCred before using any app. Your credentials work
-                everywhere, instantly.
+                {t("trusted_everywhere.direct_verify_body")}
               </p>
             </div>
-            <Link href="/verify" className="btn btn-primary btn-sm" style={{ alignSelf: "flex-start" }}>
-              Get verified
+            <Link
+              href="/verify"
+              className="btn btn-primary btn-sm"
+              style={{ alignSelf: "flex-start" }}
+            >
+              {t("trusted_everywhere.get_verified")}
               <IconArrowRight size={14} />
             </Link>
           </div>
@@ -301,10 +297,11 @@ const canDeposit = await StellarCred.hasClaim(wallet, "kyc");`}</CodeBlock>
               <IconRouteSquare size={20} stroke={1.5} color="var(--accent)" />
             </div>
             <div>
-              <h3 style={{ marginBottom: "0.5rem" }}>Verify through an app</h3>
+              <h3 style={{ marginBottom: "0.5rem" }}>
+                {t("trusted_everywhere.verify_through_app")}
+              </h3>
               <p className="muted" style={{ fontSize: "0.9rem", lineHeight: 1.65 }}>
-                Apps that integrate StellarCred show a &ldquo;Verify&rdquo; button.
-                Complete verification and return automatically.
+                {t("trusted_everywhere.verify_through_app_body")}
               </p>
             </div>
             <div
@@ -330,39 +327,48 @@ const canDeposit = await StellarCred.hasClaim(wallet, "kyc");`}</CodeBlock>
       <section style={{ marginTop: "8rem" }}>
         <div style={{ marginBottom: "2.5rem" }}>
           <p className="eyebrow row" style={{ marginBottom: "0.75rem", gap: "0.4rem" }}>
-            <IconCode size={13} stroke={2} /> Developers
+            <IconCode size={13} stroke={2} /> {t("developers.eyebrow")}
           </p>
-          <h2>Built for developers</h2>
+          <h2>{t("developers.title")}</h2>
         </div>
 
         <div className="grid grid-3" style={{ gap: "1.25rem" }}>
-          <div className="card" style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+          <div
+            className="card"
+            style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}
+          >
             <p className="feature-num">01</p>
-            <h3 style={{ fontSize: "1rem" }}>Require a claim</h3>
+            <h3 style={{ fontSize: "1rem" }}>{t("developers.claim")}</h3>
             <CodeBlock>{`stellarcred.hasClaim(
   wallet, 'kyc'
 )`}</CodeBlock>
           </div>
-          <div className="card" style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+          <div
+            className="card"
+            style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}
+          >
             <p className="feature-num">02</p>
-            <h3 style={{ fontSize: "1rem" }}>Redirect if needed</h3>
+            <h3 style={{ fontSize: "1rem" }}>{t("developers.redirect")}</h3>
             <CodeBlock>{`StellarCred.buildVerifyUrl({
   returnUrl,
   claim: 'kyc'
 })`}</CodeBlock>
           </div>
-          <div className="card" style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+          <div
+            className="card"
+            style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}
+          >
             <p className="feature-num">03</p>
-            <h3 style={{ fontSize: "1rem" }}>User returns verified</h3>
+            <h3 style={{ fontSize: "1rem" }}>{t("developers.verified")}</h3>
             <p className="muted" style={{ fontSize: "0.875rem", lineHeight: 1.65 }}>
-              On-chain proof, read in one call. No backend needed.
+              {t("developers.verified_body")}
             </p>
           </div>
         </div>
 
         <div style={{ marginTop: "1.75rem" }}>
           <Link href="/developers" className="btn btn-secondary btn-sm">
-            Read the developer docs
+            {t("developers.learn_more")}
             <IconArrowRight size={14} />
           </Link>
         </div>
@@ -374,26 +380,29 @@ const canDeposit = await StellarCred.hasClaim(wallet, "kyc");`}</CodeBlock>
           style={{
             padding: "3rem",
             borderRadius: "var(--radius-xl)",
-            background: "linear-gradient(135deg, rgba(62,207,142,0.06) 0%, rgba(62,207,142,0.02) 100%)",
+            background:
+              "linear-gradient(135deg, rgba(62,207,142,0.06) 0%, rgba(62,207,142,0.02) 100%)",
             border: "1px solid rgba(62,207,142,0.15)",
             textAlign: "center",
           }}
         >
-          <h2 style={{ marginBottom: "0.75rem" }}>Ready to try it?</h2>
+          <h2 style={{ marginBottom: "0.75rem" }}>{t("cta.title")}</h2>
           <p
             className="muted"
             style={{ marginBottom: "2rem", maxWidth: 440, margin: "0 auto 2rem" }}
           >
-            Connect a Stellar wallet on testnet, get a credential, generate
-            your first on-chain ZK proof in under a minute.
+            {t("cta.subtitle")}
           </p>
-          <div className="row" style={{ justifyContent: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+          <div
+            className="row"
+            style={{ justifyContent: "center", gap: "0.65rem", flexWrap: "wrap" }}
+          >
             <Link href="/verify" className="btn btn-primary btn-lg">
-              Get started
+              {t("cta.get_started")}
               <IconArrowRight size={16} />
             </Link>
             <Link href="/holder" className="btn btn-secondary btn-lg">
-              Open dashboard
+              {t("cta.dashboard")}
             </Link>
           </div>
         </div>

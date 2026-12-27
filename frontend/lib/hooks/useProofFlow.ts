@@ -18,8 +18,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Credential } from "../credential";
 
 import { proveOffMainThread, type ProofStageProgress } from "../proof-client";
+import { isCryptoSupported, isWebAssemblySupported } from "../browser-compatibility";
 import { CircuitVersionMismatchError } from "../circuit-versions";
-import { withTimeout, ProofTimeoutError, DEFAULT_PROOF_TIMEOUT_MS } from "../proof-timeout";
+import { withTimeout, ProofTimeoutError } from "../proof-timeout";
+import { ProofResourceError, proofDeadlineMs } from "../proof-guard";
 import {
   submitProof as defaultSubmitProof,
   preflightSubmitProof,
@@ -63,10 +65,7 @@ export type SubmitFn = (params: {
   vkVersion?: number;
 }) => Promise<string>;
 
-export function useProofFlow(
-  cred: Credential | null,
-  submitFn: SubmitFn = defaultSubmitProof,
-) {
+export function useProofFlow(cred: Credential | null, submitFn: SubmitFn = defaultSubmitProof) {
   const [stage, setStage] = useState<Stage>("idle");
   const [proof, setProof] = useState<{ proof: Uint8Array; publicInputs: Uint8Array } | null>(null);
   const [txHash, setTxHash] = useState("");
@@ -98,10 +97,7 @@ export function useProofFlow(
   const startElapsedTimer = useCallback((from: number) => {
     if (timerRef.current) clearInterval(timerRef.current);
     setElapsed(0);
-    timerRef.current = setInterval(
-      () => setElapsed(Math.floor((Date.now() - from) / 1000)),
-      1000,
-    );
+    timerRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - from) / 1000)), 1000);
   }, []);
   const stopElapsedTimer = useCallback(() => {
     if (!timerRef.current) return;
@@ -131,6 +127,39 @@ export function useProofFlow(
       const { signal } = controller;
       if (!cred) return;
 
+      if (!isWebAssemblySupported()) {
+        const errorMsg =
+          "WebAssembly is not supported in this browser. Zero-knowledge proof generation requires WebAssembly. Please switch to a supported browser (Chrome, Firefox, Safari, Edge) or use Preview Mode.";
+        setError({
+          ...parseContractError({
+            category: "configuration_error",
+            code: "wasm_unavailable",
+            retryable: false,
+          }),
+          friendly: errorMsg,
+        });
+        setErrorPhase("proving");
+        setStage("error");
+        toast.error("Browser capability missing: WebAssembly is required for proof generation.");
+        return;
+      }
+      if (!isCryptoSupported()) {
+        const errorMsg =
+          "WebCrypto is not supported in this browser. Cryptographic proof generation requires secure random number generation. Please switch to a modern browser or use HTTPS.";
+        setError({
+          ...parseContractError({
+            category: "configuration_error",
+            code: "webcrypto_unavailable",
+            retryable: false,
+          }),
+          friendly: errorMsg,
+        });
+        setErrorPhase("proving");
+        setStage("error");
+        toast.error("Browser capability missing: WebCrypto is required for proof generation.");
+        return;
+      }
+
       setRpcIssue(null);
       // The worker's first non-witness progress message also restarts the
       // elapsed clock, matching the previous flow's per-stage timing.
@@ -138,7 +167,7 @@ export function useProofFlow(
 
       toast.info(`Generating proof for ${cred.title}…`);
 
-      (async () => {
+      void (async () => {
         try {
           setStage("witness");
           startElapsedTimer(Date.now());
@@ -169,7 +198,17 @@ export function useProofFlow(
                   },
                 },
               ),
-            { signal, timeoutMs: DEFAULT_PROOF_TIMEOUT_MS },
+            // The deadline comes from the request's resource guard, not a fixed
+            // constant: an aggregate job (two credentials in one proof) is
+            // allowed longer, and every deadline is clamped to the hard ceiling
+            // in PROOF_RESOURCE_LIMITS (issue #943).
+            {
+              signal,
+              timeoutMs: proofDeadlineMs({
+                credentialType: cred.type,
+                credential: cred as unknown as Record<string, unknown>,
+              }),
+            },
           );
           if (signal.aborted) return;
 
@@ -184,10 +223,9 @@ export function useProofFlow(
           // point is that stalled provers fail visibly, not as a generic error.
           if (e instanceof ProofTimeoutError) {
             setError({
-              code: null,
+              ...parseContractError(e),
               friendly:
                 "Proof generation timed out. The prover took too long — this can happen on slow devices or with large circuits. Please try again.",
-              raw: e.message,
             });
             setErrorPhase("timeout");
             setStage("error");
@@ -195,19 +233,30 @@ export function useProofFlow(
             toast.error("Proof timed out — please try again.");
             return;
           }
+          // An oversized request (#943) never reached the prover: the guard
+          // refused it up front. Its message names the limit and what to do, so
+          // surface it as-is rather than wrapping it in "proof generation failed".
+          if (e instanceof ProofResourceError) {
+            setError({ ...parseContractError(e), friendly: e.friendly });
+            setErrorPhase("proving");
+            setStage("error");
+            setStageProgress(null);
+            toast.error(e.friendly);
+            return;
+          }
           // A circuit-version mismatch (#633) is not a prover failure and retrying
           // will never help, so it gets the message as-is rather than the generic
           // "proof generation failed" wrapper — the explanation already names both
           // versions and what the holder should do about it.
           if (e instanceof CircuitVersionMismatchError) {
-            setError({ code: null, friendly: e.message, raw: e.message });
+            setError({ ...parseContractError(e), friendly: e.message });
             setErrorPhase("proving");
             setStage("error");
             setStageProgress(null);
             toast.error("This credential can’t be proven by the current circuit.");
             return;
           }
-          const parsed = parseContractError((e as Error).message);
+          const parsed = parseContractError(e);
           setError(parsed);
           setErrorPhase("proving");
           setStage("error");
@@ -246,9 +295,8 @@ export function useProofFlow(
       if (issue) {
         setRpcIssue(issue);
         setError({
-          code: null,
+          ...parseContractError({ code: "network_error" }),
           friendly: `${issue.message} Proof generation was deferred: the proof would cost you the proving step and then fail at submission.`,
-          raw: issue.message,
         });
         setErrorPhase("network");
         setStage("blocked");
@@ -315,7 +363,7 @@ export function useProofFlow(
         setFee(preflight.fee);
         setStage("readyToSign");
       } catch (e) {
-        const parsed = parseContractError((e as Error).message);
+        const parsed = parseContractError(e);
         setError(parsed);
         setErrorPhase("preflight");
         setStage("error");
@@ -349,7 +397,7 @@ export function useProofFlow(
         toast.success(`Proof confirmed on-chain for ${cred.title}`, { txHash: hash });
         return hash;
       } catch (e) {
-        const parsed = parseContractError((e as Error).message);
+        const parsed = parseContractError(e);
         setError(parsed);
         setErrorPhase("submitting");
         setStage("error");

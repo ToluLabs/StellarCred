@@ -72,6 +72,13 @@ banner "Configuration"
 NETWORK="${STELLAR_NETWORK:-testnet}"
 RPC_URL="${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}"
 
+case "$NETWORK" in
+  standalone) export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Standalone Network ; February 2017}" ;;
+  testnet)    export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Test SDF Network ; September 2015}" ;;
+  futurenet)  export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Test SDF Future Network ; October 2022}" ;;
+  mainnet)    export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Public Global Stellar Network ; September 2015}" ;;
+esac
+
 # Contract IDs — read from the env (set by deploy.sh) or from .env files.
 export NEXT_PUBLIC_PROOF_REGISTRY_ID="${NEXT_PUBLIC_PROOF_REGISTRY_ID:-}"
 export NEXT_PUBLIC_ISSUER_REGISTRY_ID="${NEXT_PUBLIC_ISSUER_REGISTRY_ID:-}"
@@ -97,10 +104,19 @@ banner "Creating demo wallet"
 
 DEMO_NAME="stcreddemo-$(date +%s)"
 info "Generating key and funding via friendbot..."
-if ! stellar keys generate --global "$DEMO_NAME" --network "$NETWORK" --fund 2>/dev/null; then
-  fail "Failed to create/fund wallet. Check that stellar CLI is configured for testnet and friendbot is reachable."
+if [ "$NETWORK" = "standalone" ]; then
+  stellar keys generate "$DEMO_NAME" --network "$NETWORK" 2>/dev/null || \
+    fail "Failed to create local wallet. Check that stellar CLI is configured for the standalone network."
+  DEMO_ADDRESS="$(stellar keys address "$DEMO_NAME")"
+  FRIENDBOT_URL="${FRIENDBOT_URL:-http://127.0.0.1:${STANDALONE_HORIZON_PORT:-8000}/friendbot}"
+  curl -fsS "$FRIENDBOT_URL?addr=$DEMO_ADDRESS" >/dev/null || \
+    fail "Failed to fund local wallet. Check that local friendbot is reachable at $FRIENDBOT_URL."
+else
+  if ! stellar keys generate "$DEMO_NAME" --network "$NETWORK" --fund 2>/dev/null; then
+    fail "Failed to create/fund wallet. Check that stellar CLI is configured for testnet and friendbot is reachable."
+  fi
+  DEMO_ADDRESS="$(stellar keys address "$DEMO_NAME")"
 fi
-DEMO_ADDRESS="$(stellar keys address "$DEMO_NAME")"
 
 # Wait for friendbot funding to propagate
 sleep 5
@@ -228,7 +244,7 @@ query_one() {
 
   # Parse the XDR/JSON output — stellar CLI v26+ returns SCVal as JSON-like text.
   # Look for patterns like "[true," or "Bool(True)" in the output.
-  if echo "$result" | grep -qiE '"True"|Bool\(True\)|^true|:\s*true'; then
+  if echo "$result" | grep -qiE '"True"|Bool\(True\)|^true|:\s*true|\[true|true,'; then
     printf "  ${BOLD}%-20s${NC} ${GREEN}%-10s${NC} %s\n" "$label" "✅ Yes" "Proof accepted on-chain"
   elif echo "$result" | grep -qiE '"False"|Bool\(False\)|^false|:\s*false'; then
     printf "  ${BOLD}%-20s${NC} ${RED}%-10s${NC} %s\n" "$label" "❌ No"  "Verification failed"

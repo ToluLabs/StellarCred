@@ -23,7 +23,10 @@ const VALID_DESCRIPTOR: CapabilitiesDescriptor = {
   },
   contracts: {
     proof_registry: { id: PROOF_REGISTRY_ID, version: "1.1.0" },
-    issuer_registry: { id: "CISSUERDESCRIPTOR00000000000000000000000000000000000000001", version: "1.1.0" },
+    issuer_registry: {
+      id: "CISSUERDESCRIPTOR00000000000000000000000000000000000000001",
+      version: "1.1.0",
+    },
   },
   credential_types: ["kyc", "age"],
   issuers: { count: 2, credential_types: ["kyc"] },
@@ -74,7 +77,7 @@ describe("validateCapabilitiesDescriptor", () => {
   });
 
   it("rejects a missing network object", () => {
-    const { network, ...rest } = VALID_DESCRIPTOR;
+    const { network: _network, ...rest } = VALID_DESCRIPTOR;
     expect(() => validateCapabilitiesDescriptor(rest)).toThrow(/network/);
   });
 
@@ -88,9 +91,9 @@ describe("validateCapabilitiesDescriptor", () => {
   });
 
   it("rejects a non-object contracts field", () => {
-    expect(() =>
-      validateCapabilitiesDescriptor({ ...VALID_DESCRIPTOR, contracts: [] }),
-    ).toThrow(/contracts/);
+    expect(() => validateCapabilitiesDescriptor({ ...VALID_DESCRIPTOR, contracts: [] })).toThrow(
+      /contracts/,
+    );
   });
 });
 
@@ -142,7 +145,12 @@ describe("fetchCapabilities", () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
     await expect(
       fetchCapabilities({ fetchImpl: fetchMock as unknown as typeof fetch }),
-    ).rejects.toThrow(/ECONNREFUSED/);
+    ).rejects.toMatchObject({
+      name: "ConfigError",
+      category: "network_error",
+      code: "capabilities_unavailable",
+      retryable: true,
+    });
   });
 
   it("throws ConfigError on invalid JSON", async () => {
@@ -151,7 +159,11 @@ describe("fetchCapabilities", () => {
       .mockResolvedValue(new Response("<html>not json</html>", { status: 200 }));
     await expect(
       fetchCapabilities({ fetchImpl: fetchMock as unknown as typeof fetch }),
-    ).rejects.toThrow(/not valid JSON/);
+    ).rejects.toMatchObject({
+      name: "ConfigError",
+      category: "configuration_error",
+      code: "capabilities_invalid_response",
+    });
   });
 
   it("throws ConfigError on a malformed payload", async () => {
@@ -210,9 +222,9 @@ describe("bootstrap", () => {
         contracts: {},
       }),
     );
-    await expect(
-      bootstrap({ fetchImpl: fetchMock as unknown as typeof fetch }),
-    ).rejects.toThrow(/proof_registry/);
+    await expect(bootstrap({ fetchImpl: fetchMock as unknown as typeof fetch })).rejects.toThrow(
+      /proof_registry/,
+    );
 
     const cfg = getConfig();
     expect(cfg.registryId).toBe("");
@@ -222,6 +234,10 @@ describe("bootstrap", () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error("offline"));
     await expect(
       bootstrap({ fetchImpl: fetchMock as unknown as typeof fetch }),
-    ).rejects.toThrow(/offline/);
+    ).rejects.toMatchObject({
+      name: "ConfigError",
+      category: "network_error",
+      code: "capabilities_unavailable",
+    });
   });
 });

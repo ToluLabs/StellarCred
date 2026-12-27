@@ -12,6 +12,7 @@
 //   // later: gate.destroy();
 
 import { hasClaims, type ClaimType } from "./claims";
+import { classifyVerificationError, type VerificationError } from "./errors";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -39,7 +40,7 @@ export interface ClaimGateState {
   loading: boolean;
 
   /** Set on errors; cleared on refetch. */
-  error: Error | null;
+  error: VerificationError | null;
 }
 
 export type ClaimGateListener = (state: ClaimGateState) => void;
@@ -63,13 +64,7 @@ export interface ClaimGate {
 
 // ── Default claims ───────────────────────────────────────────────────────────
 
-const DEFAULT_CLAIMS: ClaimType[] = [
-  "kyc",
-  "age",
-  "jurisdiction",
-  "income",
-  "funds",
-];
+const DEFAULT_CLAIMS: ClaimType[] = ["kyc", "age", "jurisdiction", "income", "funds"];
 
 // ── Implementation ───────────────────────────────────────────────────────────
 
@@ -128,7 +123,7 @@ export function createClaimGate(config: ClaimGateConfig): ClaimGate {
     emit();
   }
 
-  async function fetchClaims(): Promise<void> {
+  async function fetchClaims(fresh = false): Promise<void> {
     const currentFetchId = ++fetchId;
 
     // No wallet means there is nothing to check.
@@ -156,6 +151,8 @@ export function createClaimGate(config: ClaimGateConfig): ClaimGate {
       const results = await hasClaims(wallet, claimsToCheck, {
         minThresholds: thresholds,
         trustedIssuers,
+        // An explicit refetch must not be answered from the opt-in claim cache.
+        fresh,
       });
 
       /**
@@ -183,7 +180,10 @@ export function createClaimGate(config: ClaimGateConfig): ClaimGate {
       setState({
         claims: null,
         loading: false,
-        error: error instanceof Error ? error : new Error(String(error)),
+        error: classifyVerificationError(error, {
+          fallbackCategory: "unknown",
+          fallbackCode: "claim_gate_failed",
+        }),
       });
     }
   }
@@ -232,7 +232,7 @@ export function createClaimGate(config: ClaimGateConfig): ClaimGate {
         return;
       }
 
-      void fetchClaims();
+      void fetchClaims(true);
     },
 
     destroy() {

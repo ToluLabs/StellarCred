@@ -19,8 +19,13 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { secp256k1 } from "@noble/curves/secp256k1";
-import { sha256 } from "@noble/hashes/sha2";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const requireFrontend = createRequire(path.join(__dirname, "..", "frontend", "package.json"));
+const { secp256k1 } = requireFrontend("@noble/curves/secp256k1.js");
+const { sha256 } = requireFrontend("@noble/hashes/sha2.js");
 
 // ---------------------------------------------------------------------------
 // Demo issuer key — deterministic, never changes.
@@ -63,9 +68,9 @@ function pubkeyHex() {
 // ---------------------------------------------------------------------------
 async function poseidonCommit(value, salt) {
   // Dynamic import so the script fails with a clear message if deps aren't installed.
-  const { Noir } = await import("@noir-lang/noir_js");
+  const { Noir } = requireFrontend("@noir-lang/noir_js");
   // commit.json is the compiled commit helper circuit (witness-only, never proven).
-  const circuitPath = new URL("../../frontend/public/circuits/commit.json", import.meta.url);
+  const circuitPath = new URL("../frontend/public/circuits/commit.json", import.meta.url);
   const circuit = JSON.parse(await (await import("fs")).promises.readFile(circuitPath, "utf-8"));
   const noir = new Noir(circuit);
   const { returnValue } = await noir.execute({ value, salt });

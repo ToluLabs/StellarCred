@@ -10,11 +10,13 @@ import {
   LIMITS,
 } from "../../../lib/rate-limit";
 import {
+  isProverResourceExhaustion,
   normalizeRestricted,
   validateWitnessCredential,
   type ClaimParams,
 } from "../../../lib/witness-input";
 import { witnessCircuitVersionMismatch } from "../../../lib/circuit-versions";
+import { classifyVerificationError, VerificationError } from "../../../packages/sdk/src/errors";
 import ageCircuit from "../../../public/circuits/age.json";
 import fundsCircuit from "../../../public/circuits/funds.json";
 import incomeCircuit from "../../../public/circuits/income.json";
@@ -35,46 +37,84 @@ import aggregateCircuit from "../../../public/circuits/aggregate.json";
  */
 async function resolveCurrentDate(): Promise<number> {
   const rpcUrl = process.env.NEXT_PUBLIC_RPC_URL;
-  
+
   if (!rpcUrl) {
-    throw new Error('NEXT_PUBLIC_RPC_URL is not configured');
+    throw new VerificationError({
+      category: "configuration_error",
+      code: "witness_rpc_not_configured",
+      httpStatus: 500,
+    });
   }
-  
+
   // Add timeout to prevent hanging on RPC calls (5 seconds)
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 5000);
-  
+
   try {
     // Use Soroban RPC getLatestLedger to get the current ledger close time
     const res = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        jsonrpc: '2.0',
+        jsonrpc: "2.0",
         id: 1,
-        method: 'getLatestLedger'
+        method: "getLatestLedger",
       }),
-      signal: controller.signal
+      signal: controller.signal,
     });
-    
+
     if (!res.ok) {
-      throw new Error(`RPC error: ${res.status}`);
+      throw new VerificationError({
+        category: "network_error",
+        code: "witness_rpc_unavailable",
+        httpStatus: 502,
+        cause: new Error(`RPC status ${res.status}`),
+      });
     }
-    
-    const data = await res.json();
+
+    let data: { result?: { closedAt?: unknown; closeTime?: unknown } };
+    try {
+      data = (await res.json()) as typeof data;
+    } catch (error) {
+      throw new VerificationError({
+        category: "network_error",
+        code: "witness_rpc_invalid_response",
+        httpStatus: 502,
+        cause: error,
+      });
+    }
+
     const closedAt = data?.result?.closedAt || data?.result?.closeTime;
-    
-    if (!closedAt) {
-      throw new Error('RPC response missing ledger close time');
+    const closedAtMs =
+      typeof closedAt === "string" || typeof closedAt === "number"
+        ? new Date(closedAt).getTime()
+        : NaN;
+    if (!Number.isFinite(closedAtMs)) {
+      throw new VerificationError({
+        category: "network_error",
+        code: "witness_rpc_invalid_response",
+        httpStatus: 502,
+      });
     }
-    
+
     // Convert ISO 8601 to UTC days since epoch
-    return Math.floor(new Date(closedAt).getTime() / 86_400_000);
-  } catch (error: any) {
-    if (error.name === 'AbortError') {
-      throw new Error('Ledger time fetch timeout');
+    return Math.floor(closedAtMs / 86_400_000);
+  } catch (error: unknown) {
+    if (error instanceof VerificationError) throw error;
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new VerificationError({
+        category: "network_error",
+        code: "witness_rpc_timeout",
+        httpStatus: 504,
+        cause: error,
+      });
     }
-    throw error;
+    throw new VerificationError({
+      category: "network_error",
+      code: "witness_rpc_unavailable",
+      httpStatus: 502,
+      cause: error,
+    });
   } finally {
     clearTimeout(timeoutId);
   }
@@ -96,9 +136,9 @@ const asFieldString = (v: string | number | undefined, fallback: string): string
 
 // Modified: Accept currentDate as a parameter instead of calling resolveCurrentDate()
 async function buildInputs(
-  type: string, 
+  type: string,
   cred: Record<string, unknown>,
-  currentDate: string
+  currentDate: string,
 ): Promise<InputMap> {
   const value = String(cred.value);
   const salt = String(cred.salt);
@@ -207,6 +247,22 @@ function circuitFor(type: string) {
   }
 }
 
+function verificationErrorResponse(
+  error: VerificationError,
+  extra: Record<string, unknown> = {},
+): NextResponse {
+  return NextResponse.json(
+    {
+      error: error.message,
+      code: error.code,
+      category: error.category,
+      retryable: error.retryable,
+      ...extra,
+    },
+    { status: error.httpStatus ?? 500 },
+  );
+}
+
 export async function POST(req: NextRequest) {
   const requestId = resolveRequestId(req.headers.get("x-request-id"));
 
@@ -237,23 +293,32 @@ export async function POST(req: NextRequest) {
   // and the body is never logged.
   const parsed = await readJsonBody<{ type?: string; credential?: Record<string, unknown> }>(req);
   if (!parsed.ok) {
-    logger.warn(stripSensitiveFields({
-      event: "witness_request_rejected",
-      outcome: parsed.error.code,
-      requestId,
-    }));
+    logger.warn(
+      stripSensitiveFields({
+        event: "witness_request_rejected",
+        outcome: parsed.error.code,
+        requestId,
+      }),
+    );
     return sendResponse(bodyErrorResponse(parsed.error));
   }
 
   const { type, credential } = parsed.body;
   if (!type || !credential) {
-    return sendResponse(NextResponse.json(
-      { error: "type and credential are required", code: "invalid_request" },
-      { status: 400 },
-    ));
+    return sendResponse(
+      verificationErrorResponse(
+        new VerificationError({
+          category: "invalid_input",
+          code: "invalid_request",
+          httpStatus: 400,
+        }),
+      ),
+    );
   }
 
-  logger.info(stripSensitiveFields({ event: "witness_request_received", credentialType: type, requestId }));
+  logger.info(
+    stripSensitiveFields({ event: "witness_request_received", credentialType: type, requestId }),
+  );
 
   // Circuit-compatibility gate (#633), ahead of any Noir work. A credential
   // issued against a superseded circuit version may no longer be expressible by
@@ -265,70 +330,108 @@ export async function POST(req: NextRequest) {
   // owns the compiled circuits.
   const circuitMismatch = witnessCircuitVersionMismatch(type, credential);
   if (circuitMismatch) {
-    logger.warn(stripSensitiveFields({
-      event: "witness_request_rejected",
-      credentialType: type,
-      outcome: "circuit_version_mismatch",
-      requestId,
-    }));
-    return sendResponse(NextResponse.json(
-      { error: circuitMismatch, code: "circuit_version_mismatch" },
-      { status: 409 },
-    ));
+    logger.warn(
+      stripSensitiveFields({
+        event: "witness_request_rejected",
+        credentialType: type,
+        outcome: "circuit_version_mismatch",
+        requestId,
+      }),
+    );
+    return sendResponse(
+      verificationErrorResponse(
+        new VerificationError({
+          category: "unsupported_credential",
+          code: "circuit_version_mismatch",
+          httpStatus: 409,
+        }),
+      ),
+    );
   }
 
   // Circuit-shape validation before building the InputMap: a wrong-length
   // signature or a non-numeric field would otherwise fail deep inside Noir.
   const invalid = validateWitnessCredential(type, credential);
   if (invalid) {
-    logger.warn(stripSensitiveFields({
-      event: "witness_request_rejected",
-      credentialType: type,
-      outcome: "invalid_credential",
-      requestId,
-    }));
-    return sendResponse(NextResponse.json(
-      {
-        error: `${invalid.field} ${invalid.message}`,
-        code: "invalid_credential",
-        field: invalid.field,
-      },
-      { status: 400 },
-    ));
+    logger.warn(
+      stripSensitiveFields({
+        event: "witness_request_rejected",
+        credentialType: type,
+        outcome: "invalid_credential",
+        requestId,
+      }),
+    );
+    return sendResponse(
+      verificationErrorResponse(
+        new VerificationError({
+          category: "invalid_input",
+          code: "invalid_credential",
+          httpStatus: 400,
+        }),
+        { field: invalid.field },
+      ),
+    );
   }
 
   try {
     // Resolve date ONCE per request — not per credential
     const currentDate = String(await resolveCurrentDate());
-    
+
     const { Noir } = await import("@noir-lang/noir_js");
     const circuit = circuitFor(type);
     const noir = new Noir(circuit as never);
     const inputs = await buildInputs(type, credential, currentDate);
     const { witness } = await noir.execute(inputs);
-    // Serialize Uint8Array —→ hex string for JSON transport.
-    const hex = Buffer.from(witness).toString("hex");
-    logger.info(stripSensitiveFields({
-      event: "witness_response_sent",
-      credentialType: type,
-      outcome: "success",
-      requestId,
-    }));
-    return sendResponse(NextResponse.json({ witness: hex }));
+    // Binary transport avoids a 2x hex JSON string and an additional browser
+    // decoding copy. The byte array remains private in the app response.
+    const bytes = Uint8Array.from(witness);
+    logger.info(
+      stripSensitiveFields({
+        event: "witness_response_sent",
+        credentialType: type,
+        outcome: "success",
+        requestId,
+      }),
+    );
+    const response = new NextResponse(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Cache-Control": "no-store",
+        "Content-Length": String(bytes.byteLength),
+      },
+    });
+    return sendResponse(response);
   } catch (e) {
-    const err = e as Error;
-    // Map errors to appropriate HTTP status codes
-    const status = err.message === 'Ledger time fetch timeout' ? 504 : 
-                   err.message === 'NEXT_PUBLIC_RPC_URL is not configured' ? 500 :
-                   err.message.startsWith('RPC error') ? 502 : 500;
-    
-    logger.error(stripSensitiveFields({
-      event: "witness_response_sent",
-      credentialType: type,
-      outcome: "failure",
-      error: err.message,
-      requestId,
-    }));
-    return sendResponse(NextResponse.json({ error: err.message }, { status }));
+    const err = e instanceof Error ? e : new Error("Witness generation failed");
+    // #803 — a large credential payload can exhaust the prover's WASM memory
+    // during witness generation. That is a size problem, not a server bug: map
+    // it to a 413 so the holder gets a legible "input too large" instead of an
+    // opaque 500. The upstream u64/field validation in lib/witness-input.ts
+    // rejects oversized values before Noir is ever invoked; this is the
+    // graceful backstop for anything that still overruns the prover itself.
+    const error = isProverResourceExhaustion(err.message)
+      ? new VerificationError({
+          category: "invalid_input",
+          code: "input_too_large",
+          httpStatus: 413,
+          cause: e,
+        })
+      : e instanceof VerificationError
+        ? e
+        : classifyVerificationError(e, {
+            fallbackCategory: "unknown",
+            fallbackCode: "witness_generation_failed",
+          });
+
+    logger.error(
+      stripSensitiveFields({
+        event: "witness_response_sent",
+        credentialType: type,
+        outcome: error.code,
+        requestId,
+      }),
+    );
+    return sendResponse(verificationErrorResponse(error));
   }
 }

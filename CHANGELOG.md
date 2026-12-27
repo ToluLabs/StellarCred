@@ -1,5 +1,9 @@
 # Changelog - Admin Rotation Implementation (Issue #342)
 
+## Unreleased
+
+- Polish the embeddable badge and the shared preset and verification pages with theme-aware StellarCred branding, readable status colors, and narrow-screen layouts (#399).
+
 ## Version: 1.0.0 - Admin Rotation Support
 
 ### Date
@@ -309,6 +313,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+- Worst-case Soroban resource tests for every contract entry point, documented ceilings (`docs/resource-limits.md`) and a dedicated CI job with a job-summary table (#995).
 
 ### Added
 - **Explicit degraded mode (Issue #634)**: `lib/rpc-health.ts` classifies Soroban RPC failures (`rpc-unreachable`, `not-configured`, `read-failed`), keeps app-wide health state, probes the endpoint on mount/interval/`online`, and exposes `useRpcHealth()`. A global `RpcStatusBanner` states that credential status is *unknown*, not unverified, whenever the endpoint is unreachable.

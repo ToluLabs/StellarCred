@@ -24,7 +24,16 @@
 // to the worker path — only the thread differs.
 
 import type { CredentialType } from "./stellar";
-import { assertCredentialCircuitCompatible, CircuitVersionMismatchError } from "./circuit-versions";
+import {
+  assertCredentialCircuitCompatible,
+  CircuitVersionMismatchError,
+  circuitVersionMismatchMessage,
+} from "./circuit-versions";
+import { classifyVerificationError, verificationErrorFromApi } from "../packages/sdk/src/errors";
+import {
+  fetchAndVerifyCircuitArtifact,
+  type CircuitIntegrityOptions,
+} from "./circuit-artifact-integrity";
 
 /** The compiled Noir circuit artifact emitted by circuits/scripts/build.sh to
  * /public/circuits/<type>.json.
@@ -98,6 +107,15 @@ async function loadBb(): Promise<BbModule> {
 
 type Backend = InstanceType<BbModule["UltraHonkBackend"]>;
 
+interface CircuitArtifactCacheEntry {
+  promise: Promise<CircuitArtifact>;
+}
+
+// A fetched and parsed circuit is shared by all concurrent backend builds for
+// the same type. This keeps bytecode JSON out of the repeated fetch/json/parse
+// path and, importantly, avoids two copies of the same artifact in the worker.
+const circuitArtifactCache = new Map<ProverCircuit, CircuitArtifactCacheEntry>();
+
 // Constructed (or in-flight) UltraHonkBackend instances, keyed by circuit
 // type, for this browser tab's session. Construction is the expensive part
 // (bytecode fetch + wasm init), so once a backend exists for a type we keep
@@ -126,28 +144,80 @@ const backendCache = new Map<ProverCircuit, Promise<Backend>>();
 // check internally before choosing its thread count.)
 let loggedIsolation = false;
 
-function backendOptions(): { threads?: number } {
+export function backendOptions(): { threads?: number } {
   const isolated = Boolean(globalThis.crossOriginIsolated);
   if (!loggedIsolation) {
     loggedIsolation = true;
     console.info(`[proof] crossOriginIsolated=${isolated}`);
   }
   if (isolated) {
-    return {};
+    const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
+    const cores = nav?.hardwareConcurrency ?? 0;
+    const deviceMemory = nav?.deviceMemory ?? 0;
+    const ua = nav?.userAgent ?? "";
+    const resourceConstrained =
+      (deviceMemory > 0 && deviceMemory <= 4) ||
+      (cores > 0 && cores <= 4) ||
+      /Android|iPhone|iPad|Mobile/i.test(ua);
+
+    // bb.js may otherwise create one worker per hardware thread. Capping
+    // small/mobile devices to one thread avoids multiple WASM heaps retaining
+    // large linear memories while preserving the existing desktop pool.
+    return resourceConstrained ? { threads: 1 } : {};
   }
   return { threads: 1 };
 }
 
+let circuitIntegrityConfig: CircuitIntegrityOptions | null = null;
+
+/**
+ * Configures client-side signed manifest verification for downloaded circuit
+ * artifacts (#1094). When set, `buildBackend` verifies the Ed25519 manifest
+ * signature and SHA-256 artifact digest before instantiating `UltraHonkBackend`.
+ * Pass `null` to disable (e.g., in local unit tests with mocked circuit JSON).
+ */
+export function configureCircuitIntegrity(options: CircuitIntegrityOptions | null): void {
+  circuitIntegrityConfig = options;
+  circuitArtifactCache.clear();
+}
+
 async function buildBackend(type: ProverCircuit): Promise<Backend> {
-  const circuitRes = await fetch(`/circuits/${type}.json`);
-  if (!circuitRes.ok) {
-    throw new Error(
-      `Compiled circuit "${type}" not found. Run the circuit build to emit /public/circuits/${type}.json.`,
-    );
+  let entry = circuitArtifactCache.get(type);
+  if (!entry) {
+    entry = {
+      promise: (async () => {
+        if (circuitIntegrityConfig) {
+          const { artifact } = await fetchAndVerifyCircuitArtifact<CircuitArtifact>(
+            type,
+            circuitIntegrityConfig,
+          );
+          return artifact;
+        }
+        const circuitRes = await fetch(`/circuits/${type}.json`);
+        if (!circuitRes.ok) {
+          throw new Error(
+            `Compiled circuit "${type}" not found. Run the circuit build to emit /public/circuits/${type}.json.`,
+          );
+        }
+        return (await circuitRes.json()) as CircuitArtifact;
+      })(),
+    };
+    circuitArtifactCache.set(type, entry);
   }
-  const circuit = (await circuitRes.json()) as CircuitArtifact;
-  const { UltraHonkBackend } = await loadBb();
-  return new UltraHonkBackend(circuit.bytecode, backendOptions());
+
+  try {
+    const circuit = await entry.promise;
+    const { UltraHonkBackend } = await loadBb();
+    return new UltraHonkBackend(circuit.bytecode, backendOptions());
+  } catch (err) {
+    if (circuitArtifactCache.get(type) === entry) circuitArtifactCache.delete(type);
+    throw err;
+  }
+}
+
+/** Test/runtime hook: evicts parsed circuit artifacts without touching backends. */
+export function clearCircuitArtifactCache(): void {
+  circuitArtifactCache.clear();
 }
 
 // Returns the cached (or in-flight) backend for `type`, constructing one if
@@ -183,7 +253,11 @@ export function warmBackend(type: ProverCircuit): void {
   const pending = getBackend(type);
   if (pending !== before) {
     pending.catch((err) => {
-      console.warn(`[proof] Failed to warm prover for "${type}":`, err);
+      const error = classifyVerificationError(err, {
+        fallbackCategory: "unknown",
+        fallbackCode: "prover_warmup_failed",
+      });
+      console.warn(`[proof] Failed to warm prover for "${type}" (${String(error.code)}).`);
     });
   }
 }
@@ -210,14 +284,85 @@ export async function destroyAllBackends(): Promise<void> {
   await Promise.all(Array.from(backendCache.keys()).map(destroyBackend));
 }
 
-/** Pull the human-readable `error` out of a JSON API body, if it is one. */
-function extractErrorMessage(body: string): string | null {
-  try {
-    const parsed = JSON.parse(body) as { error?: unknown };
-    return typeof parsed.error === "string" && parsed.error.length > 0 ? parsed.error : null;
-  } catch {
-    return null;
+/**
+ * Decodes the hex-string witness returned by /api/witness into bytes.
+ *
+ * The old implementation called `parseInt(hex.slice(i*2, i*2+2), 16)` per
+ * byte — two temporary string allocations per byte. For the larger circuits
+ * (aggregate, set membership) that is tens of thousands of short-lived
+ * strings per proof inside the confined prover-worker heap, adding real GC
+ * pressure exactly when inputs are large (#803). This reads the same bytes in
+ * a single pass with a nibble lookup, allocating only the output buffer, and
+ * fails loudly on a malformed response instead of silently decoding garbage.
+ */
+export function decodeWitnessHex(hex: string): Uint8Array {
+  if (typeof hex !== "string" || hex.length % 2 !== 0) {
+    throw new Error("Witness response was malformed (odd-length hex)");
   }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0, j = 0; i < hex.length; i += 2, j++) {
+    const hi = nibble(hex.charCodeAt(i));
+    const lo = nibble(hex.charCodeAt(i + 1));
+    if (hi < 0 || lo < 0) {
+      throw new Error("Witness response was malformed (invalid hex)");
+    }
+    bytes[j] = (hi << 4) | lo;
+  }
+  return bytes;
+}
+
+/** Hex-digit value of a char code, or -1 when it is not a hex digit. */
+function nibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48; // 0-9
+  if (code >= 97 && code <= 102) return code - 87; // a-f
+  if (code >= 65 && code <= 70) return code - 55; // A-F
+  return -1;
+}
+
+async function postWitness(body: unknown, signal?: AbortSignal): Promise<Response> {
+  try {
+    return await fetch("/api/witness", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    throw classifyVerificationError(err, {
+      fallbackCategory: "network_error",
+      fallbackCode: "witness_request_failed",
+    });
+  }
+}
+
+async function witnessResponseError(res: Response, type: ProverCircuit): Promise<Error> {
+  const text = await res.text();
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // An unreadable body still has a useful HTTP diagnostic.
+  }
+  const error = verificationErrorFromApi(res.status, body);
+  if (error.code === "circuit_version_mismatch") {
+    const responseMessage =
+      body !== null && typeof body === "object" && "error" in body && typeof body.error === "string"
+        ? body.error
+        : "";
+    const recordedVersion = responseMessage.match(
+      /issued against circuit version (\d+\.\d+\.\d+)/,
+    )?.[1];
+    let mismatchType: string = type;
+    if (type === "aggregate") {
+      if (responseMessage.includes("KYC")) mismatchType = "kyc";
+      else if (responseMessage.includes("Age")) mismatchType = "age";
+    }
+    const message = recordedVersion
+      ? circuitVersionMismatchMessage(mismatchType, recordedVersion)
+      : null;
+    return new CircuitVersionMismatchError(message ?? error.message);
+  }
+  return error;
 }
 
 // Stage 1 — server computes the witness (Noir circuit execution).
@@ -237,31 +382,14 @@ export async function computeWitness(
   // main-thread fallback.
   assertCredentialCircuitCompatible(credential, type);
 
-  const res = await fetch("/api/witness", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type, credential }),
-    signal,
-  });
-  if (!res.ok) {
-    const msg = await res.text().catch(() => res.statusText);
-    // The server owns the compiled circuits, so its verdict is authoritative
-    // when it disagrees with this build's registry (a deploy skewed between the
-    // two, or an older client that does not carry the check). Surface its
-    // explanation as a CircuitVersionMismatchError rather than burying it in a
-    // generic "witness generation failed" string.
-    if (/circuit_version_mismatch/.test(msg)) {
-      const detail = extractErrorMessage(msg) ?? "the circuit version is not supported";
-      throw new CircuitVersionMismatchError(detail);
-    }
-    throw new Error(`Witness generation failed: ${msg}`);
+  const res = await postWitness({ type, credential }, signal);
+  if (!res.ok) throw await witnessResponseError(res, type);
+  if (res.headers?.get?.("content-type")?.includes("application/octet-stream")) {
+    return new Uint8Array(await res.arrayBuffer());
   }
+  // Compatibility fallback for rolling deployments that still return hex.
   const { witness: hex } = (await res.json()) as { witness: string };
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return bytes;
+  return decodeWitnessHex(hex);
 }
 
 // Stage 2 — browser runs UltraHonk over the witness.
@@ -299,6 +427,10 @@ export async function proveWithBackend(
     return { proof, publicInputs: fieldsToBytes(publicInputs) };
   } finally {
     signal?.removeEventListener("abort", abort);
+    // The witness is not reusable after generateProof completes or fails.
+    // Drop the worker-local reference at the cleanup checkpoint; no forced GC
+    // is used because it is neither portable nor a substitute for WASM cleanup.
+    witness = new Uint8Array(0);
   }
 }
 
@@ -393,9 +525,7 @@ export async function computeAggregateWitness(
     // Days since epoch — mirrors the single-proof age path, which derives
     // current_date server-side.
     age_current_date: String(Math.floor(Date.now() / 86_400_000)),
-    age_threshold_years: String(
-      inputs.age.threshold_years ?? ageParams.threshold_years ?? 18,
-    ),
+    age_threshold_years: String(inputs.age.threshold_years ?? ageParams.threshold_years ?? 18),
     // ── Metadata (public) ───────────────────────────────────────────────────
     // The PoC circuit asserts num_credentials == 2.
     num_credentials: "2",
@@ -407,26 +537,13 @@ export async function computeAggregateWitness(
     age_circuitVersion: inputs.age.circuitVersion,
   };
 
-  const res = await fetch("/api/witness", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "aggregate", credential: aggregateCredential }),
-    signal,
-  });
-  if (!res.ok) {
-    const msg = await res.text().catch(() => res.statusText);
-    if (/circuit_version_mismatch/.test(msg)) {
-      const detail = extractErrorMessage(msg) ?? "the circuit version is not supported";
-      throw new CircuitVersionMismatchError(detail);
-    }
-    throw new Error(`Aggregate witness generation failed: ${msg}`);
+  const res = await postWitness({ type: "aggregate", credential: aggregateCredential }, signal);
+  if (!res.ok) throw await witnessResponseError(res, "aggregate");
+  if (res.headers?.get?.("content-type")?.includes("application/octet-stream")) {
+    return new Uint8Array(await res.arrayBuffer());
   }
   const { witness: hex } = (await res.json()) as { witness: string };
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return bytes;
+  return decodeWitnessHex(hex);
 }
 
 export async function generateAggregateProof(

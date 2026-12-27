@@ -15,8 +15,7 @@ vi.mock("@stellar/stellar-sdk", () => ({
   rpc: {},
   StrKey: {
     isValidEd25519PublicKey: vi.fn(
-      (address: string) =>
-        address === WALLET_A || address === WALLET_B,
+      (address: string) => address === WALLET_A || address === WALLET_B,
     ),
   },
 }));
@@ -61,7 +60,7 @@ interface MockIndexer {
 
 /** fetch mock routing /recent and /claims?wallet= from a small fixture. */
 function installIndexerMock(state: MockIndexer): ReturnType<typeof vi.fn> {
-  const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+  const fetchMock = vi.fn(async (input: unknown, _init?: RequestInit) => {
     const url = String(input);
     if (url.includes("/recent")) {
       return jsonResponse({ claims: state.recent, nextCursor: null });
@@ -86,12 +85,15 @@ function jsonResponse(body: unknown) {
 }
 
 async function flush(): Promise<void> {
-  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 10; i++) {
+    await vi.advanceTimersByTimeAsync(0);
+  }
 }
 
 /** Advance `ms`, flushing timers and awaited microtasks at each step. */
 async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
+  await flush();
 }
 
 describe("subscribeClaims (#392)", () => {
@@ -249,7 +251,7 @@ describe("subscribeClaims (#392)", () => {
     const fetchMock = installIndexerMock(state);
     const webhookUrl = "https://protocol.test/hooks/stellarcred";
     const postResponses: { ok: boolean; status: number }[] = [];
-    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    fetchMock.mockImplementation(async (input: unknown, _init?: RequestInit) => {
       const url = String(input);
       if (url === webhookUrl) {
         postResponses.push({ ok: true, status: 200 });
@@ -320,7 +322,11 @@ describe("subscribeClaims (#392)", () => {
     await advance(1000);
 
     expect(onError).toHaveBeenCalledWith(
-      expect.objectContaining({ message: expect.stringContaining("Webhook delivery failed") }),
+      expect.objectContaining({
+        code: "webhook_http_500",
+        category: "network_error",
+        retryable: true,
+      }),
     );
     stop();
   });
@@ -344,7 +350,12 @@ describe("subscribeClaims (#392)", () => {
     await flush();
 
     expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError.mock.calls[0][0]).toBeInstanceOf(InvalidAddressError);
+    expect(onError.mock.calls[0][0]).toMatchObject({
+      name: "VerificationError",
+      code: "invalid_address",
+      category: "invalid_input",
+    });
+    expect(onError.mock.calls[0][0]).not.toBeInstanceOf(InvalidAddressError);
     await advance(5000);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -354,7 +365,9 @@ describe("subscribeClaims (#392)", () => {
     const fetchMock = installIndexerMock(state);
     let failing = true;
     fetchMock.mockImplementation(async (input: unknown) => {
-      if (failing) throw new Error("fetch failed");
+      if (failing) {
+        throw new Error("fetch failed https://indexer.test/private credential=secret salt=secret");
+      }
       const url = String(input);
       if (url.includes("/recent")) {
         return jsonResponse({ claims: state.recent, nextCursor: null });
@@ -373,6 +386,10 @@ describe("subscribeClaims (#392)", () => {
     });
     await flush();
     expect(onError).toHaveBeenCalled();
+    for (const [error] of onError.mock.calls) {
+      expect(error).toMatchObject({ code: "indexer_unavailable", category: "network_error" });
+      expect(error.message).not.toMatch(/indexer\.test|credential=secret|salt=secret/);
+    }
 
     failing = false;
     await advance(1000); // recovers; baseline gets seeded
@@ -403,9 +420,9 @@ describe("subscribeClaims (#392)", () => {
   it("validates options synchronously", () => {
     expect(() => subscribeClaims({ wallets: [] })).toThrow(ConfigError);
     expect(() => subscribeClaims({ wallets: ["  "] })).toThrow(ConfigError);
-    expect(() =>
-      subscribeClaims({ wallets: [WALLET_A], claims: ["bogus" as never] }),
-    ).toThrow(InvalidClaimTypeError);
+    expect(() => subscribeClaims({ wallets: [WALLET_A], claims: ["bogus" as never] })).toThrow(
+      InvalidClaimTypeError,
+    );
     expect(() =>
       subscribeClaims({
         wallets: [WALLET_A],
@@ -427,9 +444,9 @@ describe("subscribeClaims (#392)", () => {
     await flush();
     stop();
 
-    expect(
-      fetchMock.mock.calls.some((c) => String(c[0]).startsWith("http://from-opts.test")),
-    ).toBe(true);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith("http://from-opts.test"))).toBe(
+      true,
+    );
   });
 
   it("sends Authorization: Bearer to guarded indexer endpoints when apiKey is set", async () => {
@@ -440,9 +457,7 @@ describe("subscribeClaims (#392)", () => {
 
     for (const call of fetchMock.mock.calls) {
       const init = call[1] as RequestInit | undefined;
-      expect((init?.headers as Record<string, string>)["Authorization"]).toBe(
-        "Bearer key123",
-      );
+      expect((init?.headers as Record<string, string>)["Authorization"]).toBe("Bearer key123");
     }
   });
 });

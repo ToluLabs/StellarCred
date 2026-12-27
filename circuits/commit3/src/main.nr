@@ -25,6 +25,17 @@ fn main(status: Field, seniority: Field, salt: Field) -> pub Field {
 // Run: nargo test --package commit3
 
 #[test]
+fn test_commitment_matches_fixed_hash_vector() {
+    // Reference vector from the pinned noir-lang/poseidon v0.2.6 test suite.
+    // This locks both the inputs and the exact Poseidon2 output.
+    let commitment = main(1000, 2000, 3000);
+    assert(
+        commitment
+            == 0x0f1badcd0d52ced816fb6e6826fdf66ada038135d53cbb993f320ca6529223cd,
+    );
+}
+
+#[test]
 fn test_commitment_is_deterministic() {
     let c1 = main(1, 5, 7);
     let c2 = main(1, 5, 7);

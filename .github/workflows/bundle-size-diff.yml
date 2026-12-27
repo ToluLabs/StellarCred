@@ -1,0 +1,155 @@
+name: Bundle Size Diff
+
+# Automatically analyzes Next.js client bundles with @next/bundle-analyzer on
+# pull requests touching frontend code and posts an in-place visual diff comment
+# comparing page and asset sizes against the target base branch (#1100).
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/bundle-size-diff.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: bundle-size-diff-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  # Dummy public build-time env vars (mirrors ci.yml frontend job).
+  NEXT_PUBLIC_PROOF_REGISTRY_ID: C000000000000000000000000000000000000000000000000000000000000001
+  NEXT_PUBLIC_ISSUER_REGISTRY_ID: C000000000000000000000000000000000000000000000000000000000000002
+  NEXT_PUBLIC_CREDENTIAL_VERIFIER_ID: C000000000000000000000000000000000000000000000000000000000000003
+  NEXT_PUBLIC_GATED_POOL_ID: C000000000000000000000000000000000000000000000000000000000000004
+  NEXT_PUBLIC_ISSUER_ADDRESS: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+  NEXT_PUBLIC_STELLAR_NETWORK: testnet
+  NEXT_PUBLIC_RPC_URL: https://soroban-testnet.stellar.org
+
+jobs:
+  bundle-diff:
+    name: Next.js bundle size diff
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v7
+        with:
+          path: head
+
+      - name: Checkout base branch
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: head/frontend/pnpm-lock.yaml
+
+      - name: Install PR head dependencies
+        working-directory: head/frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build PR head with @next/bundle-analyzer
+        working-directory: head/frontend
+        env:
+          ANALYZE: "true"
+        run: pnpm build
+
+      - name: Measure PR head bundle stats
+        working-directory: head/frontend
+        run: node scripts/bundle-size-diff.mjs measure --next-dir .next --out ../../head-bundle-stats.json
+
+      - name: Upload Next.js Bundle Analyzer HTML reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-analyzer-report-${{ github.sha }}
+          path: head/frontend/.next/analyze
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Install & build base branch
+        id: base-build
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        working-directory: base/frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Measure base branch bundle stats
+        if: github.event_name == 'pull_request' && steps.base-build.outcome == 'success'
+        run: |
+          node head/frontend/scripts/bundle-size-diff.mjs measure \
+            --next-dir base/frontend/.next \
+            --out base-bundle-stats.json
+
+      - name: Generate bundle size diff report
+        if: github.event_name == 'pull_request' && steps.base-build.outcome == 'success'
+        run: |
+          node head/frontend/scripts/bundle-size-diff.mjs compare \
+            --base base-bundle-stats.json \
+            --head head-bundle-stats.json \
+            --artifact "bundle-analyzer-report-${{ github.sha }}" \
+            --markdown bundle-diff.md
+
+      - name: Write fallback bundle size report
+        if: github.event_name == 'pull_request' && steps.base-build.outcome != 'success'
+        run: |
+          cat > bundle-diff.md <<'EOF'
+          <!-- stellarcred-bundle-size-diff -->
+          ## Next.js bundle size diff
+
+          The base branch build failed, so the bundle size comparison was skipped for this PR.
+          The PR head build succeeded.
+          EOF
+
+      - name: Post or update PR comment
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const marker = "<!-- stellarcred-bundle-size-diff -->";
+            const body = fs.readFileSync("bundle-diff.md", "utf8");
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+            });
+            const existing = comments.find(
+              (c) => c.user?.type === "Bot" && c.body?.includes(marker),
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }

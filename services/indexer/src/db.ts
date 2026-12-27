@@ -28,6 +28,22 @@ import type { Db } from "./db-types";
 export * from "./db-types";
 export { createSqliteDb } from "./db-sqlite";
 export { createPostgresDb } from "./db-postgres";
+export {
+  createReadReplicaRouter,
+  isReadOnlyQuery,
+  type ReadReplicaRouter,
+  type ReadReplicaRouterOptions,
+  type ReadReplicaRouterStats,
+} from "./db-router";
+export {
+  INDEXER_MIGRATIONS,
+  readSchemaVersion,
+  runMigrationsDown,
+  runMigrationsUp,
+  verifyMigrationRollbackCycle,
+  type MigrationCycleReport,
+  type MigrationStep,
+} from "./db-migrations";
 
 // ── Factory ────────────────────────────────────────────────────────────────
 

@@ -25,7 +25,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FRONTEND_CIRCUITS="$(cd "$ROOT/.." && pwd)/frontend/public/circuits"
 export PATH="$HOME/.nargo/bin:$HOME/.bb/bin:$PATH"
 
-command -v nargo >/dev/null || { echo "nargo not found — run: noirup -v $NOIR_VERSION"; exit 1; }
+# shellcheck source=require-nargo.sh
+source "$ROOT/scripts/require-nargo.sh"
+require_nargo "$NOIR_VERSION"
 command -v bb >/dev/null    || { echo "bb not found — run: bbup -v $BB_VERSION"; exit 1; }
 
 # Map circuit directory -> frontend credential-type filename. Resolved from the
@@ -130,6 +132,6 @@ build() {
 if [ "$#" -gt 0 ]; then
   for n in "$@"; do build "$n"; done
 else
-  for n in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof range_proof employment_proof aggregate_proof set_membership; do build "$n"; done
+  for n in commit commit3 kyc_proof age_proof income_proof jurisdiction_proof funds_proof accreditation_proof range_proof date_range employment_proof aggregate_proof set_membership; do build "$n"; done
 fi
 

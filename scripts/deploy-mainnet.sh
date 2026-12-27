@@ -54,7 +54,7 @@ echo "Deploying proof_registry (-> verifier, issuer_registry)..."
 PROOF_REGISTRY_ID="$(deploy proof_registry --verifier "$CREDENTIAL_VERIFIER_ID" --issuer_registry "$ISSUER_REGISTRY_ID")"
 
 echo "Deploying gated_pool (-> registry)..."
-GATED_POOL_ID="$(deploy gated_pool --registry "$PROOF_REGISTRY_ID")"
+GATED_POOL_ID="$(deploy gated_pool --admin "$ADMIN" --registry "$PROOF_REGISTRY_ID" --required_type kyc)"
 
 echo "Registering deployer as a trusted issuer for all credential types..."
 stellar contract invoke   --id "$ISSUER_REGISTRY_ID"   --source "$SOURCE"   --rpc-url "$RPC_URL"   --network-passphrase "$NETWORK_PASSPHRASE"   --send yes   -- register_issuer   --issuer_id "$ADMIN"   --pubkey "$ISSUER_PUBKEY"   --credential_types '["kyc","age","income","jurisdiction","funds"]'

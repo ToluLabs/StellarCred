@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { IssuerClient, CREDENTIAL_TYPES } from "./index";
+import { IssuerClient, CREDENTIAL_TYPES, previewCredential } from "./index";
 
 // Fixed test key — not a real issuer key, used only to make assertions deterministic.
 const TEST_PRIVATE_KEY_64 = "01".repeat(32);
@@ -119,6 +119,35 @@ describe("IssuerClient.issue — pipeline round-trip", () => {
   });
 });
 
+describe("previewCredential", () => {
+  it("creates commitment metadata without a signature or issuer public key", async () => {
+    const preview = await previewCredential({
+      type: "age",
+      holder: "GABCDEXAMPLEHOLDERADDRESS",
+      issuerId: "test-issuer",
+      issuerName: "Sandbox Issuer",
+      expiry: "30 days",
+      attribute: { date_of_birth: "1995-06-15" },
+      claimParams: { threshold_years: "21" },
+    });
+
+    expect(preview.type).toBe("age");
+    expect(preview.claim).toBe("age ≥ 21");
+    expect(preview.commitment).toMatch(/^0x[0-9a-f]+$/i);
+    expect(preview.publicInputs).toEqual({
+      commitment: preview.commitment,
+      issuerId: "test-issuer",
+      holder: "GABCDEXAMPLEHOLDERADDRESS",
+    });
+    expect(preview.signed).toBe(false);
+    expect(preview).not.toHaveProperty("sig");
+    expect(preview).not.toHaveProperty("issuerPubX");
+    expect(preview).not.toHaveProperty("issuerPubY");
+    expect(preview).not.toHaveProperty("value");
+    expect(preview).not.toHaveProperty("salt");
+  });
+});
+
 describe("IssuerClient.publicKey", () => {
   it("matches the public key embedded in an issued credential", async () => {
     const issuer = new IssuerClient({ privateKey: TEST_PRIVATE_KEY_64 });
@@ -180,5 +209,45 @@ describe("CREDENTIAL_TYPES", () => {
       "accreditation",
       "employment",
     ]);
+  });
+});
+
+describe("IssuerClient with pluggable SigningBackend (#1084)", () => {
+  it("delegates digest signing and public key retrieval without holding a plaintext private key", async () => {
+    const hsmPrivateKey = Uint8Array.from(Buffer.from(TEST_PRIVATE_KEY_64, "hex"));
+    const pub = secp256k1.getPublicKey(hsmPrivateKey, false);
+    const signDigest = vi.fn(async (digest: Uint8Array) =>
+      Uint8Array.from(secp256k1.sign(digest, hsmPrivateKey, { prehash: false })),
+    );
+    const getPublicKey = vi.fn(async () => ({
+      x: Array.from(pub.slice(1, 33)),
+      y: Array.from(pub.slice(33, 65)),
+    }));
+
+    const client = new IssuerClient({
+      signer: { provider: "mock-hsm", signDigest, getPublicKey },
+    });
+
+    expect(() => client.publicKey()).toThrow(/await getPublicKey/);
+    expect(await client.getPublicKey()).toEqual({
+      x: Array.from(pub.slice(1, 33)),
+      y: Array.from(pub.slice(33, 65)),
+    });
+
+    const credential = await client.issue({
+      type: "kyc",
+      holder: "GABCDEXAMPLEHOLDERADDRESS",
+      issuerId: "enterprise-issuer",
+      issuerName: "Enterprise HSM Issuer",
+      expiry: "90 days",
+      attribute: {},
+    });
+
+    expect(signDigest).toHaveBeenCalledTimes(1);
+    const digest = be32(BigInt(credential.commitment));
+    const uncompressed = new Uint8Array([0x04, ...credential.issuerPubX, ...credential.issuerPubY]);
+    expect(
+      secp256k1.verify(Uint8Array.from(credential.sig), digest, uncompressed, { prehash: false }),
+    ).toBe(true);
   });
 });

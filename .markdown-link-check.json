@@ -1,0 +1,20 @@
+{
+  "ignorePatterns": [
+    {
+      "pattern": "^https?://localhost(:[0-9]+)?([/?#]|$)"
+    },
+    {
+      "pattern": "^https?://127\\.0\\.0\\.1(:[0-9]+)?([/?#]|$)"
+    },
+    {
+      "pattern": "^https?://(\\[::1\\]|0\\.0\\.0\\.0)(:[0-9]+)?([/?#]|$)"
+    },
+    {
+      "pattern": "^https?://([a-zA-Z0-9-]+\\.)*example\\.(com|org|net)(:[0-9]+)?([/?#]|$)"
+    }
+  ],
+  "timeout": "20s",
+  "retryOn429": true,
+  "retryCount": 2,
+  "aliveStatusCodes": [200, 206]
+}

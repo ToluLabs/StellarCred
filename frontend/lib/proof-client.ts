@@ -13,6 +13,7 @@
 
 import type { GeneratedProof, ProverCircuit } from "./proof";
 import { CircuitVersionMismatchError } from "./circuit-versions";
+import { classifyVerificationError, VerificationError } from "../packages/sdk/src/errors";
 import type {
   ProofJobRequest,
   ProofStage,
@@ -21,6 +22,7 @@ import type {
   ProofWorkerEvent,
 } from "./proof-protocol";
 import { PROOF_PERF_TARGETS } from "./proof-perf";
+import { assertProofRequestWithinLimits } from "./proof-guard";
 
 export type { ProofJobRequest, ProofStage, ProofStageProgress };
 
@@ -62,13 +64,18 @@ function abortError(): DOMException {
  * pass on the main-thread fallback and silently fail on the worker path —
  * which is the path production actually takes.
  */
-function reviveError(name: string, message: string): Error {
-  if (name === "CircuitVersionMismatchError") {
-    return new CircuitVersionMismatchError(message);
+function reviveError(msg: Extract<ProofWorkerEvent, { event: "error" }>): Error {
+  if (msg.name === "CircuitVersionMismatchError" || msg.code === "circuit_version_mismatch") {
+    return new CircuitVersionMismatchError(msg.message);
   }
-  const err = new Error(message);
-  err.name = name;
-  return err;
+  if (msg.name === "AbortError") {
+    return new DOMException(msg.message, "AbortError");
+  }
+  return new VerificationError({
+    category: msg.category,
+    code: msg.code,
+    retryable: msg.retryable,
+  });
 }
 
 /** True when proving can (and will) happen in a worker. */
@@ -122,7 +129,7 @@ function onWorkerMessage(event: MessageEvent<ProofWorkerEvent>): void {
     case "error": {
       const job = jobs.get(msg.jobId);
       if (!job || job.settled) return;
-      settle(job, () => job.reject(reviveError(msg.name, msg.message)));
+      settle(job, () => job.reject(reviveError(msg)));
       return;
     }
 
@@ -187,7 +194,9 @@ function getWorker(): Worker | null {
     worker = next;
     return next;
   } catch (err) {
-    console.warn("[proof] could not start the prover worker; proving inline.", err);
+    console.warn(
+      `[proof] could not start the prover worker (${classifyVerificationError(err).code}); proving inline.`,
+    );
     workerUnavailable = true;
     return null;
   }
@@ -233,26 +242,45 @@ async function proveInline(
   request: ProofJobRequest,
   options: ProveOptions,
 ): Promise<GeneratedProof> {
-  const engine = await loadProofEngine();
-  const { signal } = options;
-  if (signal?.aborted) throw abortError();
+  try {
+    const engine = await loadProofEngine();
+    const { signal } = options;
+    if (signal?.aborted) throw abortError();
 
-  const emitStageProgress = (stage: ProofStage): void => {
-    if (signal?.aborted) return;
-    options.onProgress?.(stage);
-    const info = INLINE_STAGE_INFO[stage];
-    options.onStageProgress?.({ stage, elapsedMs: 0, expectedMs: info.expectedMs, label: info.label });
-  };
+    const emitStageProgress = (stage: ProofStage): void => {
+      if (signal?.aborted) return;
+      options.onProgress?.(stage);
+      const info = INLINE_STAGE_INFO[stage];
+      options.onStageProgress?.({
+        stage,
+        elapsedMs: 0,
+        expectedMs: info.expectedMs,
+        label: info.label,
+      });
+    };
 
-  emitStageProgress("witness");
-  const witness = request.aggregate
-    ? await engine.computeAggregateWitness(request.aggregate, signal)
-    : await engine.computeWitness(request.credentialType, request.credential ?? {}, signal);
-  if (signal?.aborted) throw abortError();
+    emitStageProgress("witness");
+    const witness = request.aggregate
+      ? await engine.computeAggregateWitness(request.aggregate, signal)
+      : await engine.computeWitness(request.credentialType, request.credential ?? {}, signal);
+    if (signal?.aborted) throw abortError();
 
-  return engine.proveWithBackend(request.credentialType, witness, signal, (stage) => {
-    if (!signal?.aborted) emitStageProgress(stage);
-  });
+    return await engine.proveWithBackend(request.credentialType, witness, signal, (stage) => {
+      if (!signal?.aborted) emitStageProgress(stage);
+    });
+  } catch (err) {
+    if (
+      (err instanceof DOMException && err.name === "AbortError") ||
+      err instanceof CircuitVersionMismatchError ||
+      err instanceof VerificationError
+    ) {
+      throw err;
+    }
+    throw classifyVerificationError(err, {
+      fallbackCategory: "unknown",
+      fallbackCode: "proof_generation_failed",
+    });
+  }
 }
 
 function proveInWorker(
@@ -294,6 +322,18 @@ export function proveOffMainThread(
   options: ProveOptions = {},
 ): Promise<GeneratedProof> {
   if (options.signal?.aborted) return Promise.reject(abortError());
+
+  // Resource guard (issue #943): an oversized job is refused here, before the
+  // request reaches the worker or the inline engine. That is the whole point —
+  // an aggregate proof packing too many credentials, or a credential carrying
+  // an unbounded private payload, must fail in milliseconds with an actionable
+  // message instead of spending minutes of proving and then dying in wasm.
+  try {
+    assertProofRequestWithinLimits(request);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+
   const active = getWorker();
   if (!active) return proveInline(request, options);
   return proveInWorker(active, request, options);

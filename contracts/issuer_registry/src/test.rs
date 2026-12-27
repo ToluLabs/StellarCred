@@ -2,13 +2,24 @@ use super::*;
 use proptest::prelude::*;
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, BytesN as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
     vec, Address, Bytes, BytesN, Env, IntoVal, Symbol,
 };
-use test_support::{deploy_issuer_registry, IssuerRegistryClient};
+use test_support::{deploy_issuer_registry, IssuerRegistryClient, TrustAction};
 
 // Deployment lives in the shared `test_support` harness; this suite is about
 // issuer records and roles, so the rest of each test is the scenario itself.
+
+/// Minimal harness for the two-step trust-update tests (#901) below, which
+/// reach the contract through `h.registry`.
+struct TrustHarness {
+    registry: IssuerRegistryClient<'static>,
+}
+
+fn deploy(env: &Env) -> TrustHarness {
+    let (_admin, registry) = deploy_issuer_registry(env);
+    TrustHarness { registry }
+}
 
 #[test]
 fn register_and_query() {
@@ -70,6 +81,47 @@ fn unknown_issuer_is_invalid() {
     let (_admin, client) = deploy_issuer_registry(&env);
     let stranger = Address::generate(&env);
     assert!(!client.is_valid_issuer(&stranger, &symbol_short!("kyc")));
+}
+
+/// Querying an unregistered issuer address must not panic on the read paths
+/// that return a bool, an optional value, or a collection (#1348).
+#[test]
+fn unknown_issuer_reads_return_empty_or_false_without_panicking() {
+    let env = Env::default();
+    let (_admin, client) = deploy_issuer_registry(&env);
+    let stranger = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+
+    // Validity checks report false.
+    assert!(!client.is_valid_issuer(&stranger, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer_key(&stranger, &pubkey));
+
+    // Optional and collection reads report empty.
+    assert!(client.get_issuer_metadata(&stranger).is_none());
+    assert!(client.get_issuer_keys(&stranger).is_empty());
+    assert!(!client.get_issuers().contains(&stranger));
+    assert_eq!(client.issuer_count(), 0);
+}
+
+/// The lookups that return a full `Issuer` or `BytesN<64>` reject an
+/// unregistered address with the exact `IssuerNotFound` error variant (#1348).
+#[test]
+fn unknown_issuer_lookup_returns_issuer_not_found() {
+    let env = Env::default();
+    let (_admin, client) = deploy_issuer_registry(&env);
+    let stranger = Address::generate(&env);
+    let expected = Err(Ok(soroban_sdk::Error::from_contract_error(
+        Error::IssuerNotFound as u32,
+    )));
+
+    assert_eq!(client.try_get_issuer_pubkey(&stranger), expected);
+    match client.try_get_issuer(&stranger) {
+        Err(Ok(e)) => assert_eq!(
+            e,
+            soroban_sdk::Error::from_contract_error(Error::IssuerNotFound as u32)
+        ),
+        _ => panic!("get_issuer must reject an unknown issuer with IssuerNotFound"),
+    }
 }
 
 // ── Property-based tests ──────────────────────────────────
@@ -362,6 +414,30 @@ fn str_of_len(env: &Env, len: u32) -> String {
 }
 
 #[test]
+fn metadata_empty_strings_are_preserved() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    client.register_issuer(&issuer, &pubkey, &vec![&env, symbol_short!("kyc")]);
+
+    let empty = String::from_str(&env, "");
+    client.set_issuer_metadata(
+        &issuer,
+        &Some(empty.clone()),
+        &Some(empty.clone()),
+        &Some(empty.clone()),
+    );
+
+    let metadata = client.get_issuer_metadata(&issuer).unwrap();
+    assert_eq!(metadata.name, Some(empty.clone()));
+    assert_eq!(metadata.url, Some(empty.clone()));
+    assert_eq!(metadata.logo, Some(empty));
+}
+
+#[test]
 fn metadata_at_max_length_succeeds() {
     let env = Env::default();
     env.mock_all_auths();
@@ -492,6 +568,243 @@ fn revoke_issuer_emits_expected_event() {
             ),
         ],
     );
+}
+
+/// Revoking an already-revoked issuer is deterministic and idempotent (#1347).
+///
+/// Unlike `revoke_issuer_key` — which rejects a repeat with
+/// `Error::KeyAlreadyRevoked` (code 7) — `revoke_issuer` carries no
+/// "already revoked" error. A second call must therefore not revert: it
+/// re-sets `revoked = true` on a record that is already revoked, leaves every
+/// other field untouched, keeps the issuer untrusted, and re-publishes the same
+/// `revoked` event. Pinning the exact behaviour here means any future change to
+/// that guard is a deliberate one.
+#[test]
+fn revoke_issuer_twice_is_idempotent() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[1u8; 64]);
+    let types = vec![&env, symbol_short!("kyc"), symbol_short!("age")];
+    client.register_issuer(&issuer, &pubkey, &types);
+
+    // First revocation: the record is stored revoked and stops validating.
+    client.revoke_issuer(&issuer);
+
+    // Events are recorded per invocation, so capture this one before any other
+    // client call replaces it.
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: issuer.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+
+    let after_first = client.get_issuer(&issuer);
+    assert!(after_first.revoked);
+    assert_eq!(after_first.pubkey, pubkey);
+    assert_eq!(after_first.credential_types, types);
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("age")));
+
+    // Second revocation: the call succeeds (no error variant exists for this),
+    // and the observable state is identical to the state after the first call.
+    assert!(
+        client.try_revoke_issuer(&issuer).is_ok(),
+        "revoking an already-revoked issuer must not revert"
+    );
+
+    // The repeat call re-publishes the canonical event, so an indexer sees one
+    // event per admin call rather than a silent no-op.
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: issuer.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+
+    let after_second = client.get_issuer(&issuer);
+    assert!(after_second.revoked);
+    assert_eq!(after_second.pubkey, pubkey);
+    assert_eq!(after_second.credential_types, types);
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer(&issuer, &symbol_short!("age")));
+
+    // Enumeration is untouched by a repeat: revocation never removes the
+    // issuer from the list, and re-revoking must not append a duplicate.
+    assert_eq!(client.issuer_count(), 1);
+    assert_eq!(client.get_issuers(), vec![&env, issuer]);
+}
+
+/// Off-chain indexers decode revocation events from their raw XDR form, so pin
+/// the exact wire shape `revoke_issuer` publishes (Issue #1355): one contract
+/// event from the registry whose topics are exactly
+/// `[Symbol("iss_reg"), Symbol("revoked")]` and whose data is the
+/// `EventIssuerRevoked` map holding only `issuer -> <revoked address>`.
+#[test]
+fn revoke_issuer_event_has_exact_topics_and_payload() {
+    extern crate std;
+    use soroban_sdk::xdr::{
+        ContractEventBody, ContractEventType, ScAddress, ScMap, ScMapEntry, ScSymbol, ScVal,
+    };
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    // A second, untouched issuer proves the payload names the revoked one.
+    let kept = Address::generate(&env);
+    let revoked = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[3u8; 64]);
+    let types = vec![&env, symbol_short!("kyc")];
+    client.register_issuer(&kept, &pubkey, &types);
+    client.register_issuer(&revoked, &pubkey, &types);
+
+    client.revoke_issuer(&revoked);
+
+    // Revocation emits exactly one event, and it comes from the registry.
+    let all = env.events().all();
+    assert_eq!(all.events().len(), 1);
+    assert_eq!(all.filter_by_contract(&client.address).events().len(), 1);
+
+    let event = &all.events()[0];
+    assert_eq!(event.type_, ContractEventType::Contract);
+    let ContractEventBody::V0(body) = &event.body;
+
+    let symbol = |s: &str| ScVal::Symbol(ScSymbol(s.try_into().unwrap()));
+
+    // Topics: exactly ("iss_reg", "revoked"), no credential-type third topic.
+    assert_eq!(
+        body.topics.as_slice(),
+        &[symbol("iss_reg"), symbol("revoked")]
+    );
+
+    // Data: EventIssuerRevoked { issuer } encoded as a one-entry map.
+    let expected_data = ScVal::Map(Some(ScMap(
+        std::vec![ScMapEntry {
+            key: symbol("issuer"),
+            val: ScVal::Address(ScAddress::from(&revoked)),
+        }]
+        .try_into()
+        .unwrap(),
+    )));
+    assert_eq!(body.data, expected_data);
+
+    // The same event, compared through the SDK's typed view.
+    assert_eq!(
+        all.filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("revoked")).into_val(&env),
+                EventIssuerRevoked {
+                    issuer: revoked.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+    assert!(client.get_issuer(&revoked).revoked);
+    assert!(!client.get_issuer(&kept).revoked);
+}
+
+/// Off-chain indexers decode registration events from their raw XDR form, so
+/// pin the exact wire shape `register_issuer` publishes (Issue #1354): one
+/// contract event from the registry whose topics are exactly
+/// `[Symbol("iss_reg"), Symbol("register")]` and whose data is the
+/// `EventIssuerRegistered` map holding `issuer -> <address>` and
+/// `pubkey -> <bytes>`.
+#[test]
+fn register_issuer_event_has_exact_topics_and_payload() {
+    extern crate std;
+    use soroban_sdk::xdr::{
+        ContractEventBody, ContractEventType, ScAddress, ScBytes, ScMap, ScMapEntry, ScSymbol,
+        ScVal,
+    };
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    // A second, untouched issuer proves the payload names the registered one.
+    let kept = Address::generate(&env);
+    let registered = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    let types = vec![&env, symbol_short!("kyc")];
+    client.register_issuer(&kept, &pubkey, &types);
+    client.register_issuer(&registered, &pubkey, &types);
+
+    // Registration emits exactly one event, and it comes from the registry.
+    let all = env.events().all();
+    assert_eq!(all.events().len(), 1);
+    assert_eq!(all.filter_by_contract(&client.address).events().len(), 1);
+
+    let event = &all.events()[0];
+    assert_eq!(event.type_, ContractEventType::Contract);
+    let ContractEventBody::V0(body) = &event.body;
+
+    let symbol = |s: &str| ScVal::Symbol(ScSymbol(s.try_into().unwrap()));
+
+    // Topics: exactly ("iss_reg", "register"), no credential-type third topic.
+    assert_eq!(
+        body.topics.as_slice(),
+        &[symbol("iss_reg"), symbol("register")]
+    );
+
+    // Data: EventIssuerRegistered { issuer, pubkey } encoded as a two-entry map.
+    let expected_data = ScVal::Map(Some(ScMap(
+        std::vec![
+            ScMapEntry {
+                key: symbol("issuer"),
+                val: ScVal::Address(ScAddress::from(&registered)),
+            },
+            ScMapEntry {
+                key: symbol("pubkey"),
+                val: ScVal::Bytes(ScBytes(pubkey.to_array().to_vec().try_into().unwrap())),
+            },
+        ]
+        .try_into()
+        .unwrap(),
+    )));
+    assert_eq!(body.data, expected_data);
+
+    // The same event, compared through the SDK's typed view.
+    assert_eq!(
+        all.filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("iss_reg"), symbol_short!("register")).into_val(&env),
+                EventIssuerRegistered {
+                    issuer: registered.clone(),
+                    pubkey: pubkey.clone(),
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+    assert!(client.is_valid_issuer(&registered, &symbol_short!("kyc")));
+    assert!(client.is_valid_issuer(&kept, &symbol_short!("kyc")));
 }
 
 #[test]
@@ -1506,6 +1819,35 @@ fn register_issuer_rejects_a_pubkey_change() {
     assert_eq!(client.get_issuer_pubkey(&issuer), k0);
 }
 
+/// Registering the same issuer twice with a different signing key is a
+/// duplicate registration and must fail with the exact
+/// `KeyChangeRequiresRotation` error variant (#1346).
+#[test]
+fn duplicate_issuer_registration_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    let issuer = Address::generate(&env);
+    let k0 = BytesN::from_array(&env, &key(1));
+    let k1 = BytesN::from_array(&env, &key(2));
+    let types = vec![&env, symbol_short!("kyc")];
+    client.register_issuer(&issuer, &k0, &types);
+
+    let res = client.try_register_issuer(&issuer, &k1, &types);
+    assert_eq!(
+        res,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            Error::KeyChangeRequiresRotation as u32
+        )))
+    );
+
+    // The rejected duplicate left the original registration intact.
+    assert_eq!(client.get_issuer_pubkey(&issuer), k0);
+    assert_eq!(client.issuer_count(), 1);
+    assert_eq!(client.get_issuers().len(), 1);
+}
+
 /// Re-registration is still the way to update credential types; only the pubkey
 /// is pinned.
 #[test]
@@ -1636,4 +1978,429 @@ fn prop_retired_key_is_valid_only_within_its_window() {
             Ok(())
         })
         .unwrap();
+}
+
+// ── Two-step credential trust update tests (#901) ──────────────────────
+
+#[test]
+fn propose_trust_update_by_non_admin_panics() {
+    let env = Env::default();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    let res = h.registry.mock_auths(&[]).try_propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "attempted by non-admin"),
+    );
+    assert!(res.is_err());
+}
+
+#[test]
+fn approve_trust_update_without_pending_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+
+    let res = h.registry.try_approve_trust_update();
+    assert!(res.is_err());
+}
+
+#[test]
+fn propose_then_approve_executes_underlying_action() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+    let types = Vec::from_array(&env, [symbol_short!("kyc")]);
+    h.registry.register_issuer(&issuer, &pubkey, &types);
+
+    // Proposal alone does not mutate state.
+    h.registry.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer.clone()),
+        &String::from_str(&env, "routine cleanup"),
+    );
+    assert!(h.registry.pending_trust_update().is_some());
+
+    // Approve from a *different* admin role holder.
+    let other_admin = Address::generate(&env);
+    h.registry.grant_role(&symbol_short!("admin"), &other_admin);
+    h.registry.approve_trust_update();
+
+    assert!(h.registry.pending_trust_update().is_none());
+}
+
+#[test]
+fn self_approval_is_forbidden() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "self-approval attempt"),
+    );
+
+    // Same admin (the proposer) tries to approve.
+    let res = h.registry.try_approve_trust_update();
+    assert!(res.is_err());
+
+    // Proposal still pending.
+    assert!(h.registry.pending_trust_update().is_some());
+}
+
+#[test]
+fn cancel_trust_update_clears_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "will be cancelled"),
+    );
+    assert!(h.registry.pending_trust_update().is_some());
+
+    h.registry.cancel_trust_update();
+    assert!(h.registry.pending_trust_update().is_none());
+
+    // Approve after cancel must fail.
+    let res = h.registry.try_approve_trust_update();
+    assert!(res.is_err());
+}
+
+#[test]
+fn reject_trust_update_clears_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer),
+        &String::from_str(&env, "will be rejected"),
+    );
+
+    h.registry
+        .reject_trust_update(&String::from_str(&env, "not authorised"));
+    assert!(h.registry.pending_trust_update().is_none());
+}
+
+#[test]
+fn propose_trust_update_overwrites_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer_a = Address::generate(&env);
+    let issuer_b = Address::generate(&env);
+
+    h.registry.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer_a),
+        &String::from_str(&env, "first"),
+    );
+    h.registry.propose_trust_update(
+        &TrustAction::RevokeIssuer(issuer_b),
+        &String::from_str(&env, "second overwrites first"),
+    );
+
+    // Only the second is pending.
+    let pending = h.registry.pending_trust_update().unwrap();
+    assert_eq!(
+        pending.rationale,
+        String::from_str(&env, "second overwrites first")
+    );
+}
+
+#[test]
+fn revoke_issuer_key_bypasses_proposal_queue() {
+    // Break-glass semantics: `revoke_issuer_key` remains callable directly
+    // by an admin with no pending proposal, exactly as documented in
+    // docs/contract-signer-rotation-runbook.md. This test guards that
+    // property from #901's changes.
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let issuer = Address::generate(&env);
+    let pubkey = BytesN::<64>::random(&env);
+
+    h.registry.register_issuer(
+        &issuer,
+        &pubkey,
+        &Vec::from_array(&env, [symbol_short!("kyc")]),
+    );
+
+    // No proposal exists.
+    assert!(h.registry.pending_trust_update().is_none());
+
+    // Break-glass revocation fires directly.
+    h.registry.revoke_issuer_key(&issuer, &pubkey);
+
+    // And no proposal was created as a side effect.
+    assert!(h.registry.pending_trust_update().is_none());
+}
+
+#[test]
+fn non_admin_cannot_call_admin_only_methods() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(T0);
+    let (admin, client) = deploy_issuer_registry(&env);
+    let contract_id = client.address.clone();
+
+    let issuer = Address::generate(&env);
+    let k0 = register_k0(&env, &client, &issuer);
+    let k1 = BytesN::from_array(&env, &key(2));
+    let new_admin = Address::generate(&env);
+    let target = Address::generate(&env);
+
+    let stranger = Address::generate(&env);
+    assert_ne!(stranger, admin);
+    assert!(!client.has_role(&symbol_short!("admin"), &stranger));
+
+    let kyc = vec![&env, symbol_short!("kyc")];
+    let metadata_name = Some(String::from_str(&env, "Sneaky"));
+    let rationale = String::from_str(&env, "stranger attempt");
+
+    // register_issuer
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "register_issuer",
+                args: (target.clone(), k1.clone(), kyc.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_register_issuer(&target, &k1, &kyc);
+    assert!(res.is_err());
+    assert!(!client.is_valid_issuer(&target, &symbol_short!("kyc")));
+
+    // revoke_issuer
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "revoke_issuer",
+                args: (issuer.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_revoke_issuer(&issuer);
+    assert!(res.is_err());
+    assert!(client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+
+    // set_issuer_metadata
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "set_issuer_metadata",
+                args: (
+                    issuer.clone(),
+                    metadata_name.clone(),
+                    None::<String>,
+                    None::<String>,
+                )
+                    .into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_set_issuer_metadata(&issuer, &metadata_name, &None, &None);
+    assert!(res.is_err());
+    assert!(client.get_issuer_metadata(&issuer).is_none());
+
+    // rotate_issuer_key
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "rotate_issuer_key",
+                args: (issuer.clone(), k1.clone(), T0_WINDOW_END).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_rotate_issuer_key(&issuer, &k1, &T0_WINDOW_END);
+    assert!(res.is_err());
+    assert_eq!(client.get_issuer_pubkey(&issuer), k0);
+
+    // revoke_issuer_key
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "revoke_issuer_key",
+                args: (issuer.clone(), k0.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_revoke_issuer_key(&issuer, &k0);
+    assert!(res.is_err());
+    assert!(client.is_valid_issuer_key(&issuer, &k0));
+
+    // refresh_issuer_keys_ttl
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "refresh_issuer_keys_ttl",
+                args: (issuer.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_refresh_issuer_keys_ttl(&issuer);
+    assert!(res.is_err());
+
+    // propose_admin
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "propose_admin",
+                args: (new_admin.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_propose_admin(&new_admin);
+    assert!(res.is_err());
+    assert_eq!(client.pending_admin(), None);
+
+    // cancel_admin_proposal
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "cancel_admin_proposal",
+                args: ().into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_cancel_admin_proposal();
+    assert!(res.is_err());
+
+    // grant_role
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "grant_role",
+                args: (symbol_short!("admin"), stranger.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_grant_role(&symbol_short!("admin"), &stranger);
+    assert!(res.is_err());
+    assert!(!client.has_role(&symbol_short!("admin"), &stranger));
+    assert!(client.has_role(&symbol_short!("admin"), &admin));
+
+    // revoke_role
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "revoke_role",
+                args: (symbol_short!("admin"), admin.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_revoke_role(&symbol_short!("admin"), &admin);
+    assert!(res.is_err());
+    assert!(client.has_role(&symbol_short!("admin"), &admin));
+
+    // propose_trust_update
+    let action = TrustAction::RevokeIssuer(issuer.clone());
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "propose_trust_update",
+                args: (action.clone(), rationale.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_propose_trust_update(&action, &rationale);
+    assert!(res.is_err());
+    assert!(client.pending_trust_update().is_none());
+
+    // approve_trust_update
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "approve_trust_update",
+                args: ().into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_approve_trust_update();
+    assert!(res.is_err());
+
+    // cancel_trust_update
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "cancel_trust_update",
+                args: ().into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_cancel_trust_update();
+    assert!(res.is_err());
+
+    // reject_trust_update
+    let res = client
+        .mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "reject_trust_update",
+                args: (rationale.clone(),).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_reject_trust_update(&rationale);
+    assert!(res.is_err());
+
+    // The root admin and the issuer record never changed.
+    assert_eq!(client.admin(), admin);
+    assert!(client.is_valid_issuer(&issuer, &symbol_short!("kyc")));
+}
+
+// ── Issue #1362: re-initialization protection ────────────────────────────────
+
+/// A second call to the constructor (re-initialization) must be rejected.
+///
+/// `IssuerRegistry.__constructor` guards against overwriting the admin that
+/// governs issuer registration and key rotation: if `DataKey::Admin` is
+/// already present in instance storage, the constructor panics with
+/// `NotInitialized`. This test drives that path by calling `env.register_at`
+/// on an already-deployed registry address and asserting the second
+/// constructor invocation fails.
+#[test]
+#[should_panic]
+fn double_initialize_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_admin, client) = deploy_issuer_registry(&env);
+
+    // The registry is already initialized. Attempting to register it again at
+    // the same address re-invokes the constructor, which must panic because
+    // DataKey::Admin is already set.
+    let attacker_admin = Address::generate(&env);
+    env.register_at(&client.address, IssuerRegistry, (attacker_admin,));
 }

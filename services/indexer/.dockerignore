@@ -1,0 +1,21 @@
+# Exclude development, test, and local state files from the Docker build context (#1099).
+node_modules
+dist
+coverage
+data
+perf
+tests
+scripts
+.env
+.env.*
+!.env.example
+*.log
+*.db
+*.db-shm
+*.db-wal
+src/**/*.test.ts
+jest.config.js
+eslint.config.mjs
+README.md
+.git
+.gitignore

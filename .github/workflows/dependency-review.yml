@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+
+concurrency:
+  group: dependency-review-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── npm dependency review ───────────────────────────────────────────────────
   # Flags newly introduced npm packages with known advisories, checks licenses,
@@ -49,3 +54,4 @@ jobs:
         working-directory: frontend
         run: |
           node ../.github/scripts/verify-npm-licenses.mjs
+

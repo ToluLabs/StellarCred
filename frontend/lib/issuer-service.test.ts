@@ -1,19 +1,50 @@
 // @vitest-environment node
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import {
-  getIssuerPrivateKeyHex,
+  demoIssuerPrivateKeyHex,
+  resolveIssuerSigningKey,
   localIssuerPubkeyBytes,
   issueAndAuditCredentials,
 } from "./issuer-service";
+import { MockSecretsProvider, setSecretsProvider } from "./secrets-vault";
 
 describe("lib/issuer-service", () => {
   const HOLDER = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
   const ISSUER_ID = "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBHF2";
 
-  it("derives deterministic private key hex when ISSUER_PRIVATE_KEY is unset", () => {
-    const key = getIssuerPrivateKeyHex();
-    expect(key).toHaveLength(64);
+  afterEach(() => {
+    setSecretsProvider(null);
+    delete process.env.ISSUER_PRIVATE_KEY;
+  });
+
+  it("derives a deterministic 64-char demo private key hex", () => {
+    expect(demoIssuerPrivateKeyHex()).toHaveLength(64);
+  });
+
+  it("resolves issuer signing keys through the secrets provider abstraction", async () => {
+    const vaultKey = "ab".repeat(32);
+    setSecretsProvider(new MockSecretsProvider({ "stellarcred/issuer/private-key": vaultKey }));
+    expect(await resolveIssuerSigningKey()).toBe(vaultKey);
+  });
+
+  it("resolves tenant secret references through the secrets provider", async () => {
+    const tenantKey = "cd".repeat(32);
+    setSecretsProvider(
+      new MockSecretsProvider({ "stellarcred/tenants/acme/signing-key": tenantKey }),
+    );
+    expect(await resolveIssuerSigningKey("stellarcred/tenants/acme/signing-key")).toBe(tenantKey);
+  });
+
+  it("falls back to the env provider mapping of ISSUER_PRIVATE_KEY", async () => {
+    process.env.ISSUER_PRIVATE_KEY = "ef".repeat(32);
+    setSecretsProvider(null);
+    expect(await resolveIssuerSigningKey()).toBe("ef".repeat(32));
+  });
+
+  it("falls back to the public demo issuer key when no secret is configured", async () => {
+    setSecretsProvider(new MockSecretsProvider({}));
+    expect(await resolveIssuerSigningKey()).toBe(demoIssuerPrivateKeyHex());
   });
 
   it("derives a 64-byte local issuer public key", () => {

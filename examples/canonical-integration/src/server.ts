@@ -32,6 +32,7 @@ import StellarCred, {
   createWalletChallenge,
   verifyWalletClaim,
   checkClaimStatus,
+  ChallengeRateLimiter,
   type ClaimType,
   type ClaimOptions,
   type WalletChallenge,
@@ -43,15 +44,11 @@ const __dirname = dirname(__filename);
 // ── 1. Configure the SDK at Startup ──────────────────────────────────────────
 // Configure with environment variables or default testnet deployments
 const REGISTRY_ID =
-  process.env.STELLARCRED_REGISTRY_ID ??
-  "CBEXHUMCNS4TJWNYXRFJNIWCNUW62MHAXL4JOBT764CLMHAPNJKIRWXV";
-const RPC_URL =
-  process.env.STELLARCRED_RPC_URL ?? "https://soroban-testnet.stellar.org";
+  process.env.STELLARCRED_REGISTRY_ID ?? "CBEXHUMCNS4TJWNYXRFJNIWCNUW62MHAXL4JOBT764CLMHAPNJKIRWXV";
+const RPC_URL = process.env.STELLARCRED_RPC_URL ?? "https://soroban-testnet.stellar.org";
 const NETWORK_PASSPHRASE =
-  process.env.STELLARCRED_NETWORK_PASSPHRASE ??
-  "Test SDF Network ; September 2015";
-const BASE_URL =
-  process.env.STELLARCRED_BASE_URL ?? "https://stellarcred.xyz";
+  process.env.STELLARCRED_NETWORK_PASSPHRASE ?? "Test SDF Network ; September 2015";
+const BASE_URL = process.env.STELLARCRED_BASE_URL ?? "https://stellarcred.xyz";
 const PORT = Number(process.env.PORT ?? 3000);
 const APP_DOMAIN = process.env.APP_DOMAIN ?? `localhost:${PORT}`;
 
@@ -66,7 +63,10 @@ configure({
 const health = healthCheck();
 if (!health.configured) {
   // eslint-disable-next-line no-console
-  console.warn("[StellarCred Example] Warning: SDK partially configured — missing:", health.missing);
+  console.warn(
+    "[StellarCred Example] Warning: SDK partially configured — missing:",
+    health.missing,
+  );
 }
 
 // ── In-Memory Session Store ──────────────────────────────────────────────────
@@ -116,14 +116,37 @@ function sendJson(res: ServerResponse, statusCode: number, data: unknown): void 
     "Content-Type": "application/json",
     "Content-Length": Buffer.byteLength(payload),
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Wallet, X-Session-Id",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   });
   res.end(payload);
 }
 
+function headerValue(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) return value[0]?.trim() || undefined;
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** Extract the best-effort client IP from proxy headers or the socket. */
+function extractClientIp(req: IncomingMessage): string {
+  const forwarded = headerValue(req.headers["x-forwarded-for"]);
+  if (forwarded) return forwarded.split(",")[0].trim();
+  return (
+    headerValue(req.headers["x-real-ip"]) ??
+    headerValue(req.headers["cf-connecting-ip"]) ??
+    req.socket.remoteAddress ??
+    "unknown"
+  );
+}
+
+export interface RequestHandlerOptions {
+  /** Custom limiter (useful for tests); one is created per handler by default. */
+  challengeRateLimiter?: ChallengeRateLimiter;
+}
+
 // ── Application Handler ───────────────────────────────────────────────────────
-export function createRequestHandler() {
+export function createRequestHandler(options: RequestHandlerOptions = {}) {
+  const challengeRateLimiter = options.challengeRateLimiter ?? new ChallengeRateLimiter();
   return async function requestHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const reqUrl = req.url ?? "/";
     const host = req.headers.host ?? `localhost:${PORT}`;
@@ -135,7 +158,7 @@ export function createRequestHandler() {
     if (method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Wallet, X-Session-Id",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       });
       res.end();
@@ -231,23 +254,53 @@ export function createRequestHandler() {
       }
 
       // ── Step 3: Issue Replay-Protected Challenge ───────────────────────────
-      // GET /api/auth/challenge
+      // GET /api/auth/challenge?wallet=G...&sessionId=...
       if (method === "GET" && pathname === "/api/auth/challenge") {
+        const wallet =
+          url.searchParams.get("wallet") ?? headerValue(req.headers["x-wallet"]) ?? undefined;
+        const sessionId =
+          url.searchParams.get("sessionId") ??
+          url.searchParams.get("session_id") ??
+          headerValue(req.headers["x-session-id"]) ??
+          undefined;
+
+        // Rate-limit both per-IP and per-session/wallet before spending entropy
+        // or writing to the challenge store.
+        const limitResult = challengeRateLimiter.check({
+          ip: extractClientIp(req),
+          sessionId,
+          wallet,
+        });
+        res.setHeader("RateLimit-Limit", limitResult.limit);
+        res.setHeader("RateLimit-Remaining", limitResult.remaining);
+        if (!limitResult.allowed) {
+          res.setHeader("Retry-After", limitResult.retryAfterSeconds);
+          sendJson(res, 429, {
+            ok: false,
+            error: "Too many challenge requests. Try again later.",
+            reason: limitResult.reason,
+            retryAfterSeconds: limitResult.retryAfterSeconds,
+          });
+          return;
+        }
+
         const statement =
           url.searchParams.get("statement") ??
           "Sign this message to prove control of your Stellar account and access the Gated Treasury.";
 
-        // createWalletChallenge issues a cryptographically random, replay-protected challenge
+        // Nonce is bound to the holder key when supplied; expiry defaults to 2
+        // minutes and is capped strictly under 3 minutes inside the SDK.
         const challenge: WalletChallenge = createWalletChallenge({
           domain: APP_DOMAIN,
           statement,
-          ttlMs: 5 * 60 * 1000, // 5 minutes validity
+          ...(wallet ? { wallet } : {}),
         });
 
         sendJson(res, 200, {
           ok: true,
           challenge,
-          instruction: "Have holder wallet sign challenge.message using Ed25519 (e.g. Freighter signMessage).",
+          instruction:
+            "Have holder wallet sign challenge.message using Ed25519 (e.g. Freighter signMessage).",
         });
         return;
       }
@@ -273,7 +326,8 @@ export function createRequestHandler() {
         const finalOptions: ClaimOptions = {
           ...claimOptions,
           trustedIssuers:
-            claimOptions?.trustedIssuers ?? (envTrusted && envTrusted.length > 0 ? envTrusted : undefined),
+            claimOptions?.trustedIssuers ??
+            (envTrusted && envTrusted.length > 0 ? envTrusted : undefined),
         };
 
         // verifyWalletClaim performs TWO critical checks atomically:
@@ -382,7 +436,11 @@ export function createRequestHandler() {
         const wallet = url.searchParams.get("wallet") ?? "";
         const claim = (url.searchParams.get("claim") ?? "kyc") as ClaimType;
         const threshold = url.searchParams.get("threshold");
-        const trusted = url.searchParams.get("trustedIssuers")?.split(",").map((s) => s.trim()).filter(Boolean);
+        const trusted = url.searchParams
+          .get("trustedIssuers")
+          ?.split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
 
         const opts: ClaimOptions = {};
         if (threshold) opts.minThreshold = Number(threshold);
@@ -413,8 +471,8 @@ export function createRequestHandler() {
 }
 
 // ── Server Factory ────────────────────────────────────────────────────────────
-export function createExampleServer() {
-  const handler = createRequestHandler();
+export function createExampleServer(options: RequestHandlerOptions = {}) {
+  const handler = createRequestHandler(options);
   return createServer(handler);
 }
 
