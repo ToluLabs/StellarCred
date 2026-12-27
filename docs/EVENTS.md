@@ -37,6 +37,7 @@ Structured event data payloads are typed `#[contracttype]` structs serialized us
 |---|---|---|---|---|---|
 | `ProofRegistry` | `submitted` | `("proof_reg", "submitted", <credential_type>)` | `EventProofSubmitted` | `submit_proof`, `submit_proofs`, `submit_aggregate_proof` | Holder |
 | `ProofRegistry` | `revoked` | `("proof_reg", "revoked", <credential_type>)` | `EventProofRevoked` | `revoke` | Issuer |
+| `ProofRegistry` | `rev_page` | `("proof_reg", "rev_page")` | `EventRevocationPageQueried` | `get_revocations_page` | Anyone |
 | `ProofRegistry` | `paused` | `("proof_reg", "paused")` | `EventPaused` | `pause` | Pauser role |
 | `ProofRegistry` | `unpaused` | `("proof_reg", "unpaused")` | `EventUnpaused` | `unpause` | Pauser role |
 | `ProofRegistry` | `adm_prop` | `("proof_reg", "adm_prop")` | `Address` | `propose_admin` | Admin |
