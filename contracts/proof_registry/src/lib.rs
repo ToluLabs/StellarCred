@@ -494,6 +494,13 @@ pub enum DataKey {
     /// Domain-separated hierarchical storage key for nested registries and
     /// billing/fee-tier state (#1022, #1021).
     Domain(DomainKey),
+    /// Total number of unique revocations recorded (#1010).
+    RevocationCount,
+    /// Revocation record by sequential 0-based index (#1010).
+    RevocationEntry(u32),
+    /// Index mapping for idempotent revocation updates:
+    /// (holder, credential_type) -> index (#1010).
+    RevocationIndex(Address, Symbol),
 }
 
 impl DataKey {
@@ -511,6 +518,9 @@ impl DataKey {
             DataKey::Delegation(_, _, _) => StorageDomain::Delegation,
             DataKey::Nullifier(_, _) => StorageDomain::Nullifier,
             DataKey::PresentationNonce(_, _) => StorageDomain::Nullifier,
+            DataKey::RevocationCount
+            | DataKey::RevocationEntry(_)
+            | DataKey::RevocationIndex(_, _) => StorageDomain::Revocation,
             DataKey::Domain(dk) => dk.domain(),
         }
     }
