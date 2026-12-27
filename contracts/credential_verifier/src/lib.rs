@@ -433,7 +433,15 @@ impl CredentialVerifier {
     ///
     /// # Errors
     /// This constructor writes the initial administrator and role state.
+    ///
+    /// # Panics
+    /// Panics with [`Error::NotInitialized`] if the contract is already
+    /// initialized (`DataKey::Admin` is present), preventing a second
+    /// constructor call from overwriting the deployed admin configuration.
     pub fn __constructor(env: Env, admin: Address) {
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic_with_error!(&env, Error::NotInitialized);
+        }
         env.storage().instance().set(&DataKey::Admin, &admin);
         // Seed the admin role with the deployer so the contract works out of the
         // box; further roles can be delegated via `grant_role`.

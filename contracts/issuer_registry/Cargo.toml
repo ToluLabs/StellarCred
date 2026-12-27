@@ -10,6 +10,7 @@ doctest = false
 
 [dependencies]
 soroban-sdk = { workspace = true }
+subtle = { workspace = true }
 
 [dev-dependencies]
 # Shared native test harness: deploy-and-wire, register-issuer, set-vk,
