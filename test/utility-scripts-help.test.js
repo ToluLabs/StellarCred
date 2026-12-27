@@ -12,6 +12,7 @@ const helpCommands = [
   ["bash", "scripts/ci-cache-helpers.sh", "-h"],
   ["bash", "scripts/check-page-client-size.sh", "--help"],
   [process.execPath, "scripts/check-circuit-release-consistency.mjs", "--help"],
+  [process.execPath, "scripts/check-dev-env.mjs", "--help"],
   [process.execPath, "scripts/export-checksum.js", "-h"],
   [process.execPath, "scripts/verify-capabilities.mjs", "--help"],
   [process.execPath, "scripts/verify-provenance.mjs", "-h"],

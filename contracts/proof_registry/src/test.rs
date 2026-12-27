@@ -831,6 +831,86 @@ fn submit_proof_emits_expected_event() {
 }
 
 #[test]
+fn submit_proof_with_nullifier_emits_expected_events() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|li| li.timestamp = 1_000);
+    let h = deploy(&env);
+    let holder = Address::generate(&env);
+    let expiry = 10_000u64;
+    let app_context = BytesN::from_array(&env, &[0x11u8; 32]);
+    let nullifier = BytesN::from_array(&env, &[0x22u8; 32]);
+
+    h.registry.submit_proof_with_nullifier(
+        &holder,
+        &h.issuer,
+        &symbol_short!("kyc"),
+        &KYC.proof_bytes(&env),
+        &KYC.public_inputs_bytes(&env),
+        &None,
+        &expiry,
+        &app_context,
+        &nullifier,
+    );
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&h.registry_id),
+        vec![
+            &env,
+            (
+                h.registry_id.clone(),
+                (symbol_short!("proof_reg"), symbol_short!("nullifier")).into_val(&env),
+                EventNullifierUsed {
+                    app_context,
+                    nullifier,
+                    recorded_at: 1_000,
+                }
+                .into_val(&env),
+            ),
+            (
+                h.registry_id.clone(),
+                (
+                    symbol_short!("proof_reg"),
+                    symbol_short!("submitted"),
+                    symbol_short!("kyc"),
+                )
+                    .into_val(&env),
+                EventProofSubmitted {
+                    holder,
+                    issuer: h.issuer,
+                    verified_at: 1_000,
+                    expiry,
+                }
+                .into_val(&env),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn failed_registration_emits_no_registry_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let h = deploy(&env);
+    let holder = Address::generate(&env);
+
+    let res = h.registry.try_submit_proof(
+        &holder,
+        &h.issuer,
+        &symbol_short!("kyc"),
+        &KYC.tampered_proof(&env),
+        &KYC.public_inputs_bytes(&env),
+        &None,
+        &10_000,
+    );
+    assert!(res.is_err());
+    assert_eq!(
+        env.events().all().filter_by_contract(&h.registry_id),
+        vec![&env],
+    );
+}
+
+#[test]
 fn submit_proofs_batch_emits_expected_events() {
     let env = Env::default();
     env.mock_all_auths();

@@ -97,6 +97,22 @@ function checkNodeVersionConsistency(repoRoot) {
     for (let j = i + 1; j < sources.length; j += 1) {
       const a = sources[i];
       const b = sources[j];
+      if (
+        a.source === 'package.json engines.node' &&
+        b.source === '.github/workflows/ci.yml' &&
+        a.raw.startsWith('>=') &&
+        b.major >= a.major
+      ) {
+        continue;
+      }
+      if (
+        b.source === 'package.json engines.node' &&
+        a.source === '.github/workflows/ci.yml' &&
+        b.raw.startsWith('>=') &&
+        a.major >= b.major
+      ) {
+        continue;
+      }
       if (a.major !== b.major) {
         mismatches.push(
           `Node.js major version mismatch: ${a.source} specifies ${JSON.stringify(a.raw)} (major ${a.major}) vs ${b.source} specifies ${JSON.stringify(b.raw)} (major ${b.major})`
