@@ -83,6 +83,47 @@ fn unknown_issuer_is_invalid() {
     assert!(!client.is_valid_issuer(&stranger, &symbol_short!("kyc")));
 }
 
+/// Querying an unregistered issuer address must not panic on the read paths
+/// that return a bool, an optional value, or a collection (#1348).
+#[test]
+fn unknown_issuer_reads_return_empty_or_false_without_panicking() {
+    let env = Env::default();
+    let (_admin, client) = deploy_issuer_registry(&env);
+    let stranger = Address::generate(&env);
+    let pubkey = BytesN::from_array(&env, &[7u8; 64]);
+
+    // Validity checks report false.
+    assert!(!client.is_valid_issuer(&stranger, &symbol_short!("kyc")));
+    assert!(!client.is_valid_issuer_key(&stranger, &pubkey));
+
+    // Optional and collection reads report empty.
+    assert!(client.get_issuer_metadata(&stranger).is_none());
+    assert!(client.get_issuer_keys(&stranger).is_empty());
+    assert!(!client.get_issuers().contains(&stranger));
+    assert_eq!(client.issuer_count(), 0);
+}
+
+/// The lookups that return a full `Issuer` or `BytesN<64>` reject an
+/// unregistered address with the exact `IssuerNotFound` error variant (#1348).
+#[test]
+fn unknown_issuer_lookup_returns_issuer_not_found() {
+    let env = Env::default();
+    let (_admin, client) = deploy_issuer_registry(&env);
+    let stranger = Address::generate(&env);
+    let expected = Err(Ok(soroban_sdk::Error::from_contract_error(
+        Error::IssuerNotFound as u32,
+    )));
+
+    assert_eq!(client.try_get_issuer_pubkey(&stranger), expected);
+    match client.try_get_issuer(&stranger) {
+        Err(Ok(e)) => assert_eq!(
+            e,
+            soroban_sdk::Error::from_contract_error(Error::IssuerNotFound as u32)
+        ),
+        _ => panic!("get_issuer must reject an unknown issuer with IssuerNotFound"),
+    }
+}
+
 // ── Property-based tests ──────────────────────────────────
 
 /// Property: A revoked issuer is never valid for any credential type.

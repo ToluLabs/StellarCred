@@ -332,14 +332,26 @@ fn validate_payload(env: &Env, key: &(String, String), schema: &PayloadSchema, v
                 .map(|(name, ty)| format!("{name}: {ty}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let mut expected = expected
-                .iter()
-                .map(|(name, ty)| (name.clone(), expected_xdr_type(ty)))
-                .collect::<Vec<_>>();
+            let mut expected = expected.clone();
             expected.sort();
             let actual = payload_fields(env, value);
-            assert_eq!(
-                expected, actual,
+            let matches = expected.len() == actual.len()
+                && expected
+                    .iter()
+                    .zip(&actual)
+                    .all(|((name, ty), (actual_name, actual_ty))| {
+                        if name != actual_name {
+                            return false;
+                        }
+                        match ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>')) {
+                            Some(inner) => {
+                                actual_ty == "()" || actual_ty == &expected_xdr_type(inner.trim())
+                            }
+                            None => actual_ty == &expected_xdr_type(ty),
+                        }
+                    });
+            assert!(
+                matches,
                 "payload mismatch for {key:?}\n  expected: {expected_summary}\n  actual:   {actual:?}"
             );
         }
@@ -600,6 +612,8 @@ fn emitted_events_match_documented_schema() {
         .registry
         .revoke(&issuer, &holder, &kyc, &Some(RevocationReason::Fraud));
     events.capture(&["kyc"]);
+    contracts.registry.get_revocations_page(&0, &20);
+    events.capture(&[]);
     contracts.submit(&env, &holder, &issuer, &KYC, 9_999);
     events.capture(&["kyc"]);
     contracts.registry.revoke_proof(&holder, &kyc);

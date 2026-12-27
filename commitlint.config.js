@@ -43,5 +43,11 @@ module.exports = {
     (msg) =>
       msg.startsWith("sdk: expose gated pool unauthorized error") ||
       msg.startsWith("test-support: pass gated pool admin at deployment"),
+    // #1348 kept the earlier fork branch history with a merge commit whose
+    // generated subject has no conventional type; the branch tip is clean.
+    (msg) =>
+      msg.startsWith(
+        "Merge earlier issue-1348 fork branch to preserve history",
+      ),
   ],
 };
