@@ -26,6 +26,10 @@
 //! transfer. A pending proposal can be overwritten by another `propose_admin`
 //! or cleared with `cancel_admin_proposal`.
 
+extern crate alloc;
+
+pub mod scalar_mul;
+
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, crypto::bn254::Bn254G1Affine,
     panic_with_error, symbol_short, Address, Bytes, BytesN, Env, Map, Symbol, Vec,
@@ -757,14 +761,12 @@ impl CredentialVerifier {
                 .extend_ttl(&latest_key, VK_BUMP_THRESHOLD, VK_TTL);
         }
 
-        match UltraHonkVerifier::new(&env, &vk) {
-            Ok(verifier) => {
-                public_inputs_valid_for_vk(&public_inputs, verifier.get_vk().public_inputs_size)
-                    && proof_points_on_curve(&env, &proof)
-                    && verifier.verify(&env, &proof, &public_inputs).is_ok()
-            }
-            Err(_) => false,
-        }
+        let Some(vk_pi_size) = scalar_mul::peek_vk_public_inputs_size(&vk) else {
+            return false;
+        };
+        public_inputs_valid_for_vk(&public_inputs, vk_pi_size)
+            && proof_points_on_curve(&env, &proof)
+            && scalar_mul::verify_ultrahonk_optimized(&env, &vk, &proof, &public_inputs).is_ok()
     }
 
     /// Assign `address` as the holder of `role`, replacing any previous holder.
