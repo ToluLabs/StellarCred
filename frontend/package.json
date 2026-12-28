@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:e2e:flows": "playwright test e2e/flows --project=chromium",
     "first-load": "pnpm dlx @lhci/cli@0.14.0 autorun --config=.lighthouserc.json && node scripts/assert-no-prover-on-critical-path.mjs",
     "size": "size-limit",
     "check:i18n": "node scripts/check-i18n-parity.mjs",
