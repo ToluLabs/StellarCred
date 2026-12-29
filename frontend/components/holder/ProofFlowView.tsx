@@ -24,6 +24,7 @@ import type { Credential } from "@/lib/credential";
 import { ProofStep } from "./ProofStep";
 import { AnimatedDots, toHex } from "./ProgressWidgets";
 import { ProofStageList } from "./ProofStageList";
+import { VerificationReceiptExport } from "@/components/VerificationReceiptExport";
 
 export function ProofFlowView({
   cred,
@@ -470,6 +471,21 @@ export function ProofFlowView({
                 Your claim is live on Stellar for {Math.round(credTtlSecs(cred) / 86_400)} days —
                 without revealing the data behind it.
               </div>
+              {txHash && proof && (
+                <VerificationReceiptExport
+                  compact
+                  receiptInput={{
+                    transactionHash: txHash,
+                    publicInputs: proof.publicInputs,
+                    credentialType: cred.type,
+                    claim: cred.claim,
+                    holder,
+                    issuerId: cred.issuerId,
+                    circuitVersion: cred.circuitVersion,
+                    circuitVkVersion: cred.circuitVkVersion,
+                  }}
+                />
+              )}
             </div>
           </div>
         )}

@@ -15,6 +15,7 @@ import { WalletButton } from "@/components/WalletButton";
 import { useWallet } from "@/lib/wallet-context";
 import { Badge } from "@/components/Badge";
 import { ConfigBanner } from "@/components/ConfigBanner";
+import { VerificationReceiptExport } from "@/components/VerificationReceiptExport";
 import { checkClaim, type ReadStatus } from "@/lib/contracts";
 import type { RpcIssue } from "@/lib/rpc-health";
 
@@ -279,6 +280,20 @@ function VerifierInner() {
                 ? "LendFi could not reach the network, so it reports unknown. That is not a rejection of your credentials."
                 : "LendFi only reads ProofRegistry.is_verified for your address - it never sees the credential data behind your proofs."}
           </p>
+          {eligible && activeWallet && (
+            <VerificationReceiptExport
+              receiptInput={{
+                transactionHash: searchParams.get("tx") ?? `proof-registry-read:${activeWallet}`,
+                publicInputs: reqs.map(
+                  (r) => `${r.type}:${r.minThreshold !== undefined ? `>=${r.minThreshold}` : "verified"}`,
+                ),
+                credentialType: "aggregate",
+                claim: reqs.map((r) => r.label).join(", "),
+                holder: activeWallet,
+                verifierName: "LendFi Protocol Verifier",
+              }}
+            />
+          )}
         </div>
       </div>
     </>
